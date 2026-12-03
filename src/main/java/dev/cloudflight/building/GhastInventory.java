@@ -77,6 +77,18 @@ public final class GhastInventory {
         return rows;
     }
     public boolean active() { return box>=0; }
+    public String step(){return phase;}
+    public String status(){return switch(phase) {
+        case "prepareOpen" -> "核对源盒与背包空位";
+        case "open" -> "等待潜影盒打开";
+        case "restoreOpen" -> "确认源盒归位，准备重新开盒";
+        case "take" -> "从盒内移出建材";
+        case "takeWait" -> "等待取料数量确认";
+        case "put" -> "将后续材料装入盒内";
+        case "putWait" -> "等待装盒数量确认";
+        case "packConfirm","takeConfirm" -> "关盒后核对背包与盒内数量";
+        default -> "核对随身材料";
+    };}
     public boolean unpack(Item item) {
         return unpack(item,256);
     }

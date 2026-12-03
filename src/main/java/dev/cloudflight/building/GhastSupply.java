@@ -23,6 +23,8 @@ public final class GhastSupply {
     private boolean waiting,ready,preflight=true,delivery,submitted;
     private String stage="stock",error="",fatal="";
     private String receiptBot="";
+    private String taskPhase="",taskMessage="";
+    private long receivedCount;
     private long next,started,changed,receivedAt;
     private int craftRevision,partialBatches,serial;
     private String craftItem="";
@@ -39,6 +41,29 @@ public final class GhastSupply {
     public boolean ready(){return ready;}
     public boolean delivery(){return delivery;}
     public String stage(){return stage;}
+    public String step(){return stage+(stage.equals("receive")?"|"+(receivedAt!=0?"close":taskPhase):"");}
+    public String status() {
+        String label=switch(stage) {
+            case "checkTasks" -> "等待前一云仓任务结束";
+            case "stock" -> "查询云仓库存";
+            case "check" -> "核对随身材料与云仓库存";
+            case "craft" -> "等待机器人合成";
+            case "craftStock" -> "确认合成成品已入库";
+            case "craftReconcile" -> "核对上一笔合成，等待安全重试";
+            case "allocate" -> "按收货空间分配散料与整盒";
+            case "quote" -> "再次核对本批库存";
+            case "submit" -> "保存并提交本批取货单";
+            case "receive" -> receivedAt!=0?"实物已收齐，等待原单结束":taskMessage.isEmpty()?"等待机器人送货":taskMessage;
+            case "uncertain" -> "保留原单核对，尚未重新取货";
+            default -> "核对补货状态";
+        };
+        if(stage.equals("craft") && !craftItem.isEmpty())label+=" · "+new ItemStack(item(craftItem)).getHoverName().getString();
+        if(stage.equals("receive")) {
+            if(!receiptBot.isEmpty())label+=" · "+receiptBot;
+            label+=" · 已收 "+receivedCount+"/"+expected.values().stream().mapToLong(Long::longValue).sum();
+        }
+        return label+(waiting?" · 等待云仓响应":"");
+    }
     public boolean pending(){return submitted;}
     public Map<String,Long> pendingOrder(){return Map.copyOf(order);}
     public JsonObject checkpoint() {
@@ -84,8 +109,10 @@ public final class GhastSupply {
             try {
                 if(r.has("active") && r.get("active").isJsonObject()) {
                     var active=r.getAsJsonObject("active");
-                    if(cloud.selfName().equalsIgnoreCase(HubCloudApi.text(active,"targetUsername",HubCloudApi.text(active,"username",""))))
+                    if(cloud.selfName().equalsIgnoreCase(HubCloudApi.text(active,"targetUsername",HubCloudApi.text(active,"username","")))) {
                         receiptBot=HubCloudApi.text(active,"botName","");
+                        taskPhase=HubCloudApi.text(active,"phase","");taskMessage=HubCloudApi.text(active,"message","");
+                    }
                 }
                 if(stage.equals("stock") || stage.equals("craftStock")) {
                     GhastBuilder.record("stock_quote",Map.of("plan",r));
@@ -170,6 +197,7 @@ public final class GhastSupply {
                 stage="submit";
             });
             case "submit" -> {
+                receivedCount=0;taskPhase=taskMessage="";
                 before=GhastInventory.counts(true);started=changed=now;submitted=true;delivery=true;
                 GhastBuilder.record("withdraw_intent",Map.of("batch",serial,"order",order,"expected",ids(expected),"baseline",ids(before)));
                 GhastBuilder.persistIntent();
@@ -289,6 +317,8 @@ public final class GhastSupply {
     }
     private void receive(long now) {
         var actual=GhastInventory.counts(true);
+        receivedCount=expected.entrySet().stream().mapToLong(e->Math.min(e.getValue(),Math.max(0,
+            actual.getOrDefault(e.getKey(),0L)-before.getOrDefault(e.getKey(),0L)))).sum();
         if(!actual.equals(before))changed=now;
         boolean complete=expected.entrySet().stream().allMatch(e->actual.getOrDefault(e.getKey(),0L)>=before.getOrDefault(e.getKey(),0L)+e.getValue());
         if(complete && receivedAt==0){receivedAt=now;GhastBuilder.record("delivery_materials_observed",Map.of("expected",ids(expected),"actual",ids(actual),"elapsedMs",now-started));}
