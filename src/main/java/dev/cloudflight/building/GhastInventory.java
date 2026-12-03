@@ -128,14 +128,18 @@ public final class GhastInventory {
                 if(ItemStack.isSameItemSameComponents(item.create(),wanted.getDefaultInstance()))actualInside+=item.count();
             long loose=counts(false).getOrDefault(wanted,0L);
             long moved=phase.equals("packConfirm")?lastCount-loose:loose-lastCount;
-            boolean balanced=phase.equals("packConfirm")?actualInside-originalInside==moved:originalInside-actualInside==moved;
+            boolean balanced=transferBalanced(phase.equals("packConfirm"),lastCount,loose,originalInside,actualInside,targetLoose);
             if(actual.is(source.getItem()) && mc.player.containerMenu==mc.player.inventoryMenu
-                    && mc.player.containerMenu.getCarried().isEmpty() && moved>0 && balanced) {
+                    && mc.player.containerMenu.getCarried().isEmpty() && balanced) {
                 GhastBuilder.record(phase.equals("packConfirm")?"box_packed":"box_transfer_confirmed",Map.of(
                     "item",wanted.toString(),"moved",moved,"boxSlot",box,"sourceBefore",originalInside,"sourceAfter",actualInside,"looseAfter",loose));
                 box=-1;wanted=null;packFrom=-1;source=ItemStack.EMPTY;return;
             }
-            if(age>160)throw new IllegalStateException("关盒后源盒与背包数量尚未对账");
+            if(age>160) {
+                GhastBuilder.record("box_reconciliation_failed",Map.of("phase",phase,"item",wanted.toString(),"boxSlot",box,
+                    "looseBefore",lastCount,"looseAfter",loose,"sourceBefore",originalInside,"sourceAfter",actualInside,"moved",moved));
+                throw new IllegalStateException("关盒后源盒与背包数量尚未对账");
+            }
             return;
         }
         if(mc.player.containerMenu instanceof ShulkerBoxMenu menu) {
@@ -145,6 +149,14 @@ public final class GhastInventory {
                     wait=2;return;
                 }
                 menuId=menu.containerId;phase=packFrom<0?"take":"put";
+                if(packFrom<0) {
+                    // The printer may have exhausted a predicted stack before
+                    // the server restores its real remainder. Opening the
+                    // confirmed menu drains those earlier inventory updates.
+                    lastCount=Math.toIntExact(counts(false).getOrDefault(wanted,0L));
+                    GhastBuilder.record("box_take_baseline",Map.of("item",wanted.toString(),"looseBefore",lastCount,
+                        "targetLoose",targetLoose,"window",menu.containerId,"state",menu.getStateId()));
+                }
                 GhastBuilder.record("box_opened",Map.of("sourceSlot",box,"window",menu.containerId,"retry",openRetries));wait=3;return;
             }
             if(menu.containerId!=menuId)throw new IllegalStateException("潜影盒窗口被其他窗口替换");
@@ -249,6 +261,11 @@ public final class GhastInventory {
         box=-1;wanted=null;packFrom=-1;
     }
     public static int inventorySlot(int index) { return index<9?36+index:index; }
+    public static boolean transferBalanced(boolean packing,long looseBefore,long looseAfter,long insideBefore,long insideAfter,long targetLoose) {
+        long moved=packing?looseBefore-looseAfter:looseAfter-looseBefore;
+        boolean progressed=moved>0 || !packing && moved==0 && looseAfter>=targetLoose;
+        return progressed && (packing?insideAfter-insideBefore:insideBefore-insideAfter)==moved;
+    }
     public boolean pack(Item item,int keep) {
         if(active())return true;
         long held=counts(false).getOrDefault(item,0L);
