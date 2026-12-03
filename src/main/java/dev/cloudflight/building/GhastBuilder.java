@@ -36,6 +36,7 @@ public final class GhastBuilder {
     private int stop;
     private double workY;
     private volatile long lastPlace;
+    private volatile boolean printerPermitted;
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets=new TreeMap<>();
     private final Map<BlockPos,BlockState> echoed=new HashMap<>();
     private Map<BlockPos,BlockState> current=Map.of();
@@ -48,7 +49,9 @@ public final class GhastBuilder {
     public static void install() {
         if(installed)return;installed=true;
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if(running && instance!=null)instance.tick();
+            if(running && instance!=null) {
+                var run=instance;run.tick();run.printerPermitted=permits();
+            }
         });
         net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((message,overlay)->{
             if(!overlay && instance!=null && instance.supply!=null && MC.getConnection()==instance.connection)
@@ -166,9 +169,14 @@ public final class GhastBuilder {
         return e.onBack() && e.mount().equals(instance.mountId);
     }
     public static boolean permits() {
+        if(!running)return false;
+        var run=instance;if(run==null)return false;
+        // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
+        if(!MC.isSameThread())return run.printerPermitted;
+        if(!run.phase.equals("print") || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
         var equipment=GhastEquipment.read(MC.player);
-        return running && instance!=null && instance.phase.equals("print") && MinecraftCompat.screen(MC)==null
-            && !instance.inventory.active() && instance.plan.current() && instance.mountId.equals(equipment.mount())
+        return MinecraftCompat.screen(MC)==null
+            && !run.inventory.active() && run.plan.current() && run.mountId.equals(equipment.mount())
             && (equipment.driver() || equipment.onBack());
     }
     public static boolean contains(BlockPos p) {
@@ -216,6 +224,7 @@ public final class GhastBuilder {
     }
     private static List<Double> position(){return MC.player==null?List.of():List.of(MC.player.getX(),MC.player.getY(),MC.player.getZ());}
     private void transition(String next,String detail) {
+        printerPermitted=false;
         phase=next;status=detail;age=stable=0;
         recordLocal("phase",Map.of("phase",next,"detail",detail,"layer",layer,"position",position()));
         checkpoint();
