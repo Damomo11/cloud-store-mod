@@ -35,7 +35,7 @@ public final class GhastFlight {
         Vec3 pos=mount.position(), velocity=mount.getDeltaMovement();
         Vec3 destination=goal;
         if(!Double.isNaN(clearanceY)) {
-            if(pos.y<clearanceY-.25)destination=new Vec3(pos.x,clearanceY,pos.z);
+            if(pos.y<clearanceY-.4)destination=new Vec3(pos.x,clearanceY,pos.z);
             else if(Math.hypot(goal.x-pos.x,goal.z-pos.z)>.4)destination=new Vec3(goal.x,clearanceY,goal.z);
             else clearanceY=Double.NaN;
         }
