@@ -1,0 +1,176 @@
+package dev.cloudflight;
+
+import java.nio.file.*;
+import java.lang.reflect.Field;
+import java.util.function.BooleanSupplier;
+import net.minecraft.client.Minecraft;
+
+public final class WarehouseLoginTest {
+    private static final Minecraft MC = Minecraft.getInstance();
+    private static String endpoint;
+    private static int checks;
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+        checks++;
+    }
+    private static void set(HubWarehouse warehouse, String field, Object value) throws Exception {
+        Field f = HubWarehouse.class.getDeclaredField(field); f.setAccessible(true); f.set(warehouse, value);
+    }
+    private static Object get(HubWarehouse warehouse, String field) throws Exception {
+        Field f = HubWarehouse.class.getDeclaredField(field); f.setAccessible(true); return f.get(warehouse);
+    }
+    private static void await(HubWarehouse warehouse, BooleanSupplier condition) throws Exception {
+        long deadline = System.currentTimeMillis() + 8000;
+        do {
+            MC.drain(); warehouse.tick();
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(5);
+        } while (System.currentTimeMillis() < deadline);
+        throw new AssertionError("Timeout: " + warehouse.status());
+    }
+    private static void awaitReady(HubWarehouse warehouse) throws Exception {
+        await(warehouse, () -> warehouse.loggedIn() && !warehouse.busy() && warehouse.liveStock());
+    }
+    private static void mode(String mode) throws Exception { new HubCloudApi(endpoint).request("/api/control/" + mode, null); }
+    private static String requests() throws Exception { return new HubCloudApi(endpoint).request("/api/requests", null).toString(); }
+    private static HubWarehouse make(Path directory) throws Exception {
+        var settings = new HubCloudSettings(directory.resolve("warehouse.json"));
+        settings.get("a".repeat(24) + "/fixtureplayer").endpoint = endpoint; settings.save();
+        return new HubWarehouse(new FlightClient(), directory);
+    }
+    private static void reconnect(HubWarehouse warehouse) {
+        MC.connection = null; warehouse.tick(); MC.connection = new Minecraft.Connection(); warehouse.tick();
+    }
+    public static void main(String[] args) throws Exception {
+        endpoint = args[0];
+        Path directory = Files.createTempDirectory("warehouse-login-fixture-");
+        mode("normal"); HubWarehouse warehouse = make(directory);
+        MC.connection = new Minecraft.Connection(); warehouse.tick();
+        check(!warehouse.connected(), "Connection appearing before the player must not initialize early");
+        MC.player = new Minecraft.Player(); MC.level = new Object();
+        awaitReady(warehouse);
+        check(MC.connection.commands.size() == 1, "Joining without a session automatically sends one login challenge");
+        check(!warehouse.preferences().sessionCookie.isEmpty(), "Only a verified session is saved");
+        check(!new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Session survives a settings reload");
+        var stored = new HubCloudSettings(directory.resolve("warehouse.json"));
+        check(stored.get("b".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Another game server has no session");
+        check(stored.get("a".repeat(24) + "/anotherplayer").sessionCookie.isEmpty(), "Another player has no session");
+        if (Files.getFileStore(directory).supportsFileAttributeView("posix"))
+            check(Files.getPosixFilePermissions(directory.resolve("warehouse.json")).equals(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")), "Session file is private");
+        mode("slow-me"); warehouse = make(directory); reconnect(warehouse);
+        HubWarehouse preview = warehouse;
+        await(warehouse, () -> preview.canBrowse() && !preview.loggedIn());
+        check(!warehouse.liveStock() && warehouse.busy(), "Saved stock is visible while authentication is still pending");
+        try { warehouse.setCartAmount("fixture-item", 1); throw new AssertionError("Cached preview cannot place an order"); }
+        catch (IllegalStateException expected) { checks++; }
+        awaitReady(warehouse);
+        check(MC.connection.commands.isEmpty(), "A saved session restores without sending a chat command");
+        check(!requests().contains("login/challenge"), "Restoring a session skips both challenge requests");
+        var profileMethod = HubWarehouse.class.getDeclaredMethod("profilePath"); profileMethod.setAccessible(true);
+        Files.delete((Path)profileMethod.invoke(warehouse));
+        mode("slow-inventory"); warehouse = make(directory); reconnect(warehouse);
+        HubWarehouse oldCache = warehouse;
+        await(warehouse, () -> oldCache.loggedIn() && !oldCache.items().isEmpty() && !oldCache.liveStock());
+        check(!warehouse.busy() && (boolean)get(warehouse, "busy"), "Background stock refresh does not lock cached stock actions");
+        warehouse.setCartAmount("fixture-item", 1);
+        long actionStarted = System.nanoTime();
+        warehouse.preview("");
+        await(warehouse, () -> !oldCache.busy());
+        check(warehouse.lastPlanJson() != null && !warehouse.liveStock(), "Cached stock can be previewed without a completed inventory download");
+        check((System.nanoTime() - actionStarted) / 1_000_000 < 1500, "Order preview interrupts a slow stock refresh");
+        warehouse.withdraw("", false); await(warehouse, () -> !oldCache.busy());
+        check(warehouse.cart().isEmpty() && requests().contains("POST /api/action/withdraw"), "Cached stock can be withdrawn");
+        warehouse.setCartAmount("fixture-item", 1); warehouse.withdraw("", true);
+        await(warehouse, () -> !oldCache.busy());
+        check(warehouse.cart().isEmpty() && requests().contains("POST /api/action/withdraw-deposit"), "Withdraw and deposit also accepts cached stock");
+        mode("insufficient"); warehouse.setCartAmount("fixture-item", 1000); warehouse.withdraw("", false);
+        await(warehouse, () -> !oldCache.busy());
+        check(warehouse.status().contains("库存不足") && !warehouse.cart().isEmpty(), "Server stock rejection remains visible and preserves the cart");
+        check(requests().split("POST /api/action/withdraw", -1).length == 2, "A rejected withdrawal is not automatically resubmitted");
+        mode("normal"); warehouse.refresh(); awaitReady(warehouse);
+        check(warehouse.liveStock(), "A later refresh can still replace cached stock");
+        String originalCookie = ((HubCloudApi)get(warehouse, "api")).session();
+        var bridgeApi = new HubCloudApi(endpoint, java.time.Duration.ofSeconds(30), java.net.URI.create(endpoint + "/bridge/restock"));
+        bridgeApi.session(originalCookie); set(warehouse, "api", bridgeApi);
+        warehouse.preferences().endpoint = "https://tslmc.cc.cd";
+        String restockId = java.util.UUID.randomUUID().toString();
+        warehouse.remindRestock("minecraft:stone", "Stone", "fixture-item", null, "item", restockId);
+        await(warehouse, () -> oldCache.restockSent(restockId));
+        check(bridgeApi.session().equals(originalCookie), "A reminder response cannot replace the warehouse session cookie");
+        check(requests().contains("bridgeRequests") && !requests().contains("\"amount\":null"), "Reminder quantity can be omitted");
+        String quantityRestock = java.util.UUID.randomUUID().toString();
+        warehouse.remindRestock("minecraft:stone", "Stone", "fixture-item", 64L, "craft", quantityRestock);
+        await(warehouse, () -> oldCache.restockSent(quantityRestock));
+        check(requests().contains("\"amount\":64"), "Craft reminders preserve the requested missing quantity");
+        try { warehouse.remindRestock("minecraft:stone", "Stone", "", 0L, "shortage", java.util.UUID.randomUUID().toString());
+            throw new AssertionError("Zero quantities must be rejected"); }
+        catch (IllegalArgumentException expected) { checks++; }
+        warehouse.preferences().endpoint = endpoint;
+        mode("expired"); reconnect(warehouse); awaitReady(warehouse);
+        check(MC.connection.commands.size() == 1, "Expired sessions automatically complete a fresh challenge");
+        mode("wrong-user"); reconnect(warehouse); awaitReady(warehouse);
+        check(MC.connection.commands.size() == 1, "A session for another account is discarded and reverified");
+        HubWarehouse current = warehouse;
+        mode("unauthorized"); reconnect(warehouse); await(warehouse, () -> !current.busy());
+        check(!warehouse.loggedIn() && (boolean)get(warehouse, "autoLoginPending"), "HTTP 401 clears authentication and schedules login");
+        check((long)get(warehouse, "nextLoginAttempt") - System.currentTimeMillis() <= 250, "An expired credential skips network failure backoff");
+        set(warehouse, "nextLoginAttempt", 0L); awaitReady(warehouse);
+        check(MC.connection.commands.size() == 1, "HTTP 401 recovery verifies identity with a new challenge");
+        mode("expired"); warehouse.watch(true); set(warehouse, "nextPoll", 0L); warehouse.tick();
+        await(warehouse, () -> !current.busy());
+        check(!warehouse.loggedIn() && (boolean)get(warehouse, "autoLoginPending"), "A logged-out me response during polling schedules login");
+        set(warehouse, "nextLoginAttempt", 0L); awaitReady(warehouse);
+        check(warehouse.loggedIn(), "Polling can recover a revoked session");
+        mode("normal"); warehouse.logout();
+        await(warehouse, () -> !current.busy());
+        check(!warehouse.loggedIn() && warehouse.preferences().sessionCookie.isEmpty(), "Logout clears the saved session");
+        warehouse.tick(); check(!warehouse.busy(), "Logout suppresses auto login for this connection");
+        mode("pending"); set(warehouse, "nextPoll", System.currentTimeMillis() + 60_000); warehouse.login();
+        await(warehouse, warehouse::challengePending);
+        long firstDelay = (long)get(warehouse, "nextPoll") - System.currentTimeMillis();
+        check(firstDelay >= 0 && firstDelay <= 250, "Starting login replaces the old 60 second timer");
+        await(warehouse, () -> requestsUnchecked().contains("GET /api/login/challenge"));
+        await(warehouse, () -> !current.busy());
+        long delay = (long)get(warehouse, "nextPoll") - System.currentTimeMillis();
+        check(delay > 0 && delay <= 1000, "Pending login uses its own one second poll interval");
+        mode("normal"); set(warehouse, "nextPoll", 0L); awaitReady(warehouse);
+        mode("logout-expired"); warehouse.logout(); await(warehouse, () -> !current.busy());
+        check(!warehouse.loggedIn() && !(boolean)get(warehouse, "autoLoginPending"), "An expired logout response does not log the user in again");
+        mode("failure"); warehouse.login();
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            await(warehouse, () -> !current.busy());
+            check((int)get(warehouse, "loginFailures") == attempt, "Login failure is counted");
+            if (attempt < 4) {
+                check((boolean)get(warehouse, "autoLoginPending"), "Transient login failure schedules a retry");
+                set(warehouse, "nextLoginAttempt", 0L); warehouse.tick();
+            }
+        }
+        check(!(boolean)get(warehouse, "autoLoginPending"), "Automatic login stops after three retries");
+        mode("normal"); warehouse.login();
+        long deadline = System.currentTimeMillis() + 8000;
+        while (MC.callbacks.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(5);
+        check(!MC.callbacks.isEmpty(), "A completed old request is waiting for its callback");
+        MC.connection = null; warehouse.tick(); MC.drain();
+        check(!warehouse.loggedIn() && !warehouse.connected(), "A disconnected connection ignores the old login callback");
+        MC.server = null; MC.connection = new Minecraft.Connection(); warehouse.tick();
+        check(!warehouse.busy(), "Single player does not start automatic cloud login");
+        warehouse.preferences().sessionCookie = "cs_sid=fixture";
+        warehouse.configure(endpoint + "/other", "");
+        check(warehouse.preferences().sessionCookie.isEmpty() && ((HubCloudApi)get(warehouse, "api")).session().isEmpty(), "Changing the endpoint discards the old session before any request");
+        try {
+            new HubCloudApi(endpoint).session("cs_sid=fixture\r\nInjected: value");
+            throw new AssertionError("Cookie header injection must be rejected");
+        } catch (IllegalArgumentException expected) { checks++; }
+        var api = new HubCloudApi(endpoint);
+        check(api.request("/api/compressed", null).get("value").getAsString().equals("compressed inventory"), "Gzip HTTP responses are decoded");
+        try { api.request("/api/oversized", null); throw new AssertionError("Oversized decompressed data must fail"); }
+        catch (java.io.IOException expected) { check(expected.getMessage().contains("响应过大"), "Decoded gzip payload retains the size limit"); }
+        long started = System.nanoTime();
+        try { new HubCloudApi(endpoint, java.time.Duration.ofMillis(400)).request("/api/slow-body", null); throw new AssertionError("Slow bodies must time out"); }
+        catch (java.io.IOException expected) { check((System.nanoTime() - started) / 1_000_000 < 1500, "The deadline covers the body after headers arrive"); }
+        System.out.println("Passed " + checks + " warehouse login checks using local HTTPS, without a game client");
+    }
+    private static String requestsUnchecked() {
+        try { return requests(); } catch (Exception error) { throw new RuntimeException(error); }
+    }
+}

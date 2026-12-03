@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Verify all exact runtime selections in isolated Fabric loaders; never start a game window."""
+import argparse,hashlib,io,json,shutil,subprocess,zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from build_universal_support import ROOT,WORK,TARGETS,JAVA,CONFIG
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--minecraft',choices=TARGETS);parser.add_argument('--printer',action='store_true');args=parser.parse_args()
+receipt=json.loads((WORK/'build-receipt.json').read_text());jar=Path(receipt['jar'])
+if hashlib.sha256(jar.read_bytes()).hexdigest()!=receipt['sha256']:raise ValueError('Universal artifact changed')
+with zipfile.ZipFile(jar) as z:
+ meta=json.loads(z.read('fabric.mod.json'));index=json.loads(z.read('assets/flight_console/runtime-index.json'))
+ if meta['depends']['minecraft']!=TARGETS or set(index)!=set(TARGETS):raise ValueError('Incomplete target matrix')
+ for i,game in enumerate(TARGETS,1):
+  data=z.read(index[game]['file'])
+  if hashlib.sha256(data).hexdigest()!=index[game]['sha256']:raise ValueError('Module digest mismatch')
+  with zipfile.ZipFile(io.BytesIO(data)) as m:
+   metadata=json.loads(m.read('fabric.mod.json'));stamp=json.loads(m.read('assets/flight_console/build-target.json'))
+   if metadata['depends']['minecraft']!=game or metadata['version']!=receipt['version']+'.'+str(i) or stamp!={'minecraft':game,'version':receipt['version'],'sourceSha256':receipt['sourceSha256']}:raise ValueError('Wrong or stale module '+game)
+   for name in m.namelist():
+    if name.endswith('.class') and int.from_bytes(m.read(name)[6:8],'big')>(65 if game.startswith('1.') else 69):raise ValueError('Unsupported Java bytecode: '+game+'/'+name)
+
+def check(game):
+ work=WORK/'smoke'/game/('printer' if args.printer else 'core');mods=work/'mods';shutil.rmtree(mods,ignore_errors=True);mods.mkdir(parents=True)
+ shutil.copy2(jar,mods/jar.name)
+ if game.startswith('1.'):
+  base=WORK/'legacy-probe'/game;cache=Path.home()/'.gradle/caches/fabric-loom'/game
+  cp=[Path(p) for p in (base/'compile-classpath.txt').read_text().split(':') if 'minecraftMaven' not in p and 'remapped_mods' not in p and 'fabric-api' not in p]
+  mapping=work/'intermediary.jar'
+  with zipfile.ZipFile(mapping,'w') as z:z.write(cache/'intermediary-v2.tiny','mappings/mappings.tiny')
+  mc=cache/'minecraft-client.jar';cp += [mapping,mc]
+  api=work/'fabric-api.jar';a=CONFIG['targets'][game]['fabricApi']
+  if not api.exists() or hashlib.sha512(api.read_bytes()).hexdigest()!=a['sha512']:
+   subprocess.run(['curl','-fsSL','--proto','=https','--connect-timeout','10','--max-time','120','--retry','2','-o',str(api),a['url']],check=True)
+  if api.stat().st_size!=a['size'] or hashlib.sha512(api.read_bytes()).hexdigest()!=a['sha512']:raise ValueError('Fabric API checksum mismatch')
+  optional=[]
+ else:
+  jars=[Path(p) for p in (WORK/'native'/game/'classpath.txt').read_text().split(':')]
+  cp=[p for p in jars if '/mods/' not in str(p) and '/build/deps/' not in str(p)]
+  mc=next(p for p in jars if f'/com/mojang/minecraft/{game}/' in str(p))
+  lock=json.loads((ROOT/f'build-targets/{game}.json').read_text());cache=ROOT/'build/compat-26.1.2/libraries';api=cache/lock['fabricApi']
+  optional=[cache/a['path'] for a in lock['downloads'] if a['path'].startswith('mods/') and a['path']!=lock['fabricApi']]
+  # No compatible EMT release has been verified for 26.2: projection import still works without a printer.
+  if game=='26.2':optional=[p for p in optional if 'printer' not in p.name.lower()]
+ shutil.copy2(api,mods/'fabric-api.jar')
+ if args.printer:
+  for p in optional:shutil.copy2(p,mods/p.name)
+ helper=work/'helper';helper.mkdir(exist_ok=True)
+ r=subprocess.run([str(JAVA/'javac'),'--release','21','-cp',':'.join(map(str,cp)),'-d',str(helper),str(ROOT/'src/test/compat/UniversalLinkSmoke.java')],capture_output=True,text=True)
+ if r.returncode:raise RuntimeError(r.stderr[:2000])
+ with (work/'result.log').open('w') as output:
+  r=subprocess.run([str(JAVA/'java'),'-Xmx768m','-Djava.awt.headless=true','-Dfabric.development=false','-Dfabric.gameJarPath='+str(mc),'-cp',str(helper)+':'+':'.join(map(str,cp)),'UniversalLinkSmoke','--gameDir',str(work),'--version',game,'--username','UniversalTest','--accessToken','0'],cwd=work,stdout=output,stderr=subprocess.STDOUT,timeout=150)
+ log=(work/'result.log').read_text()
+ if r.returncode or 'UNIVERSAL_LINK_OK game='+game not in log:raise RuntimeError(game+' failed:\n'+log[-7000:])
+ print(next(line for line in log.splitlines() if 'UNIVERSAL_LINK_OK' in line),flush=True)
+ return {'minecraft':game,'printer':args.printer,'passed':True}
+targets=[args.minecraft] if args.minecraft else (['26.1','26.1.1','26.1.2','26.2','26.3'] if args.printer else TARGETS)
+with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(check,targets))
+(WORK/('test-printer-receipt.json' if args.printer else 'test-receipt.json')).write_text(json.dumps({'sha256':receipt['sha256'],'results':results},indent=2)+'\n')

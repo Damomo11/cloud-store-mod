@@ -1,0 +1,89 @@
+package dev.cloudflight.building;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+
+/** Small project index; detailed orders, inventory and events remain in each construction journal. */
+public final class BuildProjectData {
+    public record Project(String id, String name, String scope, String dimension, String fingerprint,
+                          JsonObject placement, String sourceSha256, String mount, List<String> journals,
+                          String phase, String status, long confirmed, long remaining, int layer, boolean unresolvedOrder,
+                          String createdAt, String updatedAt) {
+        public Project {
+            if(!UUID.fromString(id).toString().equals(id))throw new IllegalArgumentException("工程 ID 无效");
+            name=name.strip();
+            if(name.isEmpty() || name.length()>48 || name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("建筑名称需要 1–48 个字符");
+            if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}") || dimension.isBlank() || fingerprint.isBlank()
+                    || !sourceSha256.matches("[a-f0-9]{64}") || confirmed<0 || remaining<0)throw new IllegalArgumentException("工程信息无效");
+            if(!mount.isEmpty())UUID.fromString(mount);
+            placement=Objects.requireNonNull(placement).deepCopy();journals=List.copyOf(journals);
+            if(journals.size()>512 || journals.stream().anyMatch(p->!Path.of(p).isAbsolute()))throw new IllegalArgumentException("施工记录路径无效");
+            Objects.requireNonNull(phase);Objects.requireNonNull(status);Instant.parse(createdAt);Instant.parse(updatedAt);
+        }
+        public String journal() {return journals.isEmpty()?"":journals.getLast();}
+    }
+    private static final class State {
+        int version=1;
+        Map<String,Project> projects=new LinkedHashMap<>();
+        Map<String,String> selected=new LinkedHashMap<>();
+    }
+    private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
+    private final Path file;
+    private State state=new State();
+    private String warning="";
+
+    public BuildProjectData(Path file) {
+        this.file=file;
+        if(!Files.exists(file))return;
+        try {
+            if(Files.size(file)>16*1024*1024)throw new IOException("工程索引过大");
+            var loaded=GSON.fromJson(Files.readString(file),State.class);
+            if(loaded==null || loaded.version!=1 || loaded.projects==null || loaded.selected==null || loaded.projects.size()>256)
+                throw new IOException("工程索引格式错误");
+            for(var e:loaded.projects.entrySet())if(e.getValue()==null || !e.getKey().equals(e.getValue().id()))throw new IOException("工程 ID 不一致");
+            for(var e:loaded.selected.entrySet())if(!loaded.projects.containsKey(e.getValue()) || !loaded.projects.get(e.getValue()).scope().equals(e.getKey()))
+                throw new IOException("工程选择与服务器不一致");
+            state=loaded;
+        } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
+    }
+    public String warning(){return warning;}
+    public Project get(String id){return state.projects.get(id);}
+    public Project selected(String scope){return get(state.selected.getOrDefault(scope,""));}
+    public List<Project> list(String scope){return state.projects.values().stream().filter(p->p.scope().equals(scope))
+        .sorted(Comparator.comparing(Project::updatedAt).reversed()).toList();}
+    public Project create(String name,String scope,String dimension,String fingerprint,JsonObject placement,String sha,String mount)throws IOException {
+        if(!warning.isEmpty())throw new IOException(warning);
+        if(state.projects.size()>=256)throw new IllegalStateException("建筑工程数量已达上限");
+        String now=Instant.now().toString();
+        var p=new Project(UUID.randomUUID().toString(),name,scope,dimension,fingerprint,placement,sha,mount,List.of(),"ready","待开始",0,0,0,false,now,now);
+        String previous=state.selected.get(scope);state.projects.put(p.id(),p);state.selected.put(scope,p.id());
+        try{save();}catch(IOException error){state.projects.remove(p.id());if(previous==null)state.selected.remove(scope);else state.selected.put(scope,previous);throw error;}
+        return p;
+    }
+    public void select(String id)throws IOException {
+        Project p=Objects.requireNonNull(get(id),"建筑工程不存在");String previous=state.selected.put(p.scope(),id);
+        try{save();}catch(IOException error){if(previous==null)state.selected.remove(p.scope());else state.selected.put(p.scope(),previous);throw error;}
+    }
+    public void update(String id,String phase,String status,long confirmed,long remaining,int layer,boolean unresolved,String mount,String journal) {
+        Project p=Objects.requireNonNull(get(id),"建筑工程不存在");var logs=new ArrayList<>(p.journals());
+        if(!journal.isEmpty() && (logs.isEmpty() || !logs.getLast().equals(journal)))logs.add(journal);
+        state.projects.put(id,new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),p.sourceSha256(),
+            mount.isEmpty()?p.mount():mount,logs,phase,status,confirmed,remaining,layer,unresolved,p.createdAt(),Instant.now().toString()));
+    }
+    public void save()throws IOException {
+        if(!warning.isEmpty())throw new IOException(warning);
+        byte[] payload=(GSON.toJson(state)+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if(payload.length>16*1024*1024)throw new IOException("工程索引过大");
+        Files.createDirectories(file.getParent());Path temporary=Files.createTempFile(file.getParent(),"build-projects-",".tmp");
+        try {
+            Files.write(temporary,payload);
+            try{Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+            catch(AtomicMoveNotSupportedException error){Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING);}
+        }finally{Files.deleteIfExists(temporary);}
+    }
+}

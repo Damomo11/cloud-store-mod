@@ -1,0 +1,10 @@
+{
+  "key.category.flight_console.controls": "TSL Hub",
+  "key.flight_console.open": "Open TSL Hub",
+  "key.flight_console.stop": "Stop flight or repair / take control",
+  "key.flight_console.accept_come": "Toggle accepting teleports to me",
+  "key.flight_console.accept_travel": "Toggle accepting requests to travel",
+  "key.flight_console.repair": "Start or stop equipment repair",
+  "key.category.flight_console.building": "TSL Hub · Building",
+  "key.flight_console.build_resume": "Resume selected building"
+}

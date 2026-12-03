@@ -1,0 +1,232 @@
+package dev.cloudflight.building;
+
+import dev.cloudflight.compat.MinecraftCompat;
+
+import fi.dy.masa.litematica.data.DataManager;
+import fi.dy.masa.litematica.materials.MaterialCache;
+import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled;
+import fi.dy.masa.litematica.world.SchematicWorldHandler;
+import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.*;
+
+/** A client-thread snapshot. Projected and real block states are only read, in bounded tick slices. */
+public final class GhastProjectionPlan {
+    private record Bounds(BlockPos min, BlockPos max) {
+        boolean contains(BlockPos p) {
+            return p.getX() >= min.getX() && p.getX() <= max.getX() && p.getY() >= min.getY()
+                && p.getY() <= max.getY() && p.getZ() >= min.getZ() && p.getZ() <= max.getZ();
+        }
+    }
+    private final Minecraft mc = Minecraft.getInstance();
+    private final Level world = mc.level, preview = SchematicWorldHandler.getSchematicWorld();
+    private final SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+    private final GhastTargetWorld targetWorld;
+    private final fi.dy.masa.litematica.world.WorldSchematic projected;
+    private final List<Bounds> boxes, others;
+    private final String transform;
+    private final Map<BlockState,List<ItemStack>> costs = new IdentityHashMap<>();
+    private final NavigableMap<Integer,Map<ItemStackTemplate,Long>> layers = new TreeMap<>();
+    private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets = new TreeMap<>();
+    private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
+    private Iterator<BlockPos> cells = Collections.emptyIterator();
+    private int boxIndex = -1, firstY = Integer.MAX_VALUE;
+    private long visited, targetCells, missing, wrongState, unknown, unknownCost;
+    private boolean done;
+    private String route = "";
+    private List<String> batch = List.of();
+
+    public GhastProjectionPlan() {
+        if (mc.player == null || world == null || preview == null) throw new IllegalStateException("等待进入投影所在的世界");
+        if (placement == null || !placement.isEnabled()) throw new IllegalStateException("请在 Litematica 中选中已启用的投影");
+        targetWorld=new GhastTargetWorld(mc,placement);projected=targetWorld.world();
+        boxes = bounds(placement);
+        if (boxes.isEmpty()) throw new IllegalStateException("所选投影没有已启用的子区域");
+        others = otherBounds();
+        transform = signature();
+    }
+
+    private static List<Bounds> bounds(SchematicPlacement p) {
+        return p.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).entrySet().stream().sorted(Map.Entry.comparingByKey())
+            .map(e -> { var a=e.getValue().getPos1(); var b=e.getValue().getPos2();
+                return new Bounds(new BlockPos(Math.min(a.getX(),b.getX()), Math.min(a.getY(),b.getY()), Math.min(a.getZ(),b.getZ())),
+                    new BlockPos(Math.max(a.getX(),b.getX()), Math.max(a.getY(),b.getY()), Math.max(a.getZ(),b.getZ()))); }).toList();
+    }
+
+    private List<Bounds> otherBounds() {
+        return DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().stream()
+            .filter(p -> p != placement && p.isEnabled()).flatMap(p -> bounds(p).stream()).toList();
+    }
+
+    private String signature() {
+        var state = new StringBuilder().append(placement.getOrigin()).append(placement.getRotation()).append(placement.getMirror());
+        placement.getEnabledRelativeSubRegionPlacements().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e ->
+            state.append(e.getKey()).append(e.getValue().getPos()).append(e.getValue().getRotation()).append(e.getValue().getMirror()));
+        return state.toString();
+    }
+
+    public void tick() {
+        if (done) return;
+        if (mc.level != world || mc.player == null || preview != SchematicWorldHandler.getSchematicWorld() || !placement.isEnabled()
+                || DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement() != placement || !signature().equals(transform))
+            throw new IllegalStateException("投影或世界发生变化，请重新核算");
+        long until = System.nanoTime() + 2_500_000L;
+        for (int n=0; n<4096; n++) {
+            if ((n & 63) == 0 && System.nanoTime() >= until) return;
+            if (!cells.hasNext()) {
+                if (++boxIndex == boxes.size()) {
+                    if (!otherBounds().equals(others)) throw new IllegalStateException("其他投影发生变化，请重新核算");
+                    finish();
+                    done = true;
+                    break;
+                }
+                Bounds box=boxes.get(boxIndex);
+                cells=BlockPos.betweenClosed(box.min,box.max).iterator();
+            }
+            var p=cells.next();
+            boolean repeated=false;
+            for (int i=0;i<boxIndex;i++) if (boxes.get(i).contains(p)) { repeated=true; break; }
+            if (!repeated) inspect(p);
+        }
+    }
+
+    private void inspect(BlockPos p) {
+        visited++;
+        if (others.stream().anyMatch(b -> b.contains(p)) || !world.hasChunkAt(p)) { unknown++; return; }
+        targetWorld.prepare(p);
+        var wanted=projected.getBlockState(p);
+        if (wanted.isAir()) return;
+        targetCells++;
+        var actual=world.getBlockState(p);
+        if (wanted.equals(actual)) return;
+        if (wanted.is(Blocks.DIRT) && actual.is(Blocks.GRASS_BLOCK)) return;
+        if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
+            var above=p.above(); var cover=world.getBlockState(above);
+            if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
+                // Exposed grass covered by an extra block must be revisited after the cover clears.
+                if (!projected.getBlockState(above).is(cover.getBlock())) wrongState++;
+                return;
+            }
+        }
+        boolean topUp=wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
+            && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE;
+        if (actual.is(wanted.getBlock()) && !topUp) {
+            if (intrinsicDifference(wanted,actual)) { wrongState++; addTarget(p); }
+            return;
+        }
+        missing++;
+        addTarget(p);
+        if (wanted.getBlock() instanceof DoorBlock && wanted.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER) return;
+        if (wanted.getBlock() instanceof BedBlock && wanted.getValue(BedBlock.PART)==BedPart.HEAD) return;
+        var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
+        boolean known=false;
+        for (var material:materials) if (!material.isEmpty()) {
+            known=true;
+            var key=MinecraftCompat.unitStack(material);
+            layers.computeIfAbsent(p.getY(), ignored->new LinkedHashMap<>()).merge(key,topUp?1L:(long)material.getCount(),Long::sum);
+        }
+        if (!known) unknownCost++;
+    }
+
+    private static boolean intrinsicDifference(BlockState a,BlockState b) {
+        for (var property:a.getProperties()) {
+            if (a.getValue(property).equals(b.getValue(property))) continue;
+            if (a.getBlock() instanceof StairBlock && property==StairBlock.SHAPE) continue;
+            if (a.getBlock() instanceof DoorBlock && property==DoorBlock.OPEN) continue;
+            if ((a.getBlock() instanceof CrossCollisionBlock || a.getBlock() instanceof WallBlock)
+                    && Set.of("north","south","east","west","up").contains(property.getName())) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private void addTarget(BlockPos p) {
+        targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
+        if(p.getY()<firstY) { firstY=p.getY(); firstTargets.clear(); }
+        if(p.getY()==firstY) firstTargets.add(new LayerRoute.Point(p.getX()+.5,p.getZ()+.5));
+    }
+
+    private void finish() {
+        if (!firstTargets.isEmpty()) {
+            double reach=Math.max(0,mc.player.blockInteractionRange()-.25);
+            // Preview uses a planned 3.5-block eye-to-click height. Flight must recompute from actual pose.
+            double horizontal=Math.sqrt(Math.max(0,reach*reach-3.5*3.5));
+            if (horizontal>0) {
+                var result=LayerRoute.plan(firstTargets,new LayerRoute.Point(mc.player.getX(),mc.player.getZ()),horizontal,4);
+                var next=result.stops().getFirst();
+                route="Y"+firstY+"  ·  "+result.stops().size()+" 个工位  ·  水平约 "+Math.round(result.distance())
+                    +" 格（几何预估）\n首个工位眼位 X/Z · "+String.format(Locale.ROOT,"%.1f / %.1f",next.x(),next.z());
+            } else route="当前距离不能覆盖计划打印高度";
+        } else route=unknown==0?"当前没有需要补放的工位":"待勘测区完成后重算工位";
+        batch=looseBatch();
+    }
+
+    private List<String> looseBatch() {
+        Map<ItemStackTemplate,Long> held=new HashMap<>(), room=new HashMap<>(), order=new LinkedHashMap<>();
+        int empty=0;
+        for(int i=0;i<36;i++) {
+            var stack=mc.player.getInventory().getItem(i);
+            if(stack.isEmpty()) { empty++; continue; }
+            var key=MinecraftCompat.unitStack(stack);
+            held.merge(key,(long)stack.getCount(),Long::sum);
+            room.merge(key,(long)Math.max(0,stack.getMaxStackSize()-stack.getCount()),Long::sum);
+            var box=stack.get(DataComponents.CONTAINER);
+            if(box!=null && stack.getItem() instanceof net.minecraft.world.item.BlockItem block && block.getBlock() instanceof ShulkerBoxBlock)
+                for(var inside:box.nonEmptyItems()) held.merge(inside.withCount(1),(long)inside.count(),Long::sum);
+        }
+        int free=Math.max(0,empty-2);
+        for(var layer:layers.values()) {
+            boolean complete=true;
+            var entries=layer.entrySet().stream().sorted(Map.Entry.comparingByValue()).toList();
+            for(var entry:entries) {
+                var key=entry.getKey();
+                long already=Math.min(held.getOrDefault(key,0L),entry.getValue());
+                held.merge(key,-already,Long::sum);
+                long need=entry.getValue()-already, partial=room.getOrDefault(key,0L);
+                if(need==0) continue;
+                int max=key.create().getMaxStackSize();
+                long take=Math.min(need,partial+(long)free*max);
+                if(take<need) complete=false;
+                if(take==0) continue;
+                int slots=(int)Math.ceilDiv(Math.max(0,take-partial),(long)max);
+                free-=slots;
+                room.put(key,partial+(long)slots*max-take);
+                order.merge(key,take,Long::sum);
+            }
+            if(!complete) break;
+        }
+        List<String> lines=new ArrayList<>();
+        if(order.isEmpty()) lines.add(layers.isEmpty()?"已核算部分无需申请散料":empty<=2?"收货余位不足，或建材已随身携带":"现有随身建材可覆盖已核算需求");
+        else order.forEach((key,n)->lines.add(key.create().getHoverName().getString()+" × "+n));
+        return List.copyOf(lines);
+    }
+
+    public boolean done() { return done; }
+    public String name() { return placement.getName(); }
+    public String progress() { return done ? "目标 "+targetCells+" 格  ·  缺块 "+missing+"  ·  状态待核 "+wrongState
+        : "核算中，已检查 "+visited+" 格"; }
+    public String route() { return route; }
+    public List<String> batch() { return batch; }
+    public String omissions() { return "待勘测或重叠 "+unknown+" 格  ·  用料待核 "+unknownCost+" 格"; }
+    public NavigableMap<Integer,Map<BlockPos,BlockState>> targets() { return Collections.unmodifiableNavigableMap(targets); }
+    public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
+    public long unknown() { return unknown; }
+    public long unknownCost() { return unknownCost; }
+    public fi.dy.masa.litematica.world.WorldSchematic projectedWorld(){return projected;}
+    public String fingerprint() { return placement.getSchematicFile()+"|"+transform; }
+    public boolean current() {
+        return mc.level==world && DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement()==placement
+            && placement.isEnabled() && signature().equals(transform);
+    }
+    public static boolean matches(BlockState wanted,BlockState actual) {
+        return wanted.is(actual.getBlock()) && !intrinsicDifference(wanted,actual);
+    }
+}

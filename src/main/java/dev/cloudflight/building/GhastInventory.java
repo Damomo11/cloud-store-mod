@@ -1,0 +1,263 @@
+package dev.cloudflight.building;
+
+import dev.cloudflight.compat.MinecraftCompat;
+
+import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ShulkerBoxMenu;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+
+/** Server-window transfers, one click at a time. The source box remains a player inventory item. */
+public final class GhastInventory {
+    private final Minecraft mc=Minecraft.getInstance();
+    private int box=-1, age, lastCount, wait, packFrom=-1, targetLoose, menuId=-1,openRetries,restoreAttempts;
+    private Item wanted;
+    private ItemStack source=ItemStack.EMPTY;
+    private String phase="";
+    private long beforeAck;
+    private static final Map<Integer,Long> acknowledgements=new HashMap<>();
+    public static void acknowledge(int window,int state) {
+        acknowledgements.merge(window,1L,Long::sum);
+        GhastBuilder.record("server_container",Map.of("window",window,"state",state));
+    }
+
+    public static boolean box(ItemStack stack) {
+        return stack.getItem() instanceof BlockItem i && i.getBlock() instanceof ShulkerBoxBlock;
+    }
+    public static Map<Item,Long> counts(boolean includeBoxes) {
+        Map<Item,Long> counts=new LinkedHashMap<>();
+        var player=Minecraft.getInstance().player;
+        if(player==null)return counts;
+        for(int i=0;i<36;i++) {
+            var s=player.getInventory().getItem(i);
+            if(s.isEmpty())continue;
+            if(box(s) || ItemStack.isSameItemSameComponents(s,s.getItem().getDefaultInstance()))
+                counts.merge(s.getItem(),(long)s.getCount(),Long::sum);
+            if(includeBoxes && box(s)) {
+                var contents=s.get(DataComponents.CONTAINER);
+                if(contents!=null)for(var item:contents.nonEmptyItems())
+                    if(ItemStack.isSameItemSameComponents(item.create(),item.item().value().getDefaultInstance()))
+                        counts.merge(item.item().value(),(long)item.count(),Long::sum);
+            }
+        }
+        return counts;
+    }
+    public static int emptySlots() {
+        int count=0;var p=Minecraft.getInstance().player;
+        for(int i=0;i<36;i++)if(p.getInventory().getItem(i).isEmpty())count++;
+        return count;
+    }
+    public static List<Map<String,Object>> snapshot() {
+        List<Map<String,Object>> rows=new ArrayList<>();var p=Minecraft.getInstance().player;
+        if(p==null)return rows;
+        for(int i=0;i<36;i++) {
+            var s=p.getInventory().getItem(i);if(s.isEmpty())continue;
+            var row=new LinkedHashMap<String,Object>();row.put("slot",i);row.put("id",BuiltInRegistries.ITEM.getKey(s.getItem()).toString());row.put("count",s.getCount());
+            var outer=s.copy();outer.remove(DataComponents.CONTAINER);row.put("components",outer.getComponentsPatch().toString());
+            var container=s.get(DataComponents.CONTAINER);
+            if(box(s) && container!=null) {
+                var slots=net.minecraft.core.NonNullList.withSize(27,ItemStack.EMPTY);container.copyInto(slots);
+                var contents=new ArrayList<Map<String,Object>>();
+                for(int inner=0;inner<slots.size();inner++) {
+                    var q=slots.get(inner);
+                    if(!q.isEmpty())contents.add(Map.of("slot",inner,"id",BuiltInRegistries.ITEM.getKey(q.getItem()).toString(),
+                        "count",q.getCount(),"components",q.getComponentsPatch().toString()));
+                }
+                row.put("contents",contents);
+            }
+            rows.add(row);
+        }
+        var cursor=p.containerMenu.getCarried();
+        if(!cursor.isEmpty())rows.add(Map.of("slot",-1,"id",BuiltInRegistries.ITEM.getKey(cursor.getItem()).toString(),
+            "count",cursor.getCount(),"components",cursor.getComponentsPatch().toString(),"window",p.containerMenu.containerId));
+        return rows;
+    }
+    public boolean active() { return box>=0; }
+    public boolean unpack(Item item) {
+        return unpack(item,256);
+    }
+    public boolean unpack(Item item,int amount) {
+        if(active())return true;
+        if(counts(false).getOrDefault(item,0L)>0)return false;
+        if(emptySlots()<1)throw new IllegalStateException("开盒取料需要背包有一个空位");
+        for(int i=0;i<36;i++) {
+            var s=mc.player.getInventory().getItem(i);var contents=s.get(DataComponents.CONTAINER);
+            if(box(s) && contents!=null && contents.nonEmptyItemCopyStream().anyMatch(x->ItemStack.isSameItemSameComponents(x,item.getDefaultInstance()))) {
+                if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())
+                    throw new IllegalStateException("开盒前背包窗口或光标有未完成操作");
+                box=i;wanted=item;source=s.copy();age=0;wait=8;phase="prepareOpen";lastCount=0;openRetries=restoreAttempts=0;
+                packFrom=-1;
+                menuId=-1;
+                long available=contents.nonEmptyItemCopyStream().filter(x->ItemStack.isSameItemSameComponents(x,item.getDefaultInstance())).mapToLong(ItemStack::getCount).sum();
+                targetLoose=(int)Math.min(available,Math.min(amount,Math.max(item.getDefaultInstance().getMaxStackSize(),
+                    (emptySlots()-2)*item.getDefaultInstance().getMaxStackSize())));
+                GhastBuilder.record("box_open_planned",Map.of("inventorySlot",i,"item",item.toString(),"targetLoose",targetLoose));
+                return true;
+            }
+        }
+        return false;
+    }
+    public void tick() {
+        if(!active())return;
+        age++;
+        if(wait>0){wait--;return;}
+        if(phase.equals("packConfirm") || phase.equals("takeConfirm")) {
+            var actual=mc.player.getInventory().getItem(box);
+            long originalInside=0,actualInside=0;
+            var oldContents=source.get(DataComponents.CONTAINER);
+            if(oldContents!=null)for(var item:oldContents.nonEmptyItems())
+                if(ItemStack.isSameItemSameComponents(item.create(),wanted.getDefaultInstance()))originalInside+=item.count();
+            var newContents=actual.get(DataComponents.CONTAINER);
+            if(newContents!=null)for(var item:newContents.nonEmptyItems())
+                if(ItemStack.isSameItemSameComponents(item.create(),wanted.getDefaultInstance()))actualInside+=item.count();
+            long loose=counts(false).getOrDefault(wanted,0L);
+            long moved=phase.equals("packConfirm")?lastCount-loose:loose-lastCount;
+            boolean balanced=phase.equals("packConfirm")?actualInside-originalInside==moved:originalInside-actualInside==moved;
+            if(actual.is(source.getItem()) && mc.player.containerMenu==mc.player.inventoryMenu
+                    && mc.player.containerMenu.getCarried().isEmpty() && moved>0 && balanced) {
+                GhastBuilder.record(phase.equals("packConfirm")?"box_packed":"box_transfer_confirmed",Map.of(
+                    "item",wanted.toString(),"moved",moved,"boxSlot",box,"sourceBefore",originalInside,"sourceAfter",actualInside,"looseAfter",loose));
+                box=-1;wanted=null;packFrom=-1;source=ItemStack.EMPTY;return;
+            }
+            if(age>160)throw new IllegalStateException("关盒后源盒与背包数量尚未对账");
+            return;
+        }
+        if(mc.player.containerMenu instanceof ShulkerBoxMenu menu) {
+            if(phase.equals("open") || phase.equals("prepareOpen") || phase.equals("restoreOpen")) {
+                if(menu.getStateId()==0 || !matchesSource(menu)) {
+                    if(age>160)throw new IllegalStateException("潜影盒窗口内容与源盒记录不符，保留窗口供核对");
+                    wait=2;return;
+                }
+                menuId=menu.containerId;phase=packFrom<0?"take":"put";
+                GhastBuilder.record("box_opened",Map.of("sourceSlot",box,"window",menu.containerId,"retry",openRetries));wait=3;return;
+            }
+            if(menu.containerId!=menuId)throw new IllegalStateException("潜影盒窗口被其他窗口替换");
+            int before=Math.toIntExact(counts(false).getOrDefault(wanted,0L));
+            long ack=acknowledgements.getOrDefault(menu.containerId,0L);
+            if(packFrom>=0 && phase.equals("putWait") && before==targetLoose && menu.getCarried().isEmpty()) {
+                mc.player.closeContainer();MinecraftCompat.setScreen(mc,null);phase="packConfirm";age=0;wait=3;return;
+            }
+            if(packFrom>=0) {
+                if(!phase.equals("put")) {
+                    if(age>160)throw new IllegalStateException("装盒移动未获服务端确认");
+                    return;
+                }
+                int from=-1,to=-1;
+                for(int i=27;i<menu.slots.size();i++)if(menu.getSlot(i).container==mc.player.getInventory()
+                        && menu.getSlot(i).getContainerSlot()==packFrom)from=i;
+                if(from<0 || !menu.getSlot(from).getItem().is(wanted))throw new IllegalStateException("装盒来源栏位发生变化");
+                var stack=menu.getSlot(from).getItem();
+                for(int i=0;i<27;i++) {
+                    var inner=menu.getSlot(i).getItem();
+                    if(inner.isEmpty() || ItemStack.isSameItemSameComponents(inner,stack) && inner.getMaxStackSize()-inner.getCount()>=stack.getCount()){to=i;break;}
+                }
+                if(to<0)throw new IllegalStateException("目标潜影盒没有足够空间");
+                lastCount=before;
+                targetLoose=before-stack.getCount();
+                beforeAck=ack;
+                mc.gameMode.handleContainerInput(menu.containerId,from,0,ContainerInput.PICKUP,mc.player);
+                mc.gameMode.handleContainerInput(menu.containerId,to,0,ContainerInput.PICKUP,mc.player);
+                if(!menu.getCarried().isEmpty())mc.gameMode.handleContainerInput(menu.containerId,from,0,ContainerInput.PICKUP,mc.player);
+                phase="putWait";wait=8;return;
+            }
+            if((before>=targetLoose || before>0 && menu.slots.subList(0,27).stream().noneMatch(s->s.getItem().is(wanted))) && menu.getCarried().isEmpty()) {
+                mc.player.closeContainer();MinecraftCompat.setScreen(mc,null);phase="takeConfirm";age=0;wait=3;return;
+            }
+            if(phase.equals("takeWait") && before<=beforeAck) {
+                if(age>160)throw new IllegalStateException("开盒取料等待服务器槽位更新超时");
+                return;
+            }
+            for(int i=0;i<27;i++)if(ItemStack.isSameItemSameComponents(menu.getSlot(i).getItem(),wanted.getDefaultInstance())) {
+                beforeAck=before;
+                mc.gameMode.handleContainerInput(menu.containerId,i,0,ContainerInput.QUICK_MOVE,mc.player);
+                GhastBuilder.record("box_take_requested",Map.of("innerSlot",i,"count",menu.getSlot(i).getItem().getCount(),"item",wanted.toString()));
+                phase="takeWait";wait=4;return;
+            }
+        }
+        if(phase.equals("restoreOpen")) {
+            var cursor=mc.player.containerMenu.getCarried();
+            if(mc.player.containerMenu==mc.player.inventoryMenu && cursor.isEmpty()
+                    && ItemStack.isSameItemSameComponents(mc.player.getInventory().getItem(box),source)) {
+                phase="prepareOpen";wait=8;age=0;return;
+            }
+            if(mc.player.containerMenu==mc.player.inventoryMenu && ItemStack.isSameItemSameComponents(cursor,source)
+                    && mc.player.getInventory().getItem(box).isEmpty() && restoreAttempts<3) {
+                mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId,inventorySlot(box),0,ContainerInput.PICKUP,mc.player);
+                restoreAttempts++;wait=8;age=0;return;
+            }
+            throw new IllegalStateException("开盒重试前未能确认源盒归位，停止操作");
+        }
+        if(phase.equals("prepareOpen")) {requestOpen();return;}
+        if(age>160) {
+            if(!phase.equals("open") || mc.player.containerMenu!=mc.player.inventoryMenu)
+                throw new IllegalStateException("潜影盒取料状态未确认，保留源盒栏位 "+box);
+            var cursor=mc.player.containerMenu.getCarried();
+            boolean onCursor=ItemStack.isSameItemSameComponents(cursor,source) && mc.player.getInventory().getItem(box).isEmpty();
+            boolean inSlot=cursor.isEmpty() && ItemStack.isSameItemSameComponents(mc.player.getInventory().getItem(box),source);
+            if(!onCursor && !inSlot)throw new IllegalStateException("开盒超时且源盒位置不明，停止自动重试");
+            if(onCursor){mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId,inventorySlot(box),0,ContainerInput.PICKUP,mc.player);restoreAttempts=1;}
+            if(openRetries>=2)throw new IllegalStateException("潜影盒开窗已重试两次，源盒保留在原栏位 "+box);
+            openRetries++;phase="restoreOpen";age=0;wait=8;
+            GhastBuilder.record("box_open_retry",Map.of("boxSlot",box,"retry",openRetries,"restoredCursor",onCursor));
+        }
+    }
+    private boolean matchesSource(ShulkerBoxMenu menu) {
+        var expected=net.minecraft.core.NonNullList.withSize(27,ItemStack.EMPTY);
+        var contents=source.get(DataComponents.CONTAINER);
+        if(contents!=null)contents.copyInto(expected);
+        for(int i=0;i<27;i++) {
+            var actual=menu.getSlot(i).getItem();var before=expected.get(i);
+            if(actual.getCount()!=before.getCount() || !ItemStack.isSameItemSameComponents(actual,before))return false;
+        }
+        return true;
+    }
+    private void requestOpen() {
+        if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty()
+                || !ItemStack.isSameItemSameComponents(mc.player.getInventory().getItem(box),source))
+            throw new IllegalStateException("开盒前源盒或光标发生变化，停止操作");
+        mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId,inventorySlot(box),1,ContainerInput.PICKUP,mc.player);
+        phase="open";age=0;wait=4;
+        GhastBuilder.record("box_open_requested",Map.of("inventorySlot",box,"item",wanted.toString(),"retry",openRetries));
+    }
+    public void cancel() {
+        if(active() && mc.player!=null && mc.player.containerMenu==mc.player.inventoryMenu
+                && mc.player.getInventory().getItem(box).isEmpty()) {
+            var cursor=mc.player.containerMenu.getCarried();
+            if(cursor.getCount()==source.getCount() && ItemStack.isSameItemSameComponents(cursor,source)) {
+                mc.gameMode.handleContainerInput(mc.player.inventoryMenu.containerId,inventorySlot(box),0,ContainerInput.PICKUP,mc.player);
+                GhastBuilder.record("box_cursor_returned_on_pause",Map.of("boxSlot",box,"source",source.toString()));
+            }
+        }
+        if(active() && mc.player!=null && mc.player.containerMenu instanceof ShulkerBoxMenu
+                && mc.player.containerMenu.containerId==menuId){mc.player.closeContainer();MinecraftCompat.setScreen(mc,null);}
+        box=-1;wanted=null;packFrom=-1;
+    }
+    public static int inventorySlot(int index) { return index<9?36+index:index; }
+    public boolean pack(Item item,int keep) {
+        if(active())return true;
+        long held=counts(false).getOrDefault(item,0L);
+        int from=-1;
+        for(int i=0;i<36;i++) {
+            var stack=mc.player.getInventory().getItem(i);
+            if(ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()) && held-stack.getCount()>=keep){from=i;break;}
+        }
+        if(from<0)return false;
+        for(int i=0;i<36;i++) {
+            var stack=mc.player.getInventory().getItem(i);
+            if(!box(stack))continue;
+            var contents=stack.get(DataComponents.CONTAINER);
+            int used=contents==null?0:(int)contents.nonEmptyItemCopyStream().count();
+            if(used>=27)continue;
+            if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())
+                throw new IllegalStateException("装盒前需要先完成当前容器操作");
+            box=i;packFrom=from;wanted=item;source=stack.copy();age=0;wait=8;phase="prepareOpen";lastCount=0;menuId=-1;openRetries=restoreAttempts=0;
+            GhastBuilder.record("box_pack_requested",Map.of("sourceSlot",from,"boxSlot",i,"item",item.toString()));
+            return true;
+        }
+        return false;
+    }
+}

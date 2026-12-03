@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Exercise real warehouse HTTP/login code against a local HTTPS fixture, without Minecraft."""
+from pathlib import Path
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import gzip
+import ssl
+import subprocess
+import threading
+import time
+
+root = Path(__file__).resolve().parent
+work = root / 'build/login-test'
+work.mkdir(parents=True, exist_ok=True)
+subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
+                '-keyout', str(work / 'key.pem'), '-out', str(work / 'cert.pem')],
+               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(['openssl', 'pkcs12', '-export', '-inkey', str(work / 'key.pem'),
+                '-in', str(work / 'cert.pem'), '-out', str(work / 'trust.p12'),
+                '-passout', 'pass:fixture-only'], check=True)
+
+
+class Handler(BaseHTTPRequestHandler):
+    sessions = {}
+    mode = 'normal'
+    requests = []
+    failures = 0
+    bridge_requests = []
+    order_bodies = []
+
+    def log_message(self, *_):
+        pass
+
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            pass  # Expected when the client cancels a background inventory request.
+
+    def do_POST(self):
+        self.handle_api()
+
+    def do_GET(self):
+        self.handle_api()
+
+    def handle_api(self):
+        cls = type(self)
+        raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        body = json.loads(raw) if raw else {}
+        if self.path == '/bridge/restock':
+            session = self.headers.get('Authorization', '').removeprefix('Bearer cs_sid=')
+            if self.headers.get('Cookie') or cls.sessions.get(session) != 'FixturePlayer':
+                self.reply({'ok': False, 'error': 'invalid reminder authentication'}, status=401)
+                return
+            cls.bridge_requests.append(body)
+            self.reply({'ok': True, 'message': 'fixture reminder accepted'}, sid='untrusted-bridge-cookie')
+            return
+        if self.path == '/api/compressed':
+            self.reply({'ok': True, 'value': 'compressed inventory'}, compressed=True)
+            return
+        if self.path == '/api/oversized':
+            self.reply({'ok': True, 'value': 'x' * 12_000_001}, compressed=True)
+            return
+        if self.path == '/api/slow-body':
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.flush()
+            time.sleep(2)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ssl.SSLError):
+                pass
+            return
+        if self.path.startswith('/api/control/'):
+            cls.mode = self.path.rsplit('/', 1)[-1]
+            cls.requests = []
+            cls.failures = 0
+            self.reply({'ok': True})
+            return
+        if self.path == '/api/requests':
+            self.reply({'ok': True, 'requests': cls.requests, 'bridgeRequests': cls.bridge_requests, 'orderBodies': cls.order_bodies})
+            return
+        cls.requests.append(self.command + ' ' + self.path)
+        cookie = self.headers.get('Cookie', '')
+        sid = cookie.removeprefix('cs_sid=')
+        if sid not in cls.sessions:
+            sid = 'fixture' + str(len(cls.sessions))
+            cls.sessions[sid] = None
+        if self.path == '/api/me':
+            if cls.mode == 'slow-me':
+                time.sleep(1)
+            if cls.mode == 'expired':
+                cls.mode = 'normal'
+                cls.sessions[sid] = None
+            if cls.mode == 'unauthorized':
+                cls.mode = 'normal'
+                self.reply({'ok': False, 'error': 'expired'}, sid, 401)
+                return
+            user = cls.sessions[sid]
+            if cls.mode == 'wrong-user':
+                user = 'AnotherPlayer'
+                cls.mode = 'normal'
+            data = {'ok': True, 'loggedIn': user is not None, 'owners': [{'ownerUuid': 'fixture-owner', 'label': 'Fixture'}],
+                    'defaultOwnerUuid': 'fixture-owner', 'botName': 'FixtureBot'}
+            if user:
+                data['user'] = {'username': user, 'isAdmin': False}
+            self.reply(data, sid)
+        elif self.path == '/api/login/challenge' and self.command == 'POST':
+            if cls.mode == 'failure':
+                cls.failures += 1
+                self.reply({'ok': False, 'error': 'fixture unavailable'}, sid, 503)
+            else:
+                self.reply({'ok': True, 'command': '/msg FixtureBot 登录 123456'}, sid)
+        elif self.path == '/api/login/challenge':
+            if cls.mode == 'pending':
+                self.reply({'ok': True, 'status': 'pending'}, sid)
+            else:
+                cls.sessions[sid] = 'FixturePlayer'
+                self.reply({'ok': True, 'status': 'approved'}, sid)
+        elif self.path == '/api/logout':
+            cls.sessions[sid] = None
+            self.reply({'ok': True}, sid, 401 if cls.mode == 'logout-expired' else 200)
+        elif self.path.startswith('/api/inventory?'):
+            if cls.mode == 'slow-inventory':
+                time.sleep(2)
+            self.reply({'ok': True, 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone',
+                                             'displayName': 'Stone', 'available': 64}]}, sid, compressed=True)
+        elif self.path in ('/api/action/withdraw', '/api/action/withdraw-deposit', '/api/action/withdraw/plan'):
+            cls.order_bodies.append(json.dumps(body,separators=(',',':')))
+            if not cls.sessions[sid]:
+                self.reply({'ok': False, 'error': 'not authenticated'}, sid, 401)
+            elif body.get('ownerUuid') != 'fixture-owner' or not body.get('items'):
+                self.reply({'ok': False, 'error': 'invalid order'}, sid, 400)
+            elif cls.mode == 'insufficient':
+                self.reply({'ok': False, 'error': '库存不足'}, sid, 409)
+            else:
+                self.reply({'ok': True, 'message': 'fixture order accepted'}, sid)
+        else:
+            self.reply({'ok': False, 'error': 'unexpected route'}, sid, 404)
+
+    def reply(self, data, sid=None, status=200, compressed=False):
+        body = json.dumps(data).encode()
+        if compressed:
+            if 'gzip' not in self.headers.get('Accept-Encoding', ''):
+                raise AssertionError('Client did not request compression')
+            body = gzip.compress(body)
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        if compressed:
+            self.send_header('Content-Encoding', 'gzip')
+        if sid:
+            self.send_header('Set-Cookie', f'cs_sid={sid}; HttpOnly; Path=/; Max-Age=2592000')
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            pass
+
+
+server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(work / 'cert.pem', work / 'key.pem')
+server.socket = context.wrap_socket(server.socket, server_side=True)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
+target = os.environ.get('HUB_MC_TARGET', '26.3')
+compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
+classpath = str(compiled / 'classes') + ':' + next(
+    value for value in (compiled / 'classpath.txt').read_text().strip().split(':')
+    if '/gson/' in value)
+sources = [root / 'src/main/java/dev/cloudflight' / name for name in
+           ('HubWarehouse.java', 'HubCloudApi.java', 'HubCloudSettings.java')]
+sources.extend(sorted((root / 'src/test/login').rglob('*.java')))
+sources.append(root / 'tests/WarehouseImportTest.java')
+classes = work / 'classes'
+classes.mkdir(exist_ok=True)
+try:
+    subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8',
+                    '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
+    subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
+                    '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
+                    'dev.cloudflight.WarehouseLoginTest', f'https://localhost:{server.server_port}'], check=True)
+    subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
+                    '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
+                    'dev.cloudflight.WarehouseImportTest', f'https://localhost:{server.server_port}'], check=True)
+finally:
+    server.shutdown()

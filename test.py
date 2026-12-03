@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Offline tests only. Does not connect to Minecraft or start a flight."""
+from pathlib import Path
+import subprocess
+import argparse
+import os
+import sys
+
+root = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--minecraft', choices=('26.1.2','26.3','all'), default='all')
+args = parser.parse_args()
+subprocess.run(['python3', str(root / 'test-installer.py')], check=True)
+subprocess.run(['python3', str(root / 'test-login.py')], check=True)
+subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
+java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
+for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
+    print('Testing Minecraft',target,flush=True)
+    subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
+    classes = root / 'build/test-classes' / target
+    classes.mkdir(parents=True, exist_ok=True)
+    compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
+    classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_text()
+    sources = sorted((root / 'src/test/java').rglob('*.java'))
+    subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
+    for test in (
+        'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
+        'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest',
+        'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest',
+        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'AssistantRegistryTest', 'LayerRouteTest', 'WarehouseVanillaTooltipTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest',
+    ):
+        result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
+        if result.returncode:
+            sys.exit(result.returncode)

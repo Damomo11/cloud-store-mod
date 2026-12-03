@@ -1,21 +1,29 @@
 {
   "schemaVersion": 1,
-  "id": "cloudstore",
-  "version": "${version}",
-  "name": "Cloud Store",
-  "description": "View and operate a cloud-store inventory inside Minecraft.",
-  "authors": ["cloud-store contributors"],
-  "contact": {},
-  "license": "MIT",
+  "id": "flight_console",
+  "version": "0.10.2",
+  "name": "TSL Hub",
+  "authors": [
+    "Muyu"
+  ],
+  "description": "云端仓库取货与合成、可扩展日常助手（传送/修装备/自动飞行测试中）及自动更新。",
   "environment": "client",
+  "jars": [
+    {
+      "file": "META-INF/jars/sqlite-jdbc-3.49.1.0.jar"
+    }
+  ],
   "entrypoints": {
     "client": [
-      "com.cloudstore.client.CloudStoreClient"
+      "dev.cloudflight.FlightClient"
     ]
   },
+  "mixins": [
+    "muyu-flight.mixins.json"
+  ],
   "depends": {
-    "fabricloader": ">=0.19.5",
-    "minecraft": ">=26.2 <26.3",
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.3",
     "java": ">=25",
     "fabric-api": "*"
   }

@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "dev.cloudflight.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "FlightPacketMixin",
+    "LegacyPrinterOwnershipMixin",
+    "LegacyProjectionSaveMixin",
+    "GhastMiningGuardMixin",
+    "GhastProjectionWorldMixin",
+    "ReconnectTargetMixin",
+    "BuildKeyboardMixin",
+    "BuildMouseMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "plugin": "dev.cloudflight.compat.OptionalMixinPlugin"
+}

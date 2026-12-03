@@ -1,0 +1,93 @@
+package dev.cloudflight;
+
+import com.google.gson.*;
+import java.io.*;
+import java.net.*;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.*;
+import java.util.zip.GZIPInputStream;
+
+/** Independent implementation of the documented warehouse HTTP contract. */
+public final class HubCloudApi {
+    public static final class Rejected extends IOException {
+        final boolean unauthorized;
+        Rejected(String message) { this(message, false); }
+        Rejected(String message, boolean unauthorized) { super(message); this.unauthorized = unauthorized; }
+    }
+    private final URI base;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+        .followRedirects(HttpClient.Redirect.NEVER).build();
+    private String session = "";
+    private final Duration timeout;
+    private final URI restockEndpoint;
+    HubCloudApi(String endpoint) { this(endpoint, Duration.ofSeconds(30)); }
+    HubCloudApi(String endpoint, Duration timeout) {
+        this(endpoint, timeout, URI.create("https://101.42.109.219/tsl-hub/bridge/restock"));
+    }
+    HubCloudApi(String endpoint, Duration timeout, URI restockEndpoint) {
+        base = endpoint(endpoint); this.timeout = timeout; this.restockEndpoint = restockEndpoint;
+    }
+    String session() { return session; }
+    void session(String cookie) {
+        if (!cookie.isEmpty() && !cookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) throw new IllegalArgumentException("无效的云仓会话");
+        session = cookie;
+    }
+    static URI endpoint(String value) {
+        URI uri = URI.create(value.strip());
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null ||
+                uri.getFragment() != null || uri.getQuery() != null) throw new IllegalArgumentException("云仓地址需要使用 HTTPS");
+        return URI.create(uri.toString().replaceAll("/+$", "") + "/");
+    }
+    JsonObject request(String route, JsonObject body) throws IOException, InterruptedException {
+        if (!route.startsWith("/api/")) throw new IllegalArgumentException("无效的云仓接口");
+        URI target = URI.create(base.toString().replaceAll("/+$", "") + route);
+        return exchange(target, body, true);
+    }
+    JsonObject remindRestock(JsonObject body) throws IOException, InterruptedException {
+        return exchange(restockEndpoint, body, false);
+    }
+    private JsonObject exchange(URI target, JsonObject body, boolean warehouse) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(target).timeout(timeout).header("Accept", "application/json").header("Accept-Encoding", "gzip");
+        if (!session.isEmpty()) request.header(warehouse ? "Cookie" : "Authorization", warehouse ? session : "Bearer " + session);
+        if (body == null) request.GET();
+        else request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+        var pending = http.sendAsync(request.build(), BoundedBodyHandler.bytes(12_000_000));
+        HttpResponse<byte[]> response;
+        try { response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS); }
+        catch (TimeoutException error) { pending.cancel(true); throw new IOException("云仓请求超时，请稍后重试", error); }
+        catch (ExecutionException error) { throw new IOException("云仓连接失败：" + error.getCause().getMessage(), error.getCause()); }
+        catch (InterruptedException error) { pending.cancel(true); throw error; }
+        String encoding = response.headers().firstValue("Content-Encoding").orElse("identity");
+        InputStream bodyStream = new ByteArrayInputStream(response.body());
+        if (encoding.equalsIgnoreCase("gzip")) bodyStream = new GZIPInputStream(bodyStream);
+        else if (!encoding.equalsIgnoreCase("identity")) throw new IOException("不支持的云仓响应压缩格式");
+        try (InputStream stream = bodyStream) {
+            byte[] bytes = stream.readNBytes(12_000_001);
+            if (bytes.length > 12_000_000) throw new IOException("云仓响应过大");
+            for (String cookie : warehouse ? response.headers().allValues("set-cookie") : java.util.List.<String>of()) {
+                String first = cookie.split(";", 2)[0].strip();
+                if (first.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) session = first;
+            }
+            if (warehouse && response.statusCode() == 401) { session = ""; throw new Rejected("登录已过期，请重新登录云仓", true); }
+            JsonObject json;
+            try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
+            catch (RuntimeException error) { throw new IOException("云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）"); }
+            if (response.statusCode() / 100 != 2 || !json.has("ok") || !json.get("ok").getAsBoolean())
+                throw new Rejected(text(json, "error", text(json, "message", "请求失败（HTTP " + response.statusCode() + "）")));
+            return json;
+        }
+    }
+    public static String text(JsonObject value, String key, String fallback) {
+        return value != null && value.has(key) && value.get(key).isJsonPrimitive() ? value.get(key).getAsString() : fallback;
+    }
+    public static long number(JsonObject value, String key, long fallback) {
+        try { return value != null && value.has(key) && !value.get(key).isJsonNull() ? value.get(key).getAsBigDecimal().longValueExact() : fallback; }
+        catch (RuntimeException error) { return fallback; }
+    }
+    public static JsonArray array(JsonObject value, String key) {
+        return value != null && value.has(key) && value.get(key).isJsonArray() ? value.getAsJsonArray(key) : new JsonArray();
+    }
+    static String query(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+}
