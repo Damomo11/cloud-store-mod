@@ -96,7 +96,7 @@ def build(target):
     generated.parent.mkdir(parents=True, exist_ok=True)
     generated.write_text('package dev.cloudflight;\npublic final class BuildTarget {\n'
                          f' public static final String MINECRAFT = "{target}";\n'
-                         ' public static final String UPDATE_SOURCE = "https://101.42.109.219/tsl-hub/universal/latest.json";\n'
+                         ' public static final String UPDATE_SOURCE = "https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json";\n'
                          ' private BuildTarget() {}\n}\n')
     sources.append(generated)
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath,

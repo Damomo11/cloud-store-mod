@@ -189,7 +189,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     s=s.replace('client.keymapping.v1.KeyMappingHelper','client.keybinding.v1.KeyBindingHelper').replace('KeyMappingHelper.','KeyBindingHelper.')
     (java/'dev/cloudflight/compat/MinecraftCompat.java').parent.mkdir(parents=True,exist_ok=True)
     (java/'dev/cloudflight/compat/MinecraftCompat.java').write_text(s)
-    (java/'dev/cloudflight/BuildTarget.java').write_text('package dev.cloudflight;public final class BuildTarget {public static final String MINECRAFT="'+game+'";public static final String UPDATE_SOURCE="https://101.42.109.219/tsl-hub/universal/latest.json";}')
+    (java/'dev/cloudflight/BuildTarget.java').write_text('package dev.cloudflight;public final class BuildTarget {public static final String MINECRAFT="'+game+'";public static final String UPDATE_SOURCE="https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json";}')
     shutil.copytree(source_root/'src/main/resources',resources,dirs_exist_ok=True)
     mixins=json.loads((resources/'muyu-flight.mixins.json').read_text());mixins['compatibilityLevel']='JAVA_21';mixins['client']=['FlightPacketMixin','ReconnectTargetMixin'];mixins['refmap']='tsl-hub-legacy-refmap.json';(resources/'muyu-flight.mixins.json').write_text(json.dumps(mixins,indent=2)+'\n')
     meta=json.loads((resources/'fabric.mod.json').read_text());meta['version']=release_version;meta['depends']['minecraft']=game;meta['depends']['java']='>=21';meta.pop('jars',None);(resources/'fabric.mod.json').write_text(json.dumps(meta,indent=2)+'\n')

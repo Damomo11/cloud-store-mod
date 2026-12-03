@@ -373,7 +373,7 @@ public final class SettingsView implements HubView {
         HubUpdater updater = app.updater();
         HubTheme.card(g, font, x, y, w, h, "版本与自动更新", "当前版本 v" + updater.current());
         HubTheme.text(g, font, updater.status(), x + 12, y + 28, w - 24, HubTheme.ACCENT);
-        HubTheme.text(g, font, "个人服务器更新源 · 启动时及每 1 分钟自动检查", x + 12, y + 46, w - 24, HubTheme.MUTED);
+        HubTheme.text(g, font, "GitHub Releases 更新源 · 启动时及每 1 分钟自动检查", x + 12, y + 46, w - 24, HubTheme.MUTED);
         HubTheme.text(g, font, "版本更新记录", x + 12, y + 105, Math.max(60, w - 184), HubTheme.TEXT);
         int boxY = y + 128;
         int boxH = Math.max(32, y + h - 10 - boxY);

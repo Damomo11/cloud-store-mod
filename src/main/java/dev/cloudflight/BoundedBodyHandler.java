@@ -11,6 +11,9 @@ import java.util.concurrent.Flow;
 final class BoundedBodyHandler {
     private BoundedBodyHandler() {}
     static HttpResponse.BodyHandler<byte[]> bytes(long maximum) {
+        return bytes(maximum,"云仓响应过大");
+    }
+    static HttpResponse.BodyHandler<byte[]> bytes(long maximum,String message) {
         if (maximum < 0) throw new IllegalArgumentException("Negative response limit");
         return response -> new HttpResponse.BodySubscriber<byte[]>() {
             private final HttpResponse.BodySubscriber<byte[]> body = HttpResponse.BodySubscribers.ofByteArray();
@@ -24,7 +27,7 @@ final class BoundedBodyHandler {
                 for (ByteBuffer buffer : buffers) {
                     received += buffer.remaining();
                     if (received > maximum) {
-                        done = true; subscription.cancel(); body.onError(new IOException("云仓响应过大")); return;
+                        done = true; subscription.cancel(); body.onError(new IOException(message)); return;
                     }
                 }
                 body.onNext(buffers);

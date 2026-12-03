@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parent
 WORK=ROOT/'build/universal'
 CONFIG=json.loads((ROOT/'build-targets/universal.json').read_text())
 TARGETS=list(CONFIG['targets'])
-CHANNEL='https://101.42.109.219/tsl-hub/universal/latest.json'
+CHANNEL='https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json'
 PRISM=Path.home()/'Library/Application Support/PrismLauncher'
 JAVA=PRISM/'java/java-runtime-epsilon/bin'
 
@@ -124,7 +124,7 @@ def package(modules,source,version,source_sha):
     metadata['depends'].update({'minecraft':TARGETS,'java':'>=21','flight_console_runtime':'*'})
     sqlite=ROOT/'build/deps/sqlite-jdbc-3.49.1.0.jar'
     metadata['jars']=[{'file':name} for name,_ in entries]+[{'file':'META-INF/jars/'+sqlite.name}]
-    dist=ROOT/'dist'/f'muyu-hub-{version}.jar';dist.parent.mkdir(exist_ok=True)
+    dist=ROOT/'dist'/f'TSLHub-{version}-MC1.21.x-26.3-Universal.jar';dist.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(dist,'w',zipfile.ZIP_DEFLATED) as z:
         z.writestr('fabric.mod.json',json.dumps(metadata,ensure_ascii=False,indent=2))
         for name,data in shared.items():z.writestr(name,data)

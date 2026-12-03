@@ -8,7 +8,7 @@ for game in ('26.1.2','26.3'):
  destination=ROOT/('build' if game=='26.3' else 'build/26.1.2');source=WORK/'native'/game
  shutil.rmtree(destination/'classes',ignore_errors=True);shutil.copytree(source/'classes',destination/'classes');shutil.copy2(source/'classpath.txt',destination/'classpath.txt')
 checks=[]
-for name,command in [('behavior',['python3','test.py']),('update-matrix',['python3','test-update-matrix.py']),('all-clients',['python3','test-universal.py']),('optional-printers',['python3','test-universal.py','--printer']),('local-schematics',['python3','test-schematic.py'])]:
+for name,command in [('update-http',['python3','test-update-http.py']),('behavior',['python3','test.py']),('update-matrix',['python3','test-update-matrix.py']),('all-clients',['python3','test-universal.py']),('optional-printers',['python3','test-universal.py','--printer']),('local-schematics',['python3','test-schematic.py'])]:
  log=WORK/('validation-'+name+'.log')
  with log.open('w') as output:r=subprocess.run(command,cwd=ROOT,stdout=output,stderr=subprocess.STDOUT)
  if r.returncode:raise RuntimeError(name+' failed: '+str(log))

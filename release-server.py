@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Publish one universal package; keep the two original channels as one-time migration bridges."""
+import argparse,hashlib,json,shutil,subprocess,tarfile
+from datetime import datetime,timezone
+from concurrent.futures import ThreadPoolExecutor
+from build_universal_support import ROOT,WORK,TARGETS,_module
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--publish',action='store_true');parser.add_argument('--reuse-validation',action='store_true');args=parser.parse_args()
+if not args.reuse_validation:
+ subprocess.run(['python3','build-universal.py'],cwd=ROOT,check=True)
+ # Existing isolated behavioral fixtures consume the exact native module output.
+ for game in ('26.1.2','26.3'):
+  destination=ROOT/('build' if game=='26.3' else 'build/26.1.2');source=WORK/'native'/game
+  shutil.rmtree(destination/'classes',ignore_errors=True);shutil.copytree(source/'classes',destination/'classes');shutil.copy2(source/'classpath.txt',destination/'classpath.txt')
+ subprocess.run(['python3','validate-universal.py'],cwd=ROOT,check=True)
+receipt=json.loads((WORK/'build-receipt.json').read_text());validation=json.loads((WORK/'validation-receipt.json').read_text());version=receipt['version'];jar=__import__('pathlib').Path(receipt['jar'])
+if _module.fingerprint()!=receipt['sourceSha256'] or validation['sourceSha256']!=receipt['sourceSha256'] or validation['jarSha256']!=receipt['sha256'] or hashlib.sha256(jar.read_bytes()).hexdigest()!=receipt['sha256']:raise RuntimeError('Artifact/source/validation mismatch')
+if {c['name'] for c in validation['checks']}!={'behavior','update-matrix','all-clients','optional-printers','local-schematics','update-http'}:raise RuntimeError('Incomplete validation')
+for check in validation['checks']:
+ if hashlib.sha256(__import__('pathlib').Path(check['log']).read_bytes()).hexdigest()!=check['sha256']:raise RuntimeError('Validation log changed')
+for file,targets in [('test-receipt.json',TARGETS),('test-printer-receipt.json',['26.1','26.1.1','26.1.2','26.2','26.3'])]:
+ report=json.loads((WORK/file).read_text())
+ if report['sha256']!=receipt['sha256'] or [r['minecraft'] for r in report['results']]!=targets or not all(r['passed'] for r in report['results']):raise RuntimeError('Incomplete Fabric checks')
+stage=ROOT/'build/releases'/(version+'-universal-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'));site=stage/'site';site.mkdir(parents=True)
+history=ROOT/'src/main/resources/assets/flight_console/update-history.json';notes=json.loads(history.read_text())
+if notes[0]['version']!=version:raise RuntimeError('Missing release notes')
+(stage/'notes.txt').write_text(notes[0]['notes']+'\n');shutil.copy2(history,site/'history.json')
+for channel in ('universal','26.1.2','26.3'):
+ binary=jar if channel=='universal' else ROOT/f'dist/muyu-hub-0.10.0-compat+mc{channel}.jar'
+ published_name=f'muyu-hub-{version}.jar' if channel=='universal' else binary.name
+ shutil.copy2(binary,site/published_name)
+ channel_history=history;channel_notes=stage/'notes.txt'
+ if channel!='universal':
+  import zipfile
+  with zipfile.ZipFile(binary) as z:bridge_history=json.loads(z.read('assets/flight_console/update-history.json'))
+  channel_history=stage/('bridge-history-'+channel+'.json');channel_history.write_text(json.dumps(bridge_history,ensure_ascii=False))
+  channel_notes=stage/('bridge-notes-'+channel+'.txt');channel_notes.write_text(next(row['notes'] for row in bridge_history if row['version']=='0.10.0-compat'))
+ subprocess.run(['python3','release-update.py','--jar',str(binary),'--url','https://101.42.109.219/tsl-hub/'+published_name,'--notes',str(channel_notes),'--history',str(channel_history),'--output',str(site/channel/'latest.json')],cwd=ROOT,check=True)
+shutil.copy2(site/'26.3/latest.json',site/'latest.json')
+checksums={p.relative_to(site).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(site.rglob('*')) if p.is_file()}
+(site/'release-checksums.json').write_text(json.dumps(checksums,indent=2)+'\n')
+archive=stage/'release.tar.gz'
+with tarfile.open(archive,'w:gz') as z:
+ for p in sorted(site.rglob('*')):
+  if p.is_file():z.add(p,arcname=p.relative_to(site))
+print('Staged universal release: '+str(stage),flush=True)
+if not args.publish:raise SystemExit(0)
+ssh=['ssh','-T','-o','BatchMode=yes','-o','ConnectTimeout=10','qiye-server']
+expected=subprocess.run([*ssh,'sha256sum /opt/tsl-hub-updates/current/SHA256SUMS'],capture_output=True,text=True,check=True).stdout.split()[0]
+remote=subprocess.run([*ssh,'mktemp -d /tmp/tsl-hub-universal.XXXXXX'],capture_output=True,text=True,check=True).stdout.strip()
+if not remote.startswith('/tmp/tsl-hub-universal.') or not remote.removeprefix('/tmp/tsl-hub-universal.').isalnum():raise RuntimeError('Unexpected staging path')
+subprocess.run(['scp','-o','BatchMode=yes','-o','ConnectTimeout=10',str(archive),str(ROOT/'deploy-universal-update.py'),'qiye-server:'+remote+'/'],check=True)
+r=subprocess.run([*ssh,f'sudo -n python3 {remote}/deploy-universal-update.py {remote}/release.tar.gz {expected}'],capture_output=True,text=True,check=True)
+(stage/'deployment.json').write_text(r.stdout);print(r.stdout,flush=True)
+def verify(channel):
+ directory=stage/'public'/channel;directory.mkdir(parents=True)
+ def get(url,file):
+  p=directory/file;subprocess.run(['curl','-fsS','--proto','=https','--connect-timeout','10','--max-time','120','-H','Cache-Control: no-cache','-o',str(p),url],check=True);return p.read_bytes()
+ manifest=json.loads(get('https://101.42.109.219/tsl-hub/'+channel+'/latest.json','latest.json'));expected_game=TARGETS if channel=='universal' else channel;expected_version=version if channel=='universal' else '0.10.0-compat'
+ if manifest['version']!=expected_version or manifest['minecraft']!=expected_game:raise RuntimeError('Public manifest mismatch')
+ binary=get(manifest['url'],'package.jar')
+ if len(binary)!=manifest['bytes'] or hashlib.sha256(binary).hexdigest()!=manifest['sha256']:raise RuntimeError('Public binary checksum mismatch')
+ return {'channel':channel,'version':manifest['version'],'url':manifest['url'],'sha256':manifest['sha256'],'bytes':len(binary)}
+with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(verify,('universal','26.1.2','26.3')))
+(stage/'public-verification.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps({'publishedAndVerified':results}),flush=True)

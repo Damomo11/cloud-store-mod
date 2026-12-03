@@ -181,18 +181,9 @@ public final class HubUpdater {
         return path;
     }
     private byte[] fetch(URI uri,int maximum) throws Exception {
-        var response = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(2)).GET().build(),HttpResponse.BodyHandlers.ofInputStream());
-        try (InputStream stream = response.body()) {
-            if (response.statusCode()!=200) throw new IOException("更新源 HTTP " + response.statusCode());
-            byte[] data = stream.readNBytes(maximum+1);
-            if (data.length>maximum) throw new IOException("更新响应超出允许大小"); return data;
-        }
+        return HubUpdateTransport.fetch(http,uri,maximum);
     }
-    static URI secureUri(String text) {
-        URI uri = URI.create(text.strip());
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null || uri.getFragment()!=null) throw new IllegalArgumentException("更新地址需要 HTTPS");
-        return uri;
-    }
+    static URI secureUri(String text) { return HubUpdateTransport.secureUri(text); }
     static String sha256(byte[] bytes) throws Exception { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
     private static void validateJar(Path jar,String version) throws Exception {
         try (ZipFile file = new ZipFile(jar.toFile())) {
