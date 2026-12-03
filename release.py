@@ -59,5 +59,6 @@ if manifest['version']!=version or manifest['sha256']!=receipt['sha256'] or mani
 binary=get(manifest['url'],stage/'public-package.jar')
 if len(binary)!=receipt['bytes'] or hashlib.sha256(binary).hexdigest()!=receipt['sha256']:raise RuntimeError('Published binary mismatch')
 (stage/'public-verification.json').write_text(json.dumps({'version':version,'url':manifest['url'],'sha256':receipt['sha256'],'bytes':len(binary)},indent=2)+'\n')
+subprocess.run(['python3','test-published-update.py','https://github.com/'+repo+'/releases/download/'+channel_tag+'/latest.json','64000',hashlib.sha256((stage/'latest.json').read_bytes()).hexdigest()],cwd=ROOT,check=True)
 print('Published and verified: '+manifest['url'],flush=True)
 if args.migrate_server:subprocess.run(['python3','release-server.py','--reuse-validation','--publish'],cwd=ROOT,check=True)
