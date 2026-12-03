@@ -25,4 +25,5 @@ public final class MinecraftCompat {
     public static BlockHitResult hit(ServerboundUseItemOnPacket packet) { return packet.hitResult(); }
     public static InteractionHand hand(ServerboundUseItemOnPacket packet) { return packet.hand(); }
     public static int sequence(ServerboundUseItemOnPacket packet) { return packet.sequence(); }
+    public static int[] removedEntities(net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket packet) { return packet.entityIds().toIntArray(); }
 }

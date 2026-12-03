@@ -277,7 +277,8 @@ public final class GhastBuilder {
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
                     "flight",Map.of("velocity",mount().getDeltaMovement().toString(),"mountYaw",mount().getYRot(),"playerYaw",MC.player.getYRot(),
                         "playerPitch",MC.player.getXRot(),"target",String.valueOf(flight.goal()),
-                        "selectedSlot",MC.player.getInventory().getSelectedSlot(),"heldItem",MC.player.getMainHandItem().toString())));
+                        "selectedSlot",MC.player.getInventory().getSelectedSlot(),"heldItem",MC.player.getMainHandItem().toString(),
+                        "mountEntityId",mount().getId(),"playerEntityId",MC.player.getId(),"shift",MC.player.input.keyPresses.shift())));
                 checkpoint();
             }
             if(MinecraftCompat.screen(MC)!=null && !inventory.active())throw new IllegalStateException("玩家打开界面，施工交还手动操作");
