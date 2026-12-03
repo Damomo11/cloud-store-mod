@@ -30,7 +30,7 @@ public final class GhastBuilder {
     private GhastSupply supply;
     private UUID mountId;
     private Object connection;
-    private String phase="idle",beforePause="",status="未开始",afterBack="";
+    private String phase="idle",beforePause="",status="未开始",afterBack="",afterPacking="choose";
     private int ticks,age,stable,layer,lastRemaining,lastProgress,routeRound;
     private List<LayerRoute.Point> route=List.of();
     private int stop,clearanceRaises,supplyWindowLayers;
@@ -303,6 +303,7 @@ public final class GhastBuilder {
                 }
                 case "supply" -> {
                     checkSupplyPosition();
+                    if(supply==null && stowBeforeSupply())return;
                     if(supply==null)supply=new GhastSupply(windowDemand(),false);
                     supply.tick();status="背顶补货"+(supplyWindowLayers>0?"（计划 "+supplyWindowLayers+" 层）":"")+" · "+supply.status();
                     if(supply.ready()){
@@ -353,8 +354,15 @@ public final class GhastBuilder {
                     if(!inventory.active()){transition("print","开盒取料完成");printer.print();lastProgress=ticks;}
                 }
                 case "packing" -> {
+                    if(afterPacking.equals("supply")) {
+                        checkSupplyPosition();
+                        if(!onBack())throw new IllegalStateException("补货装盒必须站在绑定乐魂背顶");
+                    }
                     printer.pause();inventory.tick();status="整理背包 · "+inventory.status();
-                    if(!inventory.active())transition("choose","装盒完成，复核当前层");
+                    if(!inventory.active()) {
+                        String next=afterPacking;afterPacking="choose";
+                        transition(next,next.equals("supply")?"装盒完成，继续原地补货":"装盒完成，复核当前层");
+                    }
                 }
                 case "verify" -> verify();
                 default -> throw new IllegalStateException("未知施工阶段 "+phase);
@@ -437,6 +445,7 @@ public final class GhastBuilder {
             current.values().forEach(s->MaterialCache.getInstance().getItems(s).forEach(i->{if(!i.isEmpty())needed.add(i.getItem());}));
             for(var e:GhastInventory.counts(false).entrySet()) {
                 if(allDemand().containsKey(e.getKey()) && inventory.pack(e.getKey(),needed.contains(e.getKey())?64:0)) {
+                    afterPacking="choose";
                     transition("packing","将后续材料装入随身盒");return;
                 }
             }
@@ -446,6 +455,22 @@ public final class GhastBuilder {
             .filter(s->!s.isEmpty()).anyMatch(s->have.getOrDefault(s.getItem(),0L)==0);
         if(lacking) {supply=null;back("supply");return;}
         transition("arm","准备前往施工工位");
+    }
+    private boolean stowBeforeSupply() {
+        // No order exists yet. Retain a working stack and stow bulk materials
+        // before planning receipt capacity, even when they belong to this layer.
+        var needed=allDemand();var loose=GhastInventory.counts(false);
+        for(int keep:new int[]{64,0}) {
+            if(keep==0 && GhastInventory.emptySlots()>=6)break;
+            for(var e:loose.entrySet()) {
+                if(!needed.containsKey(e.getKey()) || !inventory.pack(e.getKey(),keep))continue;
+                afterPacking="supply";
+                recordLocal("supply_stow_started",Map.of("item",e.getKey().toString(),"loose",e.getValue(),"keep",keep,
+                    "emptySlots",GhastInventory.emptySlots(),"layer",layer,"stop",stop));
+                transition("packing","原地装盒，腾出下一批收货位置");return true;
+            }
+        }
+        return false;
     }
     private void beginRoute() {
         printer.layer(layer);
