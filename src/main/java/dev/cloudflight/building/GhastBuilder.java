@@ -217,7 +217,7 @@ public final class GhastBuilder {
             run.echoed.put(p.immutable(),state);
             record("server_block",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString()));
             var remaining=run.targets.get(p.getY());
-            if((remaining==null || !remaining.containsKey(p)) && !GhastProjectionPlan.matches(layer.get(p),state)) {
+            if((remaining==null || !remaining.containsKey(p)) && !run.plan.matchesAt(p,layer.get(p),state)) {
                 if(remaining==null){remaining=new LinkedHashMap<>();run.targets.put(p.getY(),remaining);}
                 remaining.put(p.immutable(),layer.get(p));
                 record("confirmed_block_changed",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString(),"activeLayer",run.layer));
@@ -423,7 +423,7 @@ public final class GhastBuilder {
         for(var e:current.entrySet()) {
             var actual=MC.level.getBlockState(e.getKey());
             var echo=echoed.get(e.getKey());
-            if(echo!=null && GhastProjectionPlan.matches(e.getValue(),echo) && GhastProjectionPlan.matches(e.getValue(),actual))completed.add(e.getKey());
+            if(echo!=null && plan.matchesAt(e.getKey(),e.getValue(),echo) && plan.matchesAt(e.getKey(),e.getValue(),actual))completed.add(e.getKey());
         }
         for(var p:completed){current.remove(p);echoed.remove(p);}
         if(!completed.isEmpty()) {
@@ -522,7 +522,7 @@ public final class GhastBuilder {
         var loose=GhastInventory.counts(false);
         for(var e:local) {
             var material=MaterialCache.getInstance().getRequiredBuildItemForState(e.getValue());
-            if(material.isEmpty() || GhastProjectionPlan.matches(e.getValue(),MC.level.getBlockState(e.getKey())))continue;
+            if(material.isEmpty() || plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))continue;
             if(loose.getOrDefault(material.getItem(),0L)==0) {
                 printer.pause();
                 int localNeed=(int)current.entrySet().stream().filter(t->MaterialCache.getInstance().getRequiredBuildItemForState(t.getValue()).is(material.getItem())).count();
@@ -543,7 +543,7 @@ public final class GhastBuilder {
         var min=BlockPos.containing(Math.min(body.minX,rider.minX),layer,Math.min(body.minZ,rider.minZ));
         var max=BlockPos.containing(Math.max(body.maxX,rider.maxX),layer,Math.max(body.maxZ,rider.maxZ));
         for(var p:BlockPos.betweenClosed(min,max)) {
-            var wanted=current.get(p);if(wanted==null || GhastProjectionPlan.matches(wanted,MC.level.getBlockState(p)))continue;
+            var wanted=current.get(p);if(wanted==null || plan.matchesAt(p,wanted,MC.level.getBlockState(p)))continue;
             var block=new net.minecraft.world.phys.AABB(p);
             if(body.intersects(block) || rider.intersects(block))blocked.add(p.immutable());
         }

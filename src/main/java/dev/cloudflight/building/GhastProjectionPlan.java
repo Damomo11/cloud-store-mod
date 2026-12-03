@@ -106,8 +106,7 @@ public final class GhastProjectionPlan {
         if (wanted.isAir()) return;
         targetCells++;
         var actual=world.getBlockState(p);
-        if (wanted.equals(actual)) return;
-        if (wanted.is(Blocks.DIRT) && actual.is(Blocks.GRASS_BLOCK)) return;
+        if (matchesAt(p,wanted,actual)) return;
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
             var above=p.above(); var cover=world.getBlockState(above);
             if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
@@ -227,6 +226,18 @@ public final class GhastProjectionPlan {
             && placement.isEnabled() && signature().equals(transform);
     }
     public static boolean matches(BlockState wanted,BlockState actual) {
+        return matches(wanted,actual,false);
+    }
+    public static boolean matches(BlockState wanted,BlockState actual,boolean grassHasExpectedCover) {
+        if(wanted.is(Blocks.DIRT) && actual.is(Blocks.GRASS_BLOCK))return true;
+        if(grassHasExpectedCover && wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT))return true;
         return wanted.is(actual.getBlock()) && !intrinsicDifference(wanted,actual);
+    }
+    /** Client-thread check: covered grass naturally decays beneath the planned floor. */
+    public boolean matchesAt(BlockPos p,BlockState wanted,BlockState actual) {
+        if(!wanted.is(Blocks.GRASS_BLOCK) || !actual.is(Blocks.DIRT))return matches(wanted,actual);
+        var above=p.above();var cover=world.getBlockState(above);
+        return matches(wanted,actual,cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)
+            && projected.getBlockState(above).is(cover.getBlock()));
     }
 }
