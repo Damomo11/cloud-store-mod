@@ -188,5 +188,7 @@ try:
     subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
                     '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
                     'dev.cloudflight.WarehouseImportTest', f'https://localhost:{server.server_port}'], check=True)
+    subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath,
+                    'dev.cloudflight.WarehouseReceiptTest'], check=True)
 finally:
     server.shutdown()

@@ -40,7 +40,7 @@ public final class HubWarehouse {
     private boolean busy, loggedIn, admin, challenge, watch;
     private boolean liveStock, inventoryRequest;
     private boolean buildOwnedRequests;
-    private String status = "请登录云仓", detail = "", craftPending = "", lastInfoKind = "";
+    private String status = "请登录云仓", detail = "", craftPending = "", craftBot = "", lastInfoKind = "";
     private String sentRestockId = "";
     private JsonObject me = new JsonObject();
     private JsonObject lastPlan, lastInfoJson;
@@ -60,7 +60,7 @@ public final class HubWarehouse {
             buildOwnedRequests=false;
             inventoryDirty = false; nextPoll = lastInventoryRequest = 0;
             items = List.of(); cache.clear(); cart.clear(); me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
-            owner = defaultOwner = bot = craftPending = ""; deliveryUntil = 0; quotaUsed = -1; quotaTotal = -1; liveStock = false;
+            owner = defaultOwner = bot = craftPending = craftBot = ""; deliveryUntil = 0; quotaUsed = -1; quotaTotal = -1; liveStock = false;
             status = "请登录云仓"; detail = ""; replies.clear(); revision++;
             api = null; scope = self = ""; autoLoginPending = signingIn = false; loginFailures = 0; sessionWarning = "";
         }
@@ -116,7 +116,7 @@ public final class HubWarehouse {
         if (!oldEndpoint.equals(normalized)) {
             generation++; busy = loggedIn = admin = challenge = false; cache.clear(); items = List.of(); cart.clear();
             me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = ""; quotaUsed = -1; quotaTotal = -1;
-            owner = defaultOwner = craftPending = ""; api = new HubCloudApi(normalized);
+            owner = defaultOwner = craftPending = craftBot = ""; api = new HubCloudApi(normalized);
             autoLoginPending = true; signingIn = false; loginFailures = 0; nextLoginAttempt = 0;
             status = "地址已保存，准备自动登录";
         } else status = "云仓设置已保存";
@@ -209,7 +209,7 @@ public final class HubWarehouse {
             forgetSession(); autoLoginPending = signingIn = false;
             generation++; api = new HubCloudApi(preferences().endpoint); loggedIn = admin = challenge = false;
             items = List.of(); cache.clear(); cart.clear(); me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
-            quotaUsed = -1; quotaTotal = -1; owner = defaultOwner = craftPending = "";
+            quotaUsed = -1; quotaTotal = -1; owner = defaultOwner = craftPending = craftBot = "";
             status = "已退出云仓登录";
         });
     }
@@ -230,6 +230,11 @@ public final class HubWarehouse {
         saveSession(api.session());
         status = "云仓已登录";
         me = result; admin = user.has("isAdmin") && user.get("isAdmin").getAsBoolean();
+        if (!craftPending.isEmpty() && ownActiveTask()) {
+            JsonObject active = me.getAsJsonObject("active");
+            String assigned = HubCloudApi.text(active, "botName", "");
+            if (HubCloudApi.text(active, "type", "").equals("craft") && assigned.matches("[A-Za-z0-9_]{3,16}")) craftBot = assigned;
+        }
         bot = HubCloudApi.text(result, "botName", ""); defaultOwner = HubCloudApi.text(result, "defaultOwnerUuid", "");
         boolean accessible = false;
         for (JsonElement row : owners()) if (owner.equals(HubCloudApi.text(row.getAsJsonObject(), "ownerUuid", ""))) accessible = true;
@@ -517,7 +522,7 @@ public final class HubWarehouse {
             acceptMe(result);
             if (!selected.equals(owner) || !selected.equals(defaultOwner)) throw new IllegalStateException("默认仓库已变化，请核对后重新提交合成");
             command("!合成 " + item.strip() + " " + amount, false);
-            craftPending = item.strip() + " ×" + amount; watch = true;
+            craftBot = ""; craftPending = item.strip() + " ×" + amount; watch = true; nextPoll = 0;
         });
     }
     public void remindRestock(String itemId, String name, String itemKey, Long amount, String source, String requestId) {
@@ -541,7 +546,7 @@ public final class HubWarehouse {
             status = HubCloudApi.text(result, "message", "补货提醒已发送至 QQ 群 1036983671");
         });
     }
-    public void endCraftWait() { craftPending = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
+    public void endCraftWait() { craftPending = craftBot = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
     boolean expectsDelivery(TeleportRequests.Request request) {
         if (!loggedIn || request.direction() != TeleportRequests.Direction.COME || System.currentTimeMillis() > deliveryUntil ||
                 !me.has("active") || !me.get("active").isJsonObject()) return false;
@@ -567,13 +572,15 @@ public final class HubWarehouse {
     void message(String raw) {
         if (!loggedIn || Minecraft.getInstance().getConnection() != connection) return;
         String recipient = preferences().bot.isEmpty() ? bot : preferences().bot;
-        if (!recipient.matches("[A-Za-z0-9_]{3,16}")) return;
-        var matcher = Pattern.compile("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?\\[" + Pattern.quote(recipient) + "\\s*➥\\s*" + Pattern.quote(self) + "\\]\\s+(.+)$", Pattern.CASE_INSENSITIVE).matcher(raw);
+        String senders = recipient.matches("[A-Za-z0-9_]{3,16}") ? Pattern.quote(recipient) : "";
+        if (!craftPending.isEmpty() && !craftBot.isEmpty()) senders += (senders.isEmpty() ? "" : "|") + Pattern.quote(craftBot);
+        if (senders.isEmpty()) return;
+        var matcher = Pattern.compile("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?\\[(?:" + senders + ")\\s*➥\\s*" + Pattern.quote(self) + "\\]\\s+(.+)$", Pattern.CASE_INSENSITIVE).matcher(raw);
         if (!matcher.matches()) return;
         String reply = matcher.group(1); replies.addFirst(reply); while (replies.size() > 40) replies.removeLast();
         status = reply;
-        if (reply.startsWith("合成完成：") || reply.startsWith("无法合成") || reply.startsWith("仓库内原料不足") || reply.startsWith("合成功能未启用") || reply.startsWith("操作失败：")) {
-            craftPending = ""; inventoryDirty = true; nextPoll = 0;
+        if (reply.startsWith("合成完成：") || reply.startsWith("仓库里已有足够目标物品") || reply.startsWith("无法合成") || reply.startsWith("仓库内原料不足") || reply.startsWith("合成功能未启用") || reply.startsWith("操作失败：")) {
+            craftPending = craftBot = ""; inventoryDirty = true; nextPoll = 0;
         }
         revision++; app.notifyUser("云仓 · " + reply);
     }
