@@ -41,6 +41,9 @@ public final class GhastBuilder {
     private Map<BlockPos,BlockState> current=Map.of();
     private long confirmed;
     private boolean reconciling;
+    private Vec3 supplyPosition;
+    private int supplyLayer;
+    private boolean printAfterSupply;
 
     public static void install() {
         if(installed)return;installed=true;
@@ -96,6 +99,13 @@ public final class GhastBuilder {
                             || !saved.get("mount").getAsString().equals(run.mountId.toString()))
                         throw new IllegalStateException("上一工程有未决订单，需要先回原投影和乐魂核对");
                     run.supply=GhastSupply.recover(saved.getAsJsonObject("supply"));run.reconciling=true;
+                    if(saved.has("supplyAnchor")) {
+                        var anchor=saved.getAsJsonObject("supplyAnchor");var pos=anchor.getAsJsonArray("position");
+                        double x=pos.get(0).getAsDouble(),y=pos.get(1).getAsDouble(),z=pos.get(2).getAsDouble();
+                        if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z))throw new IllegalStateException("补货工位记录无效");
+                        run.supplyPosition=new Vec3(x,y,z);run.supplyLayer=anchor.get("layer").getAsInt();
+                        run.printAfterSupply=anchor.get("continuePrint").getAsBoolean();
+                    }
                 }
             }
         }
@@ -127,7 +137,7 @@ public final class GhastBuilder {
         printer=new GhastPrinter();GhastPacketTrace.install();running=true;
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply"))back("supply");
-        else {supply=null;plan=new GhastProjectionPlan();transition("scan","恢复前重新核算全局材料与现场");}
+        else {supply=null;printAfterSupply=false;supplyPosition=null;plan=new GhastProjectionPlan();transition("scan","恢复前重新核算全局材料与现场");}
         MinecraftCompat.setScreen(MC,null);recordLocal("resumed",Map.of("next",next));
     }
     public static void pause(String reason) {
@@ -192,6 +202,7 @@ public final class GhastBuilder {
         state.put("layer",run.layer);state.put("confirmed",run.confirmed);state.put("position",position());
         long remaining=0;for(var row:run.targets.values())remaining+=row.size();state.put("remainingBlocks",remaining);
         if(run.supply!=null) {state.put("unresolvedOrder",run.supply.pending());state.put("order",run.supply.pendingOrder());state.put("supply",run.supply.checkpoint());}
+        if(run.supplyPosition!=null)state.put("supplyAnchor",Map.of("position",List.of(run.supplyPosition.x,run.supplyPosition.y,run.supplyPosition.z),"layer",run.supplyLayer,"continuePrint",run.printAfterSupply));
         run.journal.checkpoint(state,MC.player==null?null:GhastInventory.snapshot());
         BuildProjects.checkpoint(state,run.journal.directory());
     }
@@ -210,7 +221,14 @@ public final class GhastBuilder {
         checkpoint();
     }
     private void back(String next) {
+        if(next.equals("supply") && !phase.equals("paused") && !reconciling) {
+            supplyPosition=null;supplyLayer=layer;printAfterSupply=phase.equals("print");
+        }
         printer.pause();flight.release();afterBack=next;transition("back","下鞍并在乐魂背顶站稳");
+    }
+    private void checkSupplyPosition() {
+        if(supplyPosition==null || layer!=supplyLayer || mount().position().distanceToSqr(supplyPosition)>.04)
+            throw new IllegalStateException("补货期间工位或施工层发生变化，已停止自动走位");
     }
     private void tick() {
         try {
@@ -238,7 +256,13 @@ public final class GhastBuilder {
                     var ghast=mount();
                     if(equipment.driver()) {flight.dismount();return;}
                     flight.release();
-                    if(onBack()) { if(++stable>=8)transition(afterBack,"背顶站稳，执行"+afterBack); }
+                    if(onBack()) { if(++stable>=8) {
+                        if(afterBack.equals("supply") && supplyPosition==null) {
+                            supplyPosition=ghast.position();supplyLayer=layer;
+                            recordLocal("supply_anchor",Map.of("layer",layer,"position",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"continuePrint",printAfterSupply,"stop",stop));
+                        }
+                        transition(afterBack,"背顶站稳，执行"+afterBack);
+                    } }
                     else { stable=0;if(age>160)throw new IllegalStateException("下鞍后未能站在乐魂背顶"); }
                 }
                 case "preflight" -> {
@@ -247,17 +271,26 @@ public final class GhastBuilder {
                     if(supply.ready()){supply=null;transition("choose","全部用料已核实，规划当前层");}
                 }
                 case "supply" -> {
+                    checkSupplyPosition();
                     if(supply==null)supply=new GhastSupply(windowDemand(),false);
                     supply.tick();status="背顶补货 · "+supply.stage();
                     if(supply.ready()){
                         supply=null;
-                        if(reconciling) {reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
-                        else transition("arm","补货核对完成，回到驾驶位");
+                        if(reconciling && !printAfterSupply) {reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
+                        else {reconciling=false;transition("arm","原位补货核对完成，回到驾驶位");}
                     }
                 }
                 case "choose" -> choose();
                 case "arm" -> {
-                    if(equipment.driver() && mountId.equals(equipment.mount())) {flight.release();beginRoute();return;}
+                    if(equipment.driver() && mountId.equals(equipment.mount())) {
+                        flight.release();
+                        if(printAfterSupply) {
+                            checkSupplyPosition();printAfterSupply=false;lastProgress=ticks;lastRemaining=current.size();
+                            printer.layer(layer);transition("print","原位补货完成，继续当前工位");printer.print();
+                            recordLocal("supply_same_stop_resumed",Map.of("layer",layer,"position",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"stop",stop));
+                        }else beginRoute();
+                        return;
+                    }
                     // Mount prediction can report a passenger before the server confirms the driving seat.
                     if(MC.player.getVehicle() instanceof HappyGhast g && g.getUUID().equals(mountId)) {
                         flight.release();
@@ -314,8 +347,10 @@ public final class GhastBuilder {
         routeRound=0;
         plan.targets().forEach((y,map)->targets.put(y,new LinkedHashMap<>(map)));
         recordLocal("projection_scanned",Map.of("targets",targets.values().stream().mapToLong(Map::size).sum(),"materials",GhastSupply.ids(allDemand())));
-        if(targets.isEmpty()){complete();return;}
-        layer=targets.firstKey();current=targets.get(layer);
+        if(targets.isEmpty() && !reconciling){complete();return;}
+        layer=reconciling && supplyPosition!=null?supplyLayer:targets.isEmpty()?layer:targets.firstKey();
+        current=targets.getOrDefault(layer,new LinkedHashMap<>());
+        if(current.isEmpty())printAfterSupply=false;
         back(reconciling?"supply":"preflight");
     }
     private Map<Item,Long> allDemand() {
