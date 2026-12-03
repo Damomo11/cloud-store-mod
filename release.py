@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Publish the validated universal package and update manifest through GitHub Releases."""
-import argparse,hashlib,json,shutil,subprocess,tarfile
+import argparse,hashlib,json,shutil,subprocess
 from datetime import datetime,timezone
-from concurrent.futures import ThreadPoolExecutor
 from build_universal_support import ROOT,WORK,TARGETS,_module
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--publish',action='store_true');parser.add_argument('--reuse-validation',action='store_true');parser.add_argument('--migrate-server',action='store_true');args=parser.parse_args()
 if not args.reuse_validation:
