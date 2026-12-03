@@ -76,8 +76,16 @@ public final class HubCloudApi {
             catch (RuntimeException error) { throw new IOException("云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）"); }
             if (response.statusCode() / 100 != 2 || !json.has("ok") || !json.get("ok").getAsBoolean())
                 throw new Rejected(text(json, "error", text(json, "message", "请求失败（HTTP " + response.statusCode() + "）")));
-            return json;
+            return warehouse?ownTask(json):json;
         }
+    }
+    static JsonObject ownTask(JsonObject json)throws IOException {
+        if(json.has("ownActive")) {
+            var task=json.get("ownActive");
+            if(!task.isJsonNull() && !task.isJsonObject())throw new IOException("云仓返回了无法识别的本玩家任务状态");
+            json.add("active",task);
+        }
+        return json;
     }
     public static String text(JsonObject value, String key, String fallback) {
         return value != null && value.has(key) && value.get(key).isJsonPrimitive() ? value.get(key).getAsString() : fallback;

@@ -25,6 +25,8 @@ public final class GhastSupply {
     private String receiptBot="";
     private String taskPhase="",taskMessage="";
     private long receivedCount;
+    private long retryUntil;
+    private String retryReason="";
     private long next,started,changed,receivedAt;
     private int craftRevision,partialBatches,serial;
     private String craftItem="";
@@ -41,8 +43,10 @@ public final class GhastSupply {
     public boolean ready(){return ready;}
     public boolean delivery(){return delivery;}
     public String stage(){return stage;}
-    public String step(){return stage+(stage.equals("receive")?"|"+(receivedAt!=0?"close":taskPhase):"");}
+    public String step(){return stage+(System.currentTimeMillis()<retryUntil?"|retry":stage.equals("receive")?"|"+(receivedAt!=0?"close":taskPhase):"");}
     public String status() {
+        long delay=retryUntil-System.currentTimeMillis();
+        if(delay>0)return "上次请求失败 · "+Math.ceilDiv(delay,1000)+" 秒后"+(submitted?"核对原单":"重试查询")+" · "+retryReason;
         String label=switch(stage) {
             case "checkTasks" -> "等待前一云仓任务结束";
             case "stock" -> "查询云仓库存";
@@ -68,7 +72,7 @@ public final class GhastSupply {
     public Map<String,Long> pendingOrder(){return Map.copyOf(order);}
     public JsonObject checkpoint() {
         var json=new Gson().toJsonTree(Map.of("owner",owner,"order",order,"expected",ids(expected),"baseline",before==null?Map.of():ids(before),
-            "submitted",submitted,"started",started,"stage",stage,"receiptBot",receiptBot)).getAsJsonObject();
+            "submitted",submitted,"started",started,"stage",stage,"receiptBot",receiptBot,"partialBatches",partialBatches,"fatal",fatal)).getAsJsonObject();
         return json;
     }
     public static GhastSupply recover(JsonObject saved) {
@@ -80,6 +84,15 @@ public final class GhastSupply {
         saved.getAsJsonObject("baseline").entrySet().forEach(e->supply.before.put(item(e.getKey()),e.getValue().getAsLong()));
         supply.started=HubCloudApi.number(saved,"started",System.currentTimeMillis());
         supply.receiptBot=HubCloudApi.text(saved,"receiptBot","");
+        if(saved.has("partialBatches")) {
+            try{supply.partialBatches=saved.get("partialBatches").getAsBigDecimal().intValueExact();}
+            catch(RuntimeException invalid){throw new IllegalStateException("原单无实收次数记录无效",invalid);}
+            if(supply.partialBatches<0 || supply.partialBatches>3)throw new IllegalStateException("原单无实收次数超出范围");
+        }
+        if(saved.has("fatal")) {
+            if(!saved.get("fatal").isJsonPrimitive() || !saved.getAsJsonPrimitive("fatal").isString())throw new IllegalStateException("原单失败回执记录无效");
+            supply.fatal=saved.get("fatal").getAsString();
+        }
         supply.submitted=supply.delivery=true;
         supply.stage=HubCloudApi.text(saved,"stage","uncertain").equals("receive")?"receive":"uncertain";
         return supply;
@@ -102,7 +115,7 @@ public final class GhastSupply {
             }
             route="/api/action/withdraw/plan";
         }
-        waiting=true;
+        waiting=true;retryUntil=0;retryReason="";
         cloud.buildingRequest(route,body,r -> {
             waiting=false;
             cloud.watch(false);
@@ -131,6 +144,7 @@ public final class GhastSupply {
         if(ready)return;
         long now=System.currentTimeMillis();
         if(!fatal.isEmpty())throw new IllegalStateException(fatal);
+        if(partialBatches>=3)throw new IllegalStateException("连续三次无实物到账，需要先核对原单，尚未重新取货");
         if(!cloud.loggedIn() || !owner.equals(cloud.owner()) || !owner.equals(cloud.defaultOwner()))throw new IllegalStateException("云仓登录或默认仓库已变化");
         if(!GhastBuilder.onBack())throw new IllegalStateException("补货必须站在本任务乐魂背顶");
         if(waiting || now<next || cloud.busy())return;
@@ -140,6 +154,7 @@ public final class GhastSupply {
             if(submitted){stage="uncertain";next=now+15000;}
             else if(stage.equals("craft"))throw new IllegalStateException("无法合成 "+craftItem+" · "+reason);
             else {next=now+5000;if(!stage.equals("checkTasks") && !stage.equals("craftReconcile"))stage="stock";}
+            retryUntil=next;retryReason=reason.length()>64?reason.substring(0,64)+"…":reason;
             return;
         }
         switch(stage) {
@@ -197,7 +212,7 @@ public final class GhastSupply {
                 stage="submit";
             });
             case "submit" -> {
-                receivedCount=0;taskPhase=taskMessage="";
+                receivedCount=0;receiptBot="";taskPhase=taskMessage="";
                 before=GhastInventory.counts(true);started=changed=now;submitted=true;delivery=true;
                 GhastBuilder.record("withdraw_intent",Map.of("batch",serial,"order",order,"expected",ids(expected),"baseline",ids(before)));
                 GhastBuilder.persistIntent();

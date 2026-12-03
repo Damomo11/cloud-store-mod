@@ -20,6 +20,15 @@ public final class LayerRouteTest {
         for (Point p:route.stops()) { sum+=last.distance(p); last=p; }
         if (Math.abs(sum-route.distance())>.000001) throw new AssertionError("distance");
         if(!route.equals(LayerRoute.plan(blocks,start,5,4))) throw new AssertionError("non-deterministic");
+        var random=new java.util.Random(43);
+        for(int round=0;round<12;round++) {
+            List<Point> sparse=new ArrayList<>();
+            for(int i=0;i<80;i++)sparse.add(new Point(-170+random.nextInt(90),-90+random.nextInt(70)));
+            double radius=1.5+round*.3;var planned=LayerRoute.plan(sparse,start,radius,4);
+            for(Point point:sparse)if(planned.stops().stream().noneMatch(stop->stop.distance(point)<=radius+1e-7))
+                throw new AssertionError("staggered coverage gap at negative coordinates");
+            if(!planned.equals(LayerRoute.plan(sparse,start,radius,4)))throw new AssertionError("sparse route not deterministic");
+        }
         System.out.println("Passed empty, stationary, dense coverage, distance and deterministic route checks");
     }
 }

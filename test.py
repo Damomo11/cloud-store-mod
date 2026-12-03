@@ -27,7 +27,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
         'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest',
         'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest',
-        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'AssistantRegistryTest', 'LayerRouteTest', 'WarehouseVanillaTooltipTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest',
+        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'AssistantRegistryTest', 'LayerRouteTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest',
     ):
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:

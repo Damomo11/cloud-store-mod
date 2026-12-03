@@ -33,7 +33,7 @@ public final class GhastBuilder {
     private String phase="idle",beforePause="",status="未开始",afterBack="";
     private int ticks,age,stable,layer,lastRemaining,lastProgress,routeRound;
     private List<LayerRoute.Point> route=List.of();
-    private int stop,clearanceRaises;
+    private int stop,clearanceRaises,supplyWindowLayers;
     private double workY;
     private volatile long lastPlace;
     private volatile boolean printerPermitted;
@@ -304,7 +304,7 @@ public final class GhastBuilder {
                 case "supply" -> {
                     checkSupplyPosition();
                     if(supply==null)supply=new GhastSupply(windowDemand(),false);
-                    supply.tick();status="背顶补货 · "+supply.status();
+                    supply.tick();status="背顶补货"+(supplyWindowLayers>0?"（计划 "+supplyWindowLayers+" 层）":"")+" · "+supply.status();
                     if(supply.ready()){
                         supply=null;
                         if(reconciling && !printAfterSupply) {reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
@@ -393,20 +393,20 @@ public final class GhastBuilder {
         return demand;
     }
     private Map<Item,Long> windowDemand() {
-        var result=new LinkedHashMap<Item,Long>();long units=0;
+        Iterable<Map<Item,Long>> layers=()->targets.tailMap(layer,true).values().stream().map(this::layerDemand).iterator();
         int availableSlots=Math.max(1,GhastInventory.emptySlots()-3);
-        for(var row:targets.tailMap(layer,true).entrySet()) {
-            for(var state:row.getValue().values()) {
-                if(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
-                    && state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)==net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)continue;
-                for(var item:MaterialCache.getInstance().getItems(state))if(!item.isEmpty()) {
-                    result.merge(item.getItem(),(long)item.getCount(),Long::sum);units+=item.getCount();
-                }
-            }
-            if(units>=5000)break;
-            long slots=0;
-            for(var e:result.entrySet())slots+=Math.ceilDiv(e.getValue(),(long)new ItemStack(e.getKey()).getMaxStackSize());
-            if(slots>=availableSlots)break;
+        var window=GhastMaterialWindow.plan(layers,GhastInventory.counts(true),availableSlots,item->new ItemStack(item).getMaxStackSize());
+        supplyWindowLayers=window.layers();
+        recordLocal("supply_window_planned",Map.of("fromLayer",layer,"layers",window.layers(),"missingUnits",window.missingUnits(),
+            "estimatedLooseSlots",window.looseSlots(),"availableSlots",availableSlots,"demand",GhastSupply.ids(window.demand())));
+        return window.demand();
+    }
+    private Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks) {
+        var result=new LinkedHashMap<Item,Long>();
+        for(var state:blocks.values()) {
+            if(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
+                && state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)==net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)continue;
+            for(var item:MaterialCache.getInstance().getItems(state))if(!item.isEmpty())result.merge(item.getItem(),(long)item.getCount(),Long::sum);
         }
         return result;
     }
