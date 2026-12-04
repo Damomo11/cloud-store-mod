@@ -65,6 +65,10 @@ public final class BuildScreen extends Screen {
         if(selected!=null){
             int detailX=left+listW+23;
             int available=w-listW-45,bindW=Math.min(88,available/2),resumeW=Math.min(180,available-bindW-6);
+            boolean continuous=BuildProjects.data().directPlacement(BuildProjects.scope());
+            button("连续打印（V3）："+(continuous?"开启":"关闭"),detailX,top+h-82,Math.min(274,available),HubButton.Variant.SECONDARY,()->{
+                try{BuildProjects.directPlacement(!continuous);error="";rebuildWidgets();}catch(Exception e){error=FlightClient.message(e);}
+            }).tooltip("服务器支持完整状态打印时开启：边移动边打印，保持视角。按服务器和玩家保存，补货仍原地站稳后进行。");
             button((selected.phase().equals("complete")?"复核建筑":"继续建造")+" ("+BuildInput.resumeLabel()+")",detailX,top+h-55,resumeW,HubButton.Variant.PRIMARY,()->{
                 try{BuildProjects.resume(selected.id());}catch(Exception e){error=FlightClient.message(e);}
             });
@@ -94,7 +98,7 @@ public final class BuildScreen extends Screen {
                     "施工记录 · "+p.journals().size()+" 次", "施工期间锁定手动移动、视角、点击与滚轮。",
                     "Esc 退出自动搭建 · "+BuildInput.resumeLabel()+" 恢复所选建筑", "未结清订单会保留，核对完成才允许继续取货。");
                 int y=top+86;
-                for(String line:lines)for(var wrapped:font.split(Component.literal(line),Math.max(30,dw))){if(y>top+h-76)break;g.text(font,wrapped,dx,y,line.equals(p.name())?HubTheme.TEXT:HubTheme.MUTED);y+=13;}
+                for(String line:lines)for(var wrapped:font.split(Component.literal(line),Math.max(30,dw))){if(y>top+h-105)break;g.text(font,wrapped,dx,y,line.equals(p.name())?HubTheme.TEXT:HubTheme.MUTED);y+=13;}
             }
         }
         if(!error.isEmpty())HubTheme.text(g,font,error,left+12,top+h-23,w-24,HubTheme.WARN);

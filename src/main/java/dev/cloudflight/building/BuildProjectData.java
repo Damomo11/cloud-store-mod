@@ -31,6 +31,7 @@ public final class BuildProjectData {
         int version=1;
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
+        Map<String,Boolean> directPlacement=new LinkedHashMap<>();
     }
     private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
@@ -48,10 +49,21 @@ public final class BuildProjectData {
             for(var e:loaded.projects.entrySet())if(e.getValue()==null || !e.getKey().equals(e.getValue().id()))throw new IOException("工程 ID 不一致");
             for(var e:loaded.selected.entrySet())if(!loaded.projects.containsKey(e.getValue()) || !loaded.projects.get(e.getValue()).scope().equals(e.getKey()))
                 throw new IOException("工程选择与服务器不一致");
+            if(loaded.directPlacement==null)loaded.directPlacement=new LinkedHashMap<>();
+            if(loaded.directPlacement.size()>256 || loaded.directPlacement.entrySet().stream().anyMatch(e->
+                    !e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}") || e.getValue()==null))throw new IOException("建筑协议配置无效");
             state=loaded;
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
     }
     public String warning(){return warning;}
+    public boolean directPlacement(String scope){return Boolean.TRUE.equals(state.directPlacement.get(scope));}
+    public void directPlacement(String scope,boolean enabled)throws IOException {
+        if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("建筑服务器范围无效");
+        if(enabled && !state.directPlacement.containsKey(scope) && state.directPlacement.size()>=256)throw new IllegalStateException("建筑协议配置数量已达上限");
+        Boolean previous=state.directPlacement.get(scope);
+        if(enabled)state.directPlacement.put(scope,true);else state.directPlacement.remove(scope);
+        try{save();}catch(IOException error){if(previous==null)state.directPlacement.remove(scope);else state.directPlacement.put(scope,previous);throw error;}
+    }
     public Project get(String id){return state.projects.get(id);}
     public Project selected(String scope){return get(state.selected.getOrDefault(scope,""));}
     public List<Project> list(String scope){return state.projects.values().stream().filter(p->p.scope().equals(scope))

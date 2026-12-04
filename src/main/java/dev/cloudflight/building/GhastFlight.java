@@ -16,20 +16,46 @@ public final class GhastFlight {
     private Vec3 last;
     private int still;
     private double clearanceY=Double.NaN;
+    private Input lastCommand;
+    private boolean fixedCamera;
+    public void fixedCamera(boolean value){fixedCamera=value;}
     public void release() {
+        command(Input.EMPTY,true);
+    }
+    public void coast(){command(Input.EMPTY,false);}
+    private void command(Input input,boolean force) {
         if(mc.player==null)return;
-        mc.options.keyUp.setDown(false);mc.options.keyJump.setDown(false);mc.options.keyShift.setDown(false);
-        mc.player.input.keyPresses=Input.EMPTY;
-        mc.player.setShiftKeyDown(false);
-        mc.player.connection.send(new ServerboundPlayerInputPacket(Input.EMPTY));
+        boolean changed=force || !input.equals(lastCommand) || mc.player.isShiftKeyDown()!=input.shift();
+        mc.options.keyUp.setDown(input.forward());mc.options.keyDown.setDown(input.backward());
+        mc.options.keyLeft.setDown(input.left());mc.options.keyRight.setDown(input.right());
+        mc.options.keyJump.setDown(input.jump());mc.options.keyShift.setDown(input.shift());
+        mc.player.input.keyPresses=input;mc.player.setShiftKeyDown(input.shift());
+        if(changed)mc.player.connection.send(new ServerboundPlayerInputPacket(input));
+        lastCommand=input;
     }
     private void input(boolean forward,boolean shift) {
-        mc.options.keyUp.setDown(forward);mc.options.keyShift.setDown(shift);
-        var input=new Input(forward,false,false,false,false,shift,false);
-        mc.player.input.keyPresses=input;mc.player.connection.send(new ServerboundPlayerInputPacket(input));
+        command(new Input(forward,false,false,false,false,shift,false),false);
     }
     public void target(Vec3 point) { release();goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN; }
+    public void continueTo(Vec3 point){goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN;}
     public boolean move(HappyGhast mount) {
+        return move(mount,false,Double.POSITIVE_INFINITY);
+    }
+    public boolean glide(HappyGhast mount,double speedLimit){return move(mount,true,speedLimit);}
+    public static boolean passed(Vec3 from,Vec3 to,Vec3 point,double radius) {
+        Vec3 step=to.subtract(from);double length=step.lengthSqr();
+        double t=length<1e-12?0:Math.clamp(point.subtract(from).dot(step)/length,0,1);
+        return point.distanceToSqr(from.add(step.scale(t)))<=radius*radius;
+    }
+    public static Vec3 steering(Vec3 delta,Vec3 velocity,boolean through) {
+        if(through) {
+            var direction=delta.normalize();var lateral=velocity.subtract(direction.scale(velocity.dot(direction)));
+            return delta.subtract(lateral.scale(10));
+        }
+        var steer=delta.subtract(velocity.scale(10));
+        return delta.dot(velocity)>0 && steer.dot(delta)<0?Vec3.ZERO:steer;
+    }
+    private boolean move(HappyGhast mount,boolean through,double speedLimit) {
         if(goal==null)return true;
         age++;
         Vec3 pos=mount.position(), velocity=mount.getDeltaMovement();
@@ -40,17 +66,19 @@ public final class GhastFlight {
             else clearanceY=Double.NaN;
         }
         Vec3 delta=destination.subtract(pos);
+        if(through && (goal.distanceToSqr(pos)<=.04 || last!=null && passed(last,pos,goal,.2))) {
+            goal=null;return true;
+        }
         if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
         last=pos;
-        if(goal.distanceTo(pos)<.4 && velocity.length()<.035) {
-            release();
+        if(!through && goal.distanceTo(pos)<.4 && velocity.length()<.035) {
+            coast();
             if(++stable>=5){goal=null;return true;}return false;
         }
         stable=0;
         if(age>1200 || still>120)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
-        double brake=10;
-        Vec3 steer=delta.subtract(velocity.scale(brake));
-        if(steer.length()<.28){release();return false;}
+        Vec3 steer=steering(delta,velocity,through);
+        if(steer.length()<(through?.1:.28)){coast();return false;}
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));
         Vec3 direction=steer.normalize();
@@ -78,10 +106,38 @@ public final class GhastFlight {
                 "nearbyEntities",mc.level.getEntities(mount,next).toString()));
             throw new IllegalStateException("乐魂前方通道被方块遮挡");
         }
+        if(fixedCamera) {
+            fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit);
+            return false;
+        }
         mc.player.setYRot(yaw);mc.player.setXRot(Math.clamp(pitch,-89,89));
         float rotation=net.minecraft.util.Mth.wrapDegrees(yaw-mount.getYRot());
         input(Math.abs(rotation)<35 || Math.abs(pitch)>80,false);
         return false;
+    }
+    private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow) {
+        double vertical=delta.y-mount.getDeltaMovement().y*10;
+        boolean down=vertical<-.15,jump=vertical>.15;
+        mc.player.setXRot(down?89:0);
+        command(steeringInput(steer,mount.getYRot(),jump,down,slow),false);
+    }
+    public static Input steeringInput(Vec3 steer,float yaw,boolean jump,boolean down,boolean slow) {
+        boolean forward=false,backward=false,left=false,right=false;
+        if(!slow && steer.horizontalDistance()>.2) {
+            double angle=Math.toRadians(yaw);
+            double x=steer.x*Math.cos(angle)+steer.z*Math.sin(angle);
+            double z=steer.z*Math.cos(angle)-steer.x*Math.sin(angle);
+            double best=-Double.MAX_VALUE;int bx=0,bz=0;
+            for(int sx=-1;sx<=1;sx++)for(int sz=-1;sz<=1;sz++) {
+                if(sx==0 && sz==0)continue;
+                double ax=sx*(sz==0?1:Math.sqrt(.5)),az=sz<0?-.5:sz;
+                double length=Math.hypot(ax,az),score=(x*ax+z*az)/length;
+                if(score>best){best=score;bx=sx;bz=sz;}
+            }
+            left=bx>0;right=bx<0;forward=bz>0;backward=bz<0;
+        }
+        if(down){forward=true;backward=false;}
+        return new Input(forward,backward,left,right,jump,false,false);
     }
     public void dismount() {
         input(false,true);

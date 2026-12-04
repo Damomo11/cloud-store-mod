@@ -75,7 +75,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     button_render = 'renderContents' if symbols.method('net.minecraft.client.gui.components.AbstractButton','renderContents') else 'renderWidget'
     for path in (source_root/'src/main/java').rglob('*.java'):
         rel = path.relative_to(source_root/'src/main/java')
-        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildModal.java','GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java') or rel.name.startswith('Legacy'):
+        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildModal.java','GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java') or rel.name.startswith(('Legacy','NativePrinter')):
             continue
         s = path.read_text()
         s = s.replace('GuiGraphicsExtractor','GuiGraphics').replace('extractWidgetRenderState','renderWidget').replace('extractRenderState','render').replace('extractBackground','renderBackground').replace('extractContents',button_render).replace('extractImage','renderImage')

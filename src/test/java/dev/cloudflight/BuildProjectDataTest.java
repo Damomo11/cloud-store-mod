@@ -18,6 +18,12 @@ public final class BuildProjectDataTest {
         data.update(a.id(),"paused","未结清订单",123,456,72,true,"",root.resolve("run-a").toString());data.save();
         var loaded=new BuildProjectData(file);
         check(loaded.warning().isEmpty(),"valid project index failed to load");
+        check(!loaded.directPlacement(SCOPE),"existing projects must retain automatic protocol until explicitly enabled");
+        loaded.directPlacement(SCOPE,true);var protocol=new BuildProjectData(file);
+        check(protocol.directPlacement(SCOPE) && !protocol.directPlacement(OTHER),"continuous protocol must persist only in the chosen server/player scope");
+        loaded.directPlacement(SCOPE,false);
+        check(!new BuildProjectData(file).directPlacement(SCOPE),"disabling continuous protocol must persist");
+        try{loaded.directPlacement("bad/server",true);throw new AssertionError("invalid protocol scope accepted");}catch(IllegalArgumentException expected){}
         check(loaded.list(SCOPE).size()==2 && loaded.list(OTHER).size()==1,"servers must remain isolated");
         check(loaded.selected(SCOPE).id().equals(b.id()) && loaded.selected(OTHER).id().equals(other.id()),"each server remembers its own selected building");
         var restored=loaded.get(a.id());
@@ -49,6 +55,8 @@ public final class BuildProjectDataTest {
         Path preserved=root.resolve("bind-preserved");Files.move(bindParent,preserved);Files.writeString(bindParent,"blocked");
         try{binding.bindMount(bindProject.id(),replacement);throw new AssertionError("mount binding write unexpectedly succeeded");}catch(java.io.IOException expected){}
         check(binding.get(bindProject.id()).mount().isEmpty() && Files.readString(preserved.resolve("projects.json")).equals(original),"failed mount save must preserve original state and bytes");
+        try{binding.directPlacement(SCOPE,true);throw new AssertionError("protocol save unexpectedly succeeded");}catch(java.io.IOException expected){}
+        check(!binding.directPlacement(SCOPE) && Files.readString(preserved.resolve("projects.json")).equals(original),"failed protocol save must roll back configuration and preserve original bytes");
         System.out.println("Passed building identity, scope isolation, restart recovery, journal history, corrupt-file preservation and failed-write rollback checks");
     }
 }

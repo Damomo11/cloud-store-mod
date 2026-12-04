@@ -8,6 +8,8 @@
     "LegacyProjectionSaveMixin",
     "GhastMiningGuardMixin",
     "GhastProjectionWorldMixin",
+    "NativePrinterLookMixin",
+    "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",
     "BuildKeyboardMixin",
     "BuildMouseMixin"

@@ -133,6 +133,14 @@ public final class BuildProjects {
         return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
+    public static void directPlacement(boolean enabled)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工，再更改当前服务器打印模式");
+        var p=selected();
+        var saved=p==null || p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
+        if(p!=null && p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
+            throw new IllegalStateException("请先核对当前未结清订单");
+        data().directPlacement(scope(),enabled);
+    }
     public static void bindCurrentMount(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停施工，再更换乐魂");
         var p=data().get(id);
