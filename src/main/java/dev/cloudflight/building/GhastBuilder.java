@@ -47,6 +47,7 @@ public final class GhastBuilder {
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets=new TreeMap<>();
     private final Map<BlockPos,BlockState> echoed=new HashMap<>();
     private final Map<BlockPos,Integer> placeAttempts=new HashMap<>();
+    private final Set<BlockPos> nativePlacement=new HashSet<>();
     private Map<BlockPos,BlockState> current=Map.of();
     private long confirmed;
     private boolean reconciling;
@@ -228,10 +229,13 @@ public final class GhastBuilder {
             && (equipment.driver() || equipment.onBack());
     }
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
+    public static boolean nativePlacement(BlockPos pos,BlockState state) {
+        return GhastPrinter.requiresLook(state) || instance!=null && instance.nativePlacement.contains(pos);
+    }
     public static boolean contains(BlockPos p) {
         var run=instance;
         return running && run!=null && p.getY()==run.layer && run.current.containsKey(p)
-            && !(run.continuous && run.phase.equals("cruise") && GhastPrinter.requiresLook(run.current.get(p)));
+            && !(run.continuous && run.phase.equals("cruise") && nativePlacement(p,run.current.get(p)));
     }
     public static void record(String type,Map<String,?> data) {
         var run=instance;if(run!=null && run.journal!=null)run.journal.event(type,data);
@@ -262,6 +266,11 @@ public final class GhastBuilder {
         if(layer!=null && layer.containsKey(p)) {
             run.echoed.put(p.immutable(),state);
             record("server_block",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString()));
+            var wanted=layer.get(p);
+            if(run.continuous && run.placeAttempts.containsKey(p) && GhastPrinter.protocolRejected(wanted,state)
+                    && run.nativePlacement.add(p.immutable()))
+                record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",wanted.toString(),
+                    "actual",state.toString(),"attempt",run.placeAttempts.get(p)));
             var remaining=run.targets.get(p.getY());
             if((remaining==null || !remaining.containsKey(p)) && !run.plan.matchesAt(p,layer.get(p),state)) {
                 if(remaining==null){remaining=new LinkedHashMap<>();run.targets.put(p.getY(),remaining);}
@@ -543,7 +552,7 @@ public final class GhastBuilder {
             var echo=echoed.get(e.getKey());
             if(echo!=null && plan.matchesAt(e.getKey(),e.getValue(),echo) && plan.matchesAt(e.getKey(),e.getValue(),actual))completed.add(e.getKey());
         }
-        for(var p:completed){current.remove(p);echoed.remove(p);placeAttempts.remove(p);}
+        for(var p:completed){current.remove(p);echoed.remove(p);placeAttempts.remove(p);nativePlacement.remove(p);}
         if(!completed.isEmpty()) {
             confirmed+=completed.size();lastProgress=ticks;routeRound=0;continuousFailures=0;
             recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed));
@@ -688,8 +697,8 @@ public final class GhastBuilder {
                 boolean boxed=GhastInventory.counts(true).getOrDefault(item.getItem(),0L)>0;
                 settle(boxed?"unpack":"supply",boxed?"工作用料即将用完":"补充后续材料",boxed?item.getItem():null);return;
             }
-            if(GhastPrinter.requiresLook(e.getValue())) {
-                settle("print","停稳后放置需要朝向的梯子",null);return;
+            if(nativePlacement(e.getKey(),e.getValue())) {
+                settle("print","停稳后按打印器原生方式放置",null);return;
             }
         }
         if(local.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;

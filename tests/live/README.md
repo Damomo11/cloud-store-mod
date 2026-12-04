@@ -23,3 +23,5 @@
 `GhastSupplyCheckpointRegression` 在完整 0.10.8 及以上、两座工程之间调用。只创建独立补货对象，验证失败回执、无实收次数和旧断点兼容，拒绝负数、超界、溢出与小数次数，以及无效回执类型。不会接入控制器、调用补货 tick、提交订单或操作背包；输出 `supply-checkpoint-regression.json`。
 
 `NativePrinterProtocolRegression` 在完整 0.10.18 及以上、已进入世界且施工与打印均暂停时登记。先在同一客户端调用内临时选择 V3 并恢复原设置，验证自动施工之外的手动打印编码保持不变；随后等待正常开启连续施工，通过实际已变换的打印器入口验证四个朝向的梯子回退，以及八种楼梯、三种原木轴向和三种台阶状态仍使用 V3。它只计算编码，不移动、放置、操作背包或提交订单，输出 `native-printer-protocol-regression.json`。正服实际摆放是否成功还需核对服务器方块回包。
+
+`NativePrinterFallbackRegression` 在完整 0.10.19 及以上登记，等待真实施工从服务器回包识别出梯子以外的失败位置。只读验证该格不再使用编码、相同方块状态在其他坐标仍正常编码，并在移动阶段核对该格离开打印候选；输出 `native-printer-fallback-regression.json`。它不制造失败、不移动或放置、不操作背包或提交订单。

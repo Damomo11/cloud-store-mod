@@ -8,11 +8,19 @@ import me.aleksilassila.litematica.printer.config.Configs;
 import me.aleksilassila.litematica.printer.enums.*;
 import me.aleksilassila.litematica.printer.printer.ActionManager;
 import net.minecraft.core.*;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
 
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
-    public static boolean requiresLook(net.minecraft.world.level.block.state.BlockState state) {
-        return state.getBlock() instanceof net.minecraft.world.level.block.LadderBlock;
+    public static boolean requiresLook(BlockState state) {
+        return state.getBlock() instanceof LadderBlock;
+    }
+    public static boolean protocolRejected(BlockState wanted,BlockState actual) {
+        return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)
+            && !(wanted.getBlock() instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE
+                && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE);
     }
     private final Map<ConfigBoolean,Boolean> booleans=new LinkedHashMap<>();
     private final Map<ConfigOptionList,fi.dy.masa.malilib.config.IConfigOptionListEntry> options=new LinkedHashMap<>();

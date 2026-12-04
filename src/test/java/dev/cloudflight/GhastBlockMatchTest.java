@@ -1,6 +1,7 @@
 package dev.cloudflight;
 
 import dev.cloudflight.building.GhastProjectionPlan;
+import dev.cloudflight.building.GhastPrinter;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
@@ -29,6 +30,17 @@ public final class GhastBlockMatchTest {
         var slab=Blocks.SPRUCE_SLAB.defaultBlockState();
         if(GhastProjectionPlan.matches(slab.setValue(SlabBlock.TYPE,SlabType.DOUBLE),slab.setValue(SlabBlock.TYPE,SlabType.BOTTOM)))
             throw new AssertionError("missing half of a double slab accepted");
-        System.out.println("Passed natural grass spread, covered decay, exposed grass and strict material/facing/slab checks");
+        if(!GhastPrinter.protocolRejected(stairs.setValue(StairBlock.FACING,Direction.WEST),stairs.setValue(StairBlock.FACING,Direction.SOUTH)))
+            throw new AssertionError("server-confirmed wrong stair direction did not request native fallback");
+        if(GhastPrinter.protocolRejected(stairs,stairs.setValue(StairBlock.SHAPE,StairsShape.INNER_LEFT)))
+            throw new AssertionError("derived stair shape triggered native fallback");
+        for(var actual:new net.minecraft.world.level.block.state.BlockState[]{Blocks.AIR.defaultBlockState(),Blocks.STONE.defaultBlockState(),stairs})
+            if(GhastPrinter.protocolRejected(stairs,actual))throw new AssertionError("air, another material or correct state was classified as a direction failure");
+        for(var half:new SlabType[]{SlabType.BOTTOM,SlabType.TOP})
+            if(GhastPrinter.protocolRejected(slab.setValue(SlabBlock.TYPE,SlabType.DOUBLE),slab.setValue(SlabBlock.TYPE,half)))
+                throw new AssertionError("expected double-slab intermediate state triggered fallback");
+        if(!GhastPrinter.protocolRejected(slab.setValue(SlabBlock.TYPE,SlabType.BOTTOM),slab.setValue(SlabBlock.TYPE,SlabType.TOP)))
+            throw new AssertionError("wrong final slab half did not request fallback");
+        System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }
