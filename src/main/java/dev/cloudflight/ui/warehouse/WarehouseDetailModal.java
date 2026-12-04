@@ -26,6 +26,9 @@ public final class WarehouseDetailModal implements ModalDialog {
     private List<String> lines = List.of();
     private boolean rawMode;
     private WarehouseContainerTooltip preview;
+    private HubShellScreen shell;
+    private int lastRevision;
+    private long lastReceipt;
 
     private boolean previewMode() { return item != null && !rawMode && WarehouseItemInfo.get(item).contents().container(); }
 
@@ -59,6 +62,7 @@ public final class WarehouseDetailModal implements ModalDialog {
 
     @Override
     public void init(HubShellScreen shell, int x, int y, int w, int h) {
+        this.shell=shell;lastRevision=cloud.revision();lastReceipt=cloud.craftReceiptSequence();
         int contentTop = y + 8;
         if (item != null && !item.virtual()) {
             shell.editBox("item-alias", "设置个人搜索别名（1-64字）", aliasInput, x + 10, contentTop, w - 96, 20, 64, v -> aliasInput = v);
@@ -74,8 +78,8 @@ public final class WarehouseDetailModal implements ModalDialog {
             });
             saveAlias.active = !cloud.busy();
             contentTop += 28;
-        } else if (item == null && !cloud.craftPending().isEmpty()) {
-            shell.button("结束本地等待", x + w - 98, contentTop, 88, 20, HubButton.Variant.DANGER, () -> {
+        } else if (item == null && (!cloud.craftPending().isEmpty()||!cloud.craftProblem().isEmpty())) {
+            shell.button(cloud.craftPending().isEmpty()?"清除提示":"结束本地等待", x + w - 98, contentTop, 88, 20, HubButton.Variant.DANGER, () -> {
                 cloud.endCraftWait();
                 shell.showMessage("已结束本地合成等待，请刷新核对库存", false);
                 shell.rebuildPreservingFocus();
@@ -115,10 +119,17 @@ public final class WarehouseDetailModal implements ModalDialog {
             return item.name() + "\n" + item.id() + "\n" + properties + "\n\n原始物品数据\n" + cloud.describeJson(item);
         }
         List<String> out = new ArrayList<>();
+        if(!cloud.craftProblem().isEmpty()){out.add("合成异常："+cloud.craftProblem());out.add(dev.cloudflight.HubCraftReply.advice(dev.cloudflight.HubCraftReply.kind(cloud.craftProblem())));}
         if (!cloud.craftPending().isEmpty()) out.add("等待合成回执：" + cloud.craftPending());
         out.addAll(cloud.replies());
         if (out.isEmpty()) out.add("暂无机器人私聊回执记录。");
         return String.join("\n", out);
+    }
+    @Override public void tick(){
+        if(item==null&&lastRevision!=cloud.revision()){
+            if(lastReceipt!=cloud.craftReceiptSequence()&&!cloud.craftProblem().isEmpty())page=0;
+            shell.rebuildPreservingFocus();
+        }
     }
 
     private List<String> buildLines(Font font, int maxW) {
@@ -145,8 +156,8 @@ public final class WarehouseDetailModal implements ModalDialog {
         int contentTop = y + 8;
         if (item != null && !item.virtual()) {
             contentTop += 28;
-        } else if (item == null && !cloud.craftPending().isEmpty()) {
-            HubTheme.text(g, font, "等待回执：" + cloud.craftPending(), x + 10, contentTop + 6, w - 116, HubTheme.WARN);
+        } else if (item == null && (!cloud.craftPending().isEmpty()||!cloud.craftProblem().isEmpty())) {
+            HubTheme.text(g, font, (cloud.craftProblem().isEmpty()?"等待回执："+cloud.craftPending():"合成异常，详见下方回执"), x + 10, contentTop + 6, w - 116, HubTheme.WARN);
             contentTop += 26;
         }
         int boxH = Math.max(30, (y + h - 34) - contentTop);

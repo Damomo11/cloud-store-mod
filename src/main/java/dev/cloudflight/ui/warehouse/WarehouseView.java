@@ -117,18 +117,19 @@ public final class WarehouseView implements HubView {
 
         boolean hasReceipts = !cloud.craftPending().isEmpty() || !cloud.replies().isEmpty();
         if (hasReceipts) {
-            int rw = cloud.craftPending().isEmpty() ? 46 : 56;
-            String rLabel = cloud.craftPending().isEmpty() ? ("回执 " + cloud.replies().size()) : "合成中";
+            int rw = cloud.craftPending().isEmpty()&&cloud.craftProblem().isEmpty() ? 46 : 56;
+            String rLabel = !cloud.craftProblem().isEmpty()?"合成异常":cloud.craftPending().isEmpty() ? ("回执 " + cloud.replies().size()) : "合成中";
             HubButton receiptBtn = shell.button(
                 rLabel,
                 rightCursor - rw,
                 topBarY,
                 rw,
                 19,
-                cloud.craftPending().isEmpty() ? HubButton.Variant.GHOST : HubButton.Variant.PRIMARY,
+                !cloud.craftProblem().isEmpty()?HubButton.Variant.DANGER:cloud.craftPending().isEmpty() ? HubButton.Variant.GHOST : HubButton.Variant.PRIMARY,
                 () -> shell.openModal(WarehouseDetailModal.forReceipts(cloud))
             );
             if (!cloud.craftPending().isEmpty()) receiptBtn.dot(true, HubTheme.WARN);
+            if(!cloud.craftProblem().isEmpty())receiptBtn.tooltip(cloud.craftProblem()+"\n"+dev.cloudflight.HubCraftReply.advice(dev.cloudflight.HubCraftReply.kind(cloud.craftProblem())));
             rightCursor -= rw + 3;
         }
 
@@ -1037,6 +1038,7 @@ public final class WarehouseView implements HubView {
 
     @Override
     public String statusText() {
+        if(!cloud.craftProblem().isEmpty())return "合成异常 · "+cloud.craftProblem();
         String active = cloud.activeTaskMessage();
         if (!active.isEmpty()) return "机器人任务：" + active;
         if (!cloud.craftPending().isEmpty()) return "等待合成回执：" + cloud.craftPending();
@@ -1046,6 +1048,7 @@ public final class WarehouseView implements HubView {
         }
         return base;
     }
+    @Override public boolean statusError(){return !cloud.craftProblem().isEmpty();}
 
     private final class CategoryButton extends AbstractButton {
         private final WarehouseCatalog.Category cat;

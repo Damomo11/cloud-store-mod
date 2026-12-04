@@ -42,6 +42,7 @@ public final class GhastStock {
         }
         result.add("items",items);
         result.add("quotedRequests",HubCloudApi.array(quote,"requests").deepCopy());
+        result.add("quote",quote.deepCopy());
         return result;
     }
 }

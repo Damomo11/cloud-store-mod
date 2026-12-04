@@ -80,6 +80,7 @@ public final class BuildMaterialsModal implements ModalDialog {
         var list=materials();var check=BuildProjects.data().check(id);String status=querying()?BuildProjects.checking().status():BuildProjects.materialStatus(id);
         if(!querying()&&!BuildProjects.materialBusy()&&check.has("summary")&&(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()))status=check.get("summary").getAsString()+"；工程详情中可查看未通过项";
         if(BuildProjects.metric(check,"unknown")>0||BuildProjects.metric(check,"unknownCost")>0)status="核算不完整：未加载 "+BuildProjects.metric(check,"unknown")+" 格，未知用料 "+BuildProjects.metric(check,"unknownCost")+" 格；不能提交合成";
+        if(BuildProjects.materialPending(id)&&BuildProjects.data().action(id).has("message"))status=BuildProjects.materialStatus(id);
         if(!error.isEmpty())status=error;
         var wrapped=hostFont().split(Component.literal(status),w-24);for(int i=0;i<Math.min(2,wrapped.size());i++)g.text(hostFont(),wrapped.get(i),x+12,y+31+i*12,error.isEmpty()?HubTheme.TEXT:HubTheme.WARN);
         long missing=list.stream().filter(r->r.missing()>0).count();HubTheme.text(g,hostFont(),list.size()+" 种材料 · 缺 "+missing+" 种 · "+(page+1)+" / "+Math.max(1,(list.size()+rows-1)/rows),x+12,y+60,w-24,HubTheme.MUTED);

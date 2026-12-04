@@ -32,6 +32,7 @@ public final class BuildProjects {
     private static final Map<String,Long> lastRead=new HashMap<>();
     private static BuildStartCheck checkJob;
     private static BuildMaterialWork materialWork;
+    private static long materialReceiptSequence;
     private static Path root(){return storageRoot==null?FabricLoader.getInstance().getConfigDir().resolve("flight-console"):storageRoot;}
     private static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
     private BuildProjects() {}
@@ -47,6 +48,7 @@ public final class BuildProjects {
             if(dirty && System.currentTimeMillis()>=nextSave)flush();
             if(checkJob!=null)checkJob.tick();
             if(materialWork!=null)materialWork.tick();
+            observeMaterialReceipts();
             if(!problem.isEmpty() && GhastBuilder.active())GhastBuilder.pause(problem);
         });
     }
@@ -341,7 +343,20 @@ public final class BuildProjects {
     }
     public static boolean materialBusy(){return materialWork!=null&&!materialWork.done();}
     public static boolean materialPending(String id){var action=data().action(id);return action.has("pending")&&action.get("pending").getAsBoolean();}
+    private static void observeMaterialReceipts(){
+        var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return;var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn())return;
+        var pending=list().stream().filter(p->materialPending(p.id())).toList();
+        var receipt=cloud.lastCraftNotice();
+        if(receipt.sequence()!=materialReceiptSequence){materialReceiptSequence=receipt.sequence();
+            for(var p:pending)if(!materialBusy()||!materialWork.projectId().equals(p.id()))try{
+                if(BuildMaterialReply.record(p,receipt))GhastBuilder.report("收到原合成任务的后续回执 · "+receipt.message()+(receipt.kind().error()?" · "+dev.cloudflight.HubCraftReply.advice(receipt.kind()):" · 请查询原料核对库存"));
+            }catch(Exception e){problem="原合成回执保存失败："+FlightClient.message(e);GhastBuilder.report(problem);}
+        }
+        if(!materialBusy()&&!GhastBuilder.active()&&pending.size()==1&&materialPending(pending.getFirst().id())){var action=data().action(pending.getFirst().id());cloud.watchCraftReceipt(HubCloudApi.text(action,"itemId",""),HubCloudApi.text(action,"owner",""),HubCloudApi.number(action,"amount",0),HubCloudApi.text(action,"outcome","").equals("recovery_required")?HubCloudApi.text(action,"message",""):"");}
+    }
     public static String materialStatus(String id){
+        var action=data().action(id);String outcome=HubCloudApi.text(action,"outcome","");
+        if(Set.of("recovery_required","failed","completion_unverified").contains(outcome)&&action.has("message"))return (outcome.equals("completion_unverified")?"原任务已返回完成回执，需查询核对 · ":"机器人合成异常 · ")+action.get("message").getAsString()+(outcome.equals("recovery_required")?"；先处理机器人恢复，再核对原单":"");
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
         return materialPending(id)?"上次合成结果待核对，请先查询；不会自动重发":"查询只预览库存；合成与 QQ 提醒均由按钮发起";
     }
@@ -367,6 +382,7 @@ public final class BuildProjects {
     private static void reconcileMaterial(BuildProjectData.Project p,JsonObject check,boolean manual)throws Exception {
         if(!materialPending(p.id()))return;if(materialBusy())throw new IllegalStateException("请等待合成队列核对结束");
         var action=data().action(p.id());var cloud=FlightClient.instance().warehouse();
+        if(!manual&&HubCloudApi.text(action,"outcome","").equals("recovery_required"))return;
         if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()||!check.has("serverTask")||!check.get("serverTask").isJsonNull()||!action.get("owner").getAsString().equals(cloud.owner())||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))throw new IllegalStateException("请在原仓库重新查询，确认云仓当前无任务");
         if(java.time.Duration.between(java.time.Instant.parse(check.get("materialsQueriedAt").getAsString()),java.time.Instant.now()).toSeconds()>60)throw new IllegalStateException("核对结果超过一分钟，请重新查询");
         if(Instant.parse(check.get("materialsQueriedAt").getAsString()).isBefore(Instant.parse(action.get("at").getAsString())))throw new IllegalStateException("材料查询早于原合成提交，请重新查询");
@@ -419,6 +435,7 @@ public final class BuildProjects {
         lines.add("创建 · "+p.createdAt());lines.add("最近记录 · "+p.updatedAt());lines.add("投影 · "+p.placement().get("name"));
         lines.add("源文件 · "+p.placement().get("schematic"));lines.add("旋转 · "+p.placement().get("rotation")+" · 镜像 · "+p.placement().get("mirror"));
         lines.add("原取货单 · "+(p.unresolvedOrder()?"待核对":"无未结订单"));lines.add("工程编号 · "+p.id());lines.add("源文件校验 · "+p.sourceSha256());
+        var action=data().action(id);if(action.has("message")){lines.add("合成回执 · "+action.get("message").getAsString());lines.add("回执时间 · "+HubCloudApi.text(action,"receiptAt",""));if(HubCloudApi.text(action,"outcome","").equals("recovery_required"))lines.add("下一步 · "+dev.cloudflight.HubCraftReply.advice(dev.cloudflight.HubCraftReply.Kind.RECOVERY));}
         if(metrics.has("phaseMillis"))for(var e:metrics.getAsJsonObject("phaseMillis").entrySet())lines.add("环节耗时 · "+BuildFeedback.phaseName(e.getKey())+" · "+BuildProjectHistory.duration(e.getValue().getAsLong()));
         if(metrics.has("eventCounts"))for(var e:metrics.getAsJsonObject("eventCounts").entrySet())lines.add("事件计数 · "+e.getKey()+" · "+e.getValue());
         if(metrics.has("warnings"))for(var w:metrics.getAsJsonArray("warnings"))lines.add("统计提示 · "+w.getAsString());

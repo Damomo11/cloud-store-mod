@@ -12,7 +12,7 @@ public final class BuildMaterialWork {
     private final Map<String,Long> demand,baseline;
     private final Set<String> completedItems=new HashSet<>();
     private boolean done,requested,stopRequested;
-    private long nextPoll,deadline,receiptSequence;
+    private long nextPoll,deadline,receiptSequence,observedReceipt;
     private String status="正在重新核对材料",stage="me",item="";
     private JsonObject intent;
     private JsonElement serverTask=JsonNull.INSTANCE;
@@ -30,15 +30,21 @@ public final class BuildMaterialWork {
         try{
             var cloud=FlightClient.instance().warehouse();long now=System.currentTimeMillis();
             if(!scope.equals(BuildProjects.scope())||!cloud.loggedIn()||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("连接或默认仓库已变化");
+            var notice=cloud.lastCraftNotice();
+            if(intent!=null&&notice.sequence()>observedReceipt&&notice.item().equals(item)&&notice.owner().equals(owner)){
+                observedReceipt=notice.sequence();BuildProjects.log(project,"material_craft_receipt",notice.message(),Map.of("itemId",item,"intent",intent));
+                if(notice.kind().error()){
+                    if(!BuildMaterialReply.record(project,notice))throw new IllegalStateException("合成原单记录发生变化，请核对");
+                    intent=BuildProjects.data().action(project.id()).get("pending").getAsBoolean()?BuildProjects.data().action(project.id()):null;
+                    end("机器人合成异常 · "+notice.message()+" · "+HubCraftReply.advice(notice.kind()));return;
+                }
+                if(notice.kind()==HubCraftReply.Kind.SUCCESS)stage="me";
+            }
             if(now>deadline)throw new IllegalStateException("五分钟内未能确认任务结果");
             if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
             if(requested||cloud.busy()||now<nextPoll)return;
             if(stage.equals("receipt")){
-                if(cloud.craftReceiptSequence()>receiptSequence){
-                    String reply=cloud.lastCraftReceipt();BuildProjects.log(project,"material_craft_receipt",reply,Map.of("itemId",item,"intent",intent));
-                    if(!successful(reply)){BuildProjects.log(project,"material_queue_failed",reply,Map.of("itemId",item));resolve("failed",reply);end("合成已停止 · "+reply);return;}
-                    stage="me";
-                }else if(!cloud.craftPending().isEmpty()){nextPoll=now+1000;return;}
+                if(!cloud.craftPending().isEmpty()){nextPoll=now+1000;return;}
                 else stage="me"; // The command may have failed before dispatch; verify stock before any further action.
             }
             if(stage.equals("me")){
@@ -79,11 +85,11 @@ public final class BuildMaterialWork {
         if(next==null){end(rows.stream().anyMatch(r->r.missing()>0)?"能合成的项目已处理；仍有材料需补货，请查看缺口或发送 QQ 提醒":"材料需求已覆盖");return;}
         if(!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true))))throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
         item=next.itemId();long amount=Math.min(next.missing(),1_000_000);
-        var nextIntent=new JsonObject();nextIntent.addProperty("pending",true);nextIntent.addProperty("requestId",UUID.randomUUID().toString());nextIntent.addProperty("at",Instant.now().toString());nextIntent.addProperty("owner",owner);nextIntent.addProperty("sourceSha256",project.sourceSha256());nextIntent.addProperty("itemId",item);nextIntent.addProperty("amount",amount);
+        var nextIntent=BuildMaterialReply.intent(project,owner,item,amount,"material-page");
         nextIntent.add("preview",new Gson().toJsonTree(next));
         BuildProjects.data().action(project.id(),nextIntent);intent=nextIntent; // Durable before command dispatch, including a crash inside craft().
         BuildProjects.log(project,"material_craft_intent","提交云仓合成",Map.of("intent",intent.deepCopy()));
-        receiptSequence=cloud.craftReceiptSequence();cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
+        observedReceipt=receiptSequence=cloud.craftReceiptSequence();cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
     }
     private void resolve(String outcome,String message)throws Exception {
         var completed=intent.deepCopy();completed.addProperty("pending",false);completed.addProperty("outcome",outcome);completed.addProperty("resolvedAt",Instant.now().toString());completed.addProperty("message",message);
@@ -91,7 +97,6 @@ public final class BuildMaterialWork {
     }
     private void fail(Exception e){BuildProjects.log(project,"material_queue_failed",FlightClient.message(e),Map.of("pending",intent!=null));end("合成已停止 · "+FlightClient.message(e)+(intent==null?"":"；原任务结果待核对，没有重发"));}
     private void end(String text){if(done)return;done=true;status=text;FlightClient.instance().warehouse().buildingStopped();BuildProjects.log(project,"material_queue_stopped",text,Map.of("pending",intent!=null));GhastBuilder.report(text);}
-    static boolean successful(String receipt){return receipt.startsWith("合成完成：")||receipt.startsWith("仓库里已有足够");}
     public static boolean sameMaterials(Map<String,Long> demand,Map<String,Long> a,Map<String,Long> b){return demand.keySet().stream().allMatch(id->Objects.equals(a.getOrDefault(id,0L),b.getOrDefault(id,0L)));}
     public static JsonObject request(Map<String,Long> demand,Map<String,Long> carried,HubWarehouse cloud){
         var body=new JsonObject();body.addProperty("ownerUuid",cloud.owner());body.addProperty("targetUsername",cloud.selfName());var items=new JsonArray();

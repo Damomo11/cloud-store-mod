@@ -7,7 +7,7 @@ public final class BuildMaterialWorkTest {
     static Path file;
     static BuildMaterialWork start()throws Exception {
         file=Files.createTempDirectory("material-work").resolve("projects.json");BuildProjects.store=new BuildProjectData(file);BuildProjects.project=BuildProjects.store.create("Fixture","a".repeat(24)+"/11111111-1111-4111-8111-111111111111","minecraft:overworld","fixture",json("{}"),"a".repeat(64),"");
-        var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.commands=0;cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
+        var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
     }
     static void steps(BuildMaterialWork work,int n){for(int i=0;i<n;i++)work.tick();}
@@ -22,6 +22,15 @@ public final class BuildMaterialWorkTest {
         var lateInventory=start();cloud.changeDuringQuote=true;steps(lateInventory,4);check(lateInventory.done()&&cloud.commands==0,"late inventory changes must invalidate the command quantity");
         var stop=start();steps(stop,2);stop.stop();check(!stop.done(),"stopping must still reconcile a dispatched task");cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);steps(stop,4);check(stop.done()&&cloud.commands==1,"stop must finish current verification without next dispatch");
         var saveFailure=start();Files.delete(file);Files.createDirectory(file);Files.writeString(file.resolve("keep"),"keep");steps(saveFailure,4);check(saveFailure.done()&&cloud.commands==0,"failed intent persistence must prevent command dispatch");
+        String error="barrel@-23047,-51,-24782 失败，实际放入 0 个潜影盒。；自动恢复未完成（留待重连或人工执行 !合成恢复）：自动恢复超时（120 秒）";
+        var blockedHttp=start();steps(blockedHttp,2);cloud.busyFlag=true;cloud.complete(error);blockedHttp.tick();check(blockedHttp.done()&&blockedHttp.status().contains("120 秒"),"a busy HTTP request must not hide a craft failure");check(BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"recovery-required failure must retain original intent");
+        var late=start();steps(late,2);var deadline=BuildMaterialWork.class.getDeclaredField("deadline");deadline.setAccessible(true);deadline.setLong(late,0);late.tick();check(late.done(),"timeout fixture did not stop queue");String request=BuildProjects.store.action(BuildProjects.project.id()).get("requestId").getAsString();cloud.complete(error);
+        check(BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice()),"late reply after timeout was not persisted");var saved=new BuildProjectData(file).action(BuildProjects.project.id());check(saved.get("pending").getAsBoolean()&&saved.get("outcome").getAsString().equals("recovery_required")&&saved.get("message").getAsString().equals(error)&&saved.get("requestId").getAsString().equals(request),"late recovery report lost original identity or error across restart");
+        check(!BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice()),"same recovery receipt recorded twice");
+        var other=new HubCraftReply.Notice(cloud.receipt+1,java.time.Instant.now().toString(),"minecraft:diamond",cloud.owner(),HubCraftReply.Kind.FAILED,"操作失败：other");check(!BuildMaterialReply.record(BuildProjects.project,other),"another material's reply closed this intent");
+        other=new HubCraftReply.Notice(cloud.receipt+1,java.time.Instant.now().toString(),cloud.craftedItem,"other-owner",HubCraftReply.Kind.FAILED,"操作失败：other");check(!BuildMaterialReply.record(BuildProjects.project,other),"another warehouse's reply closed this intent");
+        steps(late,10);check(cloud.commands==1,"late recovery reply caused automatic resubmission");
+        cloud.complete("合成完成：石头 ×8");check(BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice())&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"late success must still require stock verification");
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");
     }
 }

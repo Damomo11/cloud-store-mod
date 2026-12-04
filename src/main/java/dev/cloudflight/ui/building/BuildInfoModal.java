@@ -56,7 +56,7 @@ public final class BuildInfoModal implements ModalDialog {
         var list=new ArrayList<String>();list.add("只显示当前建筑的最近记录；日志包包含完整历次施工事件。");list.add(BuildProjects.historyStatus(id));
         for(var event:BuildProjects.recent(id)){
             String type=event.has("type")?event.get("type").getAsString():"event";
-            boolean bad=Set.of("failure","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","material_queue_failed","build_start_failed").contains(type)||type.equals("paused")&&event.has("reason")&&!event.get("reason").getAsString().startsWith("玩家");
+            boolean bad=Set.of("failure","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","material_queue_failed","material_craft_recovery_required","build_start_failed").contains(type)||type.equals("paused")&&event.has("reason")&&!event.get("reason").getAsString().startsWith("玩家");
             if(errorsOnly&&!bad)continue;
             String text=event.has("message")?event.get("message").getAsString():event.has("reason")?event.get("reason").getAsString():event.has("detail")?event.get("detail").getAsString():type;
             list.add((event.has("at")?event.get("at").getAsString():"")+" · "+type+" · "+text);

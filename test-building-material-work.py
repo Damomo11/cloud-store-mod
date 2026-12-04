@@ -8,6 +8,6 @@ compiled=root/('build' if game=='26.3' else 'build/26.1.2')
 classpath=str(compiled/'classes')+':'+(compiled/'classpath.txt').read_text().strip()
 java=Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 output=root/'build/material-work-fixture'/game;output.mkdir(parents=True,exist_ok=True)
-sources=sorted((root/'src/test/material-work').rglob('*.java'))+[root/'src/main/java/dev/cloudflight/building/BuildMaterialWork.java']
+sources=sorted((root/'src/test/material-work').rglob('*.java'))+[root/'src/main/java/dev/cloudflight/building/BuildMaterialWork.java',root/'src/main/java/dev/cloudflight/building/BuildMaterialReply.java',root/'src/main/java/dev/cloudflight/HubCraftReply.java']
 subprocess.run([str(java/'javac'),'--release','25','-cp',classpath,'-d',str(output),*map(str,sources)],check=True)
 subprocess.run([str(java/'java'),'-Djava.awt.headless=true','-cp',str(output)+':'+classpath,'dev.cloudflight.BuildMaterialWorkTest'],check=True)
