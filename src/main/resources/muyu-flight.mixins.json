@@ -9,6 +9,7 @@
     "GhastMiningGuardMixin",
     "GhastProjectionWorldMixin",
     "NativePrinterLookMixin",
+    "NativePrinterCameraMixin",
     "NativePrinterProtocolMixin",
     "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",

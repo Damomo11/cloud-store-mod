@@ -25,6 +25,10 @@ public final class BuildInput {
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             boolean active=locked();
             if(active && !wasLocked){KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel()));}
+            if(active && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.mouseHandler.isMouseGrabbed()) {
+                mc.mouseHandler.grabMouse();KeyMapping.releaseAll();
+            }
+            if(!active && wasLocked && MinecraftCompat.screen(mc)!=null)mc.mouseHandler.releaseMouse();
             wasLocked=active;
             while(resumeKey.consumeClick())if(!active && MinecraftCompat.screen(mc)==null)resume();
         });

@@ -229,6 +229,13 @@ public final class GhastBuilder {
             && (equipment.driver() || equipment.onBack());
     }
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
+    public static Vec3 cameraMotion() {
+        var run=instance;
+        if(!running || run==null || !run.continuous || run.inventory.active() || MC.player==null
+                || MC.player.getVehicle()!=run.observedMount || MC.getConnection()!=run.connection)return null;
+        return run.phase.equals("cruise") || run.phase.equals("fly") || run.phase.equals("settle")
+            ?run.observedMount.getDeltaMovement():null;
+    }
     public static boolean nativePlacement(BlockPos pos,BlockState state) {
         return GhastPrinter.requiresLook(state) || instance!=null && instance.nativePlacement.contains(pos);
     }
