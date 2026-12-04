@@ -75,7 +75,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     button_render = 'renderContents' if symbols.method('net.minecraft.client.gui.components.AbstractButton','renderContents') else 'renderWidget'
     for path in (source_root/'src/main/java').rglob('*.java'):
         rel = path.relative_to(source_root/'src/main/java')
-        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildModal.java','GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java') or rel.name.startswith(('Legacy','NativePrinter')):
+        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java') or rel.name.startswith(('Legacy','NativePrinter')):
             continue
         s = path.read_text()
         s = s.replace('GuiGraphicsExtractor','GuiGraphics').replace('extractWidgetRenderState','renderWidget').replace('extractRenderState','render').replace('extractBackground','renderBackground').replace('extractContents',button_render).replace('extractImage','renderImage')
@@ -177,11 +177,11 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     (building/'GhastBuilder.java').write_text('package dev.cloudflight.building;public class GhastBuilder {public static void install(){}public static void pause(String reason){}public static boolean active(){return false;}}')
     (building/'BuildInput.java').write_text('package dev.cloudflight.building;public class BuildInput {public static void install(){}}')
     message='当前客户端尚未提供已验证的乐魂打印器接口，云仓功能正常可用' if game not in ('1.21','1.21.1','1.21.2','1.21.3','1.21.4','1.21.5') else '当前游戏版本没有原版乐魂，云仓功能正常可用'
-    p=java/'dev/cloudflight/ui/building/BuildScreen.java';p.parent.mkdir(parents=True,exist_ok=True);p.write_text('package dev.cloudflight.ui.building;import dev.cloudflight.ui.shell.HubShellScreen;public class BuildScreen {public static Runnable openAction(HubShellScreen shell){return ()->shell.showMessage("'+message+'",true);}}')
+    p=java/'dev/cloudflight/ui/building/BuildView.java';p.parent.mkdir(parents=True,exist_ok=True);p.write_text('package dev.cloudflight.ui.building;import dev.cloudflight.ui.shell.*;import dev.cloudflight.ui.theme.HubTheme;import net.minecraft.client.gui.GuiGraphics;public class BuildView implements HubView {private HubShellScreen shell;public void init(HubShellScreen shell,int x,int y,int w,int h){this.shell=shell;}public void render(GuiGraphics g,int mx,int my,float delta,int x,int y,int w,int h){HubTheme.text(g,shell.fontRenderer(),"'+message+'",x+15,y+22,w-30,HubTheme.WARN);}public String statusText(){return "'+message+'";}}')
     s=(source_root/'src/main/java/dev/cloudflight/ui/assistant/GhastBuildFeature.java').read_text();s=s[:s.index('    @Override public String statusSummary')]+'''    @Override public String statusSummary(FlightClient app){return "按客户端与打印器能力启用";}
     @Override public String actionLabel(FlightClient app){return "查看兼容信息";}
     @Override public ItemStack icon(){return new ItemStack(Items.SCAFFOLDING);}
-    @Override public void onPrimaryAction(HubShellScreen shell){shell.showMessage("'''+message+'''",true);}
+    @Override public void onPrimaryAction(HubShellScreen shell){shell.openTab(dev.cloudflight.ui.shell.NavTab.BUILDING);}
 }
 ''';(java/'dev/cloudflight/ui/assistant/GhastBuildFeature.java').write_text(s)
     s=(source_root/'src/versions/26.1.2/java/dev/cloudflight/compat/MinecraftCompat.java').read_text()

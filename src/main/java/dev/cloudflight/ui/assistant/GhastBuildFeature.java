@@ -16,7 +16,6 @@ public final class GhastBuildFeature implements AssistantFeature {
     @Override public String actionLabel(FlightClient app) { return "打开建造"; }
     @Override public ItemStack icon() { return new ItemStack(Items.SCAFFOLDING); }
     @Override public void onPrimaryAction(HubShellScreen shell) {
-        if (dev.cloudflight.compat.PrinterCapabilities.supported()) shell.openModal(new GhastBuildModal());
-        else shell.showMessage("自动建造需要启用 Litematica 投影和 EMT 打印器", true);
+        shell.openTab(dev.cloudflight.ui.shell.NavTab.BUILDING);
     }
 }

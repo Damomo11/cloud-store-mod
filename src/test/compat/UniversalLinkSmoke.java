@@ -12,7 +12,7 @@ public final class UniversalLinkSmoke {
   for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight"))) {
    for(Path file:paths.filter(p->p.toString().endsWith(".class")).toList()) {
     String name=root.relativize(file).toString().replace('/','.');name=name.substring(0,name.length()-6);
-    if(name.contains(".mixin.")||name.contains(".building.")||name.endsWith(".GhastBuildModal"))continue;
+    if(name.contains(".mixin.")||name.contains(".building."))continue;
     Class<?> type=Class.forName(name,false,loader);type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();count++;
    }
   }

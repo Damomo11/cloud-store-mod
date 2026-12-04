@@ -10,7 +10,7 @@ public final class FabricLinkSmoke {
    for(var entry:Collections.list(zip.entries())) {
     String name=entry.getName();
     if(!name.startsWith("dev/cloudflight/")||!name.endsWith(".class")||name.contains("/mixin/"))continue;
-    if(!printer&&(name.contains("/building/")||name.endsWith("/GhastBuildModal.class")))continue;
+    if(!printer&&name.contains("/building/"))continue;
     Class<?> type=Class.forName(name.substring(0,name.length()-6).replace('/','.'),false,loader);
     type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();count++;
    }

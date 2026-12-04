@@ -6,6 +6,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.cloudflight.FlightClient;
 import dev.cloudflight.ui.admin.AdminView;
 import dev.cloudflight.ui.assistant.AssistantView;
+import dev.cloudflight.ui.building.BuildView;
 import dev.cloudflight.ui.settings.SettingsView;
 import dev.cloudflight.ui.settings.UpdateNoticeModal;
 import dev.cloudflight.ui.theme.HubTheme;
@@ -72,6 +73,7 @@ public final class HubShellScreen extends Screen {
         }
 
         views.put(NavTab.WAREHOUSE, new WarehouseView(app, state));
+        views.put(NavTab.BUILDING, new BuildView());
         views.put(NavTab.ASSISTANT, new AssistantView(app, state));
         views.put(NavTab.ADMIN, new AdminView(app));
         views.put(NavTab.SETTINGS, new SettingsView(app, state));
@@ -233,6 +235,7 @@ public final class HubShellScreen extends Screen {
         boolean showAdmin = app.warehouse().admin();
         List<NavTab> tabs = new ArrayList<>();
         tabs.add(NavTab.WAREHOUSE);
+        tabs.add(NavTab.BUILDING);
         tabs.add(NavTab.ASSISTANT);
         if (showAdmin) tabs.add(NavTab.ADMIN);
         tabs.add(NavTab.SETTINGS);
@@ -242,15 +245,11 @@ public final class HubShellScreen extends Screen {
         int closeW = 22;
         int availNavW = shellW - brandReserved - closeW - 14;
         int gap = 4;
-        int maxTabW = Math.min(118, Math.max(38, (availNavW - gap * tabs.size()) / (tabs.size()+1)));
+        int maxTabW = Math.min(118, Math.max(38, (availNavW - gap * (tabs.size()-1)) / tabs.size()));
 
         int tx = shellX + brandReserved;
         int ty = shellY + 4;
         for (NavTab tab : tabs) {
-            if(tab==NavTab.ASSISTANT){
-                button("自动建造",tx,ty,maxTabW,20,HubButton.Variant.TAB,dev.cloudflight.ui.building.BuildScreen.openAction(this)).active=!app.flying();
-                tx+=maxTabW+gap;
-            }
             boolean activeTab = (tab == state.activeTab);
             HubButton btn = button(
                 tab.label(),
