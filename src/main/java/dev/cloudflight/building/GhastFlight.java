@@ -125,7 +125,8 @@ public final class GhastFlight {
     }
     public static Input steeringInput(Vec3 steer,float yaw,boolean jump,boolean down,boolean slow) {
         boolean forward=false,backward=false,left=false,right=false;
-        if(!slow && steer.horizontalDistance()>.2) {
+        // Horizontal/vertical no-input regions must fit inside the20cm arrival sphere.
+        if(!slow && steer.horizontalDistance()>.1) {
             double angle=Math.toRadians(yaw);
             double x=steer.x*Math.cos(angle)+steer.z*Math.sin(angle);
             double z=steer.z*Math.cos(angle)-steer.x*Math.sin(angle);

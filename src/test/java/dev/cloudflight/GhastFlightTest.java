@@ -24,6 +24,21 @@ public final class GhastFlightTest {
         check(GhastFlight.steeringInput(new Vec3(1,0,0),0,false,false,false).left(),"world east must use vanilla left strafe at yaw zero");
         check(GhastFlight.steeringInput(new Vec3(0,0,-1),0,false,false,false).backward(),"world north must use backward input without rotating the player");
         check(GhastFlight.steeringInput(new Vec3(5,0,0),31,false,false,true).equals(Input.EMPTY),"speed limiting must coast without movement input");
+        var observed=new Vec3(-.0003136544255539775,-.09778497488977678,-.19897073371976148);
+        check(observed.length()>.2 && !GhastFlight.steeringInput(observed,48.579945f,false,false,false).equals(Input.EMPTY),
+            "observed Y130 arrival outside20cm must still issue corrective horizontal input");
+        for(double x=-.3;x<=.3;x+=.02)for(double y=-.2;y<=.2;y+=.02)for(double z=-.3;z<=.3;z+=.02) {
+            var delta=new Vec3(x,y,z);
+            if(delta.length()>.200001)check(!GhastFlight.steeringInput(delta,48.579945f,y>.15,y<-.15,false).equals(Input.EMPTY),
+                "no-input region extends outside arrival sphere: "+delta);
+        }
+        Vec3 recovery=Vec3.ZERO,recoveryVelocity=Vec3.ZERO;boolean arrived=false;
+        for(int tick=0;tick<100 && !arrived;tick++) {
+            var delta=observed.subtract(recovery);var input=GhastFlight.steeringInput(GhastFlight.steering(delta,recoveryVelocity,true),48.579945f,false,false,false);
+            var before=recovery;recoveryVelocity=recoveryVelocity.add(acceleration(input,48.579945f)).scale(.91);recovery=recovery.add(recoveryVelocity);
+            arrived=GhastFlight.passed(before,recovery,observed,.2);
+        }
+        check(arrived,"observed diagonal stop failed to converge with measured riding inertia");
         for(float yaw:new float[]{0,37,-122.120026f,179}) {
             var points=new Vec3[]{new Vec3(9,0,0),new Vec3(9,0,11),new Vec3(-8,0,11),new Vec3(-8,0,-5)};
             Vec3 pos=new Vec3(-3,0,-7),velocity=new Vec3(.18,0,.09);int next=0,ticks=0,movingArrivals=0;
