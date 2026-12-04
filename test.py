@@ -12,6 +12,7 @@ parser.add_argument('--minecraft', choices=('26.1.2','26.3','all'), default='all
 args = parser.parse_args()
 subprocess.run(['python3', str(root / 'test-installer.py')], check=True)
 subprocess.run(['python3', str(root / 'test-login.py')], check=True)
+subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)
 subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
@@ -29,7 +30,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
         'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest',
         'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest',
-        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'AssistantRegistryTest', 'LayerRouteTest', 'GhastFlightTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'BuildFeedbackTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildInventorySpaceTest',
+        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'AssistantRegistryTest', 'LayerRouteTest', 'GhastFlightTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'BuildFeedbackTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildInventorySpaceTest', 'BuildCloudArchiveTest',
     ):
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:

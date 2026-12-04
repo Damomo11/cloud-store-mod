@@ -50,6 +50,7 @@ public final class GhastBuilder {
     private final Set<BlockPos> nativePlacement=new HashSet<>();
     private Map<BlockPos,BlockState> current=Map.of();
     private long confirmed;
+    private final BuildUsageClock usageClock=new BuildUsageClock();
     private boolean reconciling;
     private Vec3 supplyPosition;
     private int supplyLayer;
@@ -69,7 +70,7 @@ public final class GhastBuilder {
         if(installed)return;installed=true;
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if(running && instance!=null) {
-                var run=instance;run.tick();run.printerPermitted=permits();run.publishProgress();
+                var run=instance;run.recordUsage(run.phase,true);run.tick();run.printerPermitted=permits();run.publishProgress();
             }
         });
         net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((message,overlay)->{
@@ -210,6 +211,7 @@ public final class GhastBuilder {
     public static void pause(String reason) {
         if(instance==null || !running)return;
         var run=instance;run.beforePause=run.phase;
+        run.recordUsage(run.phase,false);
         var stop=BuildFeedback.stopped(run.phase,run.status,reason,run.layer,run.supply!=null && run.supply.pending());
         running=false;run.printerPermitted=false;run.phase="paused";run.status=reason;
         var cleanup=new ArrayList<String>();
@@ -288,6 +290,9 @@ public final class GhastBuilder {
         if(run!=null && type.equals("place_packet"))run.lastPlace=System.currentTimeMillis();
     }
     private void recordLocal(String type,Map<String,?> data){journal.event(type,data);}
+    private void recordUsage(String next,boolean active){
+        for(var interval:usageClock.update(next,active,java.time.Instant.now(),System.nanoTime()))recordLocal("usage_interval",interval);
+    }
     private void publishProgress() {
         String part=supply!=null && (phase.equals("supply") || phase.equals("preflight"))?supply.step()
             :inventory.active()?inventory.step():"";
@@ -348,6 +353,7 @@ public final class GhastBuilder {
     private static List<Double> position(){return MC.player==null?List.of():List.of(MC.player.getX(),MC.player.getY(),MC.player.getZ());}
     private void transition(String next,String detail) {
         printerPermitted=false;
+        recordUsage(next,running);
         phase=next;status=detail;age=stable=0;
         recordLocal("phase",Map.of("phase",next,"detail",detail,"layer",layer,"position",position()));
         checkpoint();
@@ -625,10 +631,13 @@ public final class GhastBuilder {
             var echo=echoed.get(e.getKey());
             if(echo!=null && plan.matchesAt(e.getKey(),e.getValue(),echo) && plan.matchesAt(e.getKey(),e.getValue(),actual))completed.add(e.getKey());
         }
+        var placedItems=new LinkedHashMap<String,Long>();
+        for(var p:completed)if(placeAttempts.containsKey(p))placedItems.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(current.get(p).getBlock()).toString(),1L,Long::sum);
+        long placed=placedItems.values().stream().mapToLong(Long::longValue).sum();
         for(var p:completed){current.remove(p);echoed.remove(p);placeAttempts.remove(p);nativePlacement.remove(p);}
         if(!completed.isEmpty()) {
             confirmed+=completed.size();lastProgress=ticks;routeRound=0;continuousFailures=0;
-            recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed));
+            recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed,"placed",placed,"items",placedItems));
         }
     }
     private void choose() {
@@ -867,6 +876,7 @@ public final class GhastBuilder {
         transition("scan","回查漏块并补全");
     }
     private void complete() {
+        recordUsage(phase,false);
         flight.release();printer.close();running=false;phase="complete";status="整座投影核对完成";
         publishProgress();
         FlightClient.instance().warehouse().buildingStopped();

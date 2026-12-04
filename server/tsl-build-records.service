@@ -1,0 +1,24 @@
+[Unit]
+Description=TSL Hub private construction archive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tsl-build-records
+Group=tsl-build-records
+WorkingDirectory=/opt/tsl-build-records/current
+ExecStart=/usr/bin/python3 /opt/tsl-build-records/current/build_records.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+StateDirectory=tsl-build-records
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

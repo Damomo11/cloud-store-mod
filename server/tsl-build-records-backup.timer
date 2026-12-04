@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily backup of TSL Hub construction archive
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=120
+Unit=tsl-build-records-backup.service
+
+[Install]
+WantedBy=timers.target

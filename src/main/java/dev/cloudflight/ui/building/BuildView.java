@@ -39,6 +39,7 @@ public final class BuildView implements HubView {
         button("创建建筑",left+12,top+15,90,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal())).tooltip("从当前已放置的投影中选择一个，再到下一页命名");
         var materials=button("原料查询",left+108,top+15,88,HubButton.Variant.SECONDARY,()->{try{if(!BuildProjects.materialBusy())BuildProjects.beginCheck();shell.openModal(new BuildMaterialsModal(selectedId));}catch(Exception e){failure(e);}});materials.active=!selectedId.isEmpty();
         var logs=button("建筑日志",left+202,top+15,70,HubButton.Variant.GHOST,()->shell.openModal(new BuildInfoModal(selectedId,BuildInfoModal.Mode.LOG)));logs.active=!selectedId.isEmpty();
+        button("云端档案",left+278,top+15,76,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildRecordsModal())).tooltip("累计贡献、每日记录、建筑纪念和自己的完整云端档案导出");
         int listW=Math.min(220,Math.max(120,w/3));rows=Math.max(1,(h-93)/35);page=Math.clamp(page,0,Math.max(0,(projects.size()-1)/rows));
         for(int i=0;i<rows&&page*rows+i<projects.size();i++){
             var p=projects.get(page*rows+i);button(p.name(),left+12,top+56+i*35,listW-8,p.id().equals(selectedId)?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->{
@@ -74,6 +75,7 @@ public final class BuildView implements HubView {
         if(p==null){lines.add("点击创建建筑，从已放置的投影中选择一个，再命名。");lines.add("工程保存投影绑定，开工时自动恢复显示与位置。");}
         else{
             var stats=BuildProjects.data().metrics(p.id());lines.add(p.name());lines.add("累计施工时间 · "+(stats.isEmpty()?"正在汇总…":BuildProjectHistory.duration(BuildProjects.metric(stats,"activeMillis"))));lines.add("状态 · "+p.status());
+            lines.add(FlightClient.instance().records().status());
             var stop=BuildProjects.data().interruption(p.id());if(stop!=null){lines.add("中断 · "+BuildFeedback.phaseName(stop.phase())+" · "+stop.reason());lines.add("下一步 · "+stop.advice().next());}
             lines.add("绑定投影 · "+p.placement().get("name"));lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
             boolean unknown=p.phase().equals("ready")||p.phase().equals("scan")||p.phase().equals("paused")&&stop!=null&&Set.of("start","scan").contains(stop.phase());

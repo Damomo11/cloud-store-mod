@@ -1,0 +1,15 @@
+[Unit]
+Description=Consistent backup of TSL Hub construction archive
+After=tsl-build-records.service
+
+[Service]
+Type=oneshot
+User=tsl-build-records
+Group=tsl-build-records
+ExecStart=/usr/bin/python3 /opt/tsl-build-records/current/backup_records.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/tsl-build-records /var/backups/tsl-build-records

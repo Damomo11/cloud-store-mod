@@ -392,6 +392,7 @@ public final class BuildProjects {
         if(!cloud.craftPending().isEmpty())cloud.endCraftWait();log(p,"material_craft_resolved",covered?"查询确认原任务需求已覆盖":"玩家确认原合成任务已结束，未自动补单",Map.of("action",action));
     }
     public static void log(BuildProjectData.Project project,String type,String message,Map<String,?> details){
+        if(FlightClient.instance()!=null)FlightClient.instance().records().track(project,type.equals("project_deleted"));
         var entry=new LinkedHashMap<String,Object>();entry.put("at",java.time.Instant.now().toString());entry.put("type",type);entry.put("message",message);entry.put("projectId",project.id());entry.put("projectName",project.name());entry.put("data",details);
         String json=new Gson().toJson(entry)+"\n";Path path=projectRoot(project).resolve("project-events.jsonl");
         logger.execute(()->{try{Files.createDirectories(path.getParent());Files.writeString(path,json,StandardOpenOption.CREATE,StandardOpenOption.APPEND);Minecraft.getInstance().execute(()->logProblems.remove(project.id()));}catch(Exception e){Minecraft.getInstance().execute(()->{String failure="建筑“"+project.name()+"”日志写入失败："+e.getMessage();logProblems.put(project.id(),failure);GhastBuilder.report(failure);});}});
@@ -450,6 +451,7 @@ public final class BuildProjects {
         data().update(p.id(),phase,String.valueOf(state.get("status")),((Number)state.get("confirmed")).longValue(),
             state.get("remainingBlocks") instanceof Number n?n.longValue():p.remaining(),
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
+        FlightClient.instance().records().track(data().get(p.id()),false);
         dirty=true;if(urgent)flush();
     }
     private static void flush(){

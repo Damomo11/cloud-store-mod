@@ -18,6 +18,7 @@ public final class Minecraft {
     public void drain() { for (Runnable callback; (callback = callbacks.poll()) != null;) callback.run(); }
     public static final class Player {
         public Name getName() { return new Name(); }
+        public java.util.UUID getUUID(){return java.util.UUID.fromString("00000000-0000-0000-0000-000000000001");}
     }
     public static final class Name { public String getString() { return "FixturePlayer"; } }
     public static final class Connection {

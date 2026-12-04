@@ -130,6 +130,13 @@ public final class HubWarehouse {
     public int revision() { return revision; }
     public boolean busy() { return busy && !inventoryRequest; }
     public boolean loggedIn() { return loggedIn; }
+    record RecordsSession(String player,String scope,String endpoint,String cookie){}
+    RecordsSession recordsSession(){
+        var mc=Minecraft.getInstance();
+        if(!loggedIn||api==null||api.session().isEmpty()||mc.player==null||mc.level==null||mc.getConnection()!=connection)return null;
+        if(!preferences().endpoint.replaceAll("/+$","").equals("https://tslmc.cc.cd"))return null;
+        return new RecordsSession(self,app.serverScope()+"/"+mc.player.getUUID(),preferences().endpoint,api.session());
+    }
     public boolean canBrowse() { return loggedIn || !items.isEmpty(); }
     public boolean challengePending() { return challenge; }
     public boolean liveStock() { return liveStock; }
