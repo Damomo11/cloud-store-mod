@@ -21,3 +21,5 @@
 `GhastPrinterThreadRegression` 要求完整 0.10.6 及以上、施工运行中。它在实际连接的 Netty 事件线程上连续调用建造许可及已安装的打印器入口共 20,000 次，核对结果与主线程已发布的许可一致；应分别在打印和补货阶段执行。它不修改世界、输入、订单或控制器状态，输出 `printer-thread-regression-<阶段>.json`。原始回归依据是 2026-12-04 01:43:56 的掉线栈：Netty → EMT 收包计时 → 建造许可 → 乐魂实体查询 → `ConcurrentModificationException`。
 
 `GhastSupplyCheckpointRegression` 在完整 0.10.8 及以上、两座工程之间调用。只创建独立补货对象，验证失败回执、无实收次数和旧断点兼容，拒绝负数、超界、溢出与小数次数，以及无效回执类型。不会接入控制器、调用补货 tick、提交订单或操作背包；输出 `supply-checkpoint-regression.json`。
+
+`NativePrinterProtocolRegression` 在完整 0.10.18 及以上、已进入世界且施工与打印均暂停时登记。先在同一客户端调用内临时选择 V3 并恢复原设置，验证自动施工之外的手动打印编码保持不变；随后等待正常开启连续施工，通过实际已变换的打印器入口验证四个朝向的梯子回退，以及八种楼梯、三种原木轴向和三种台阶状态仍使用 V3。它只计算编码，不移动、放置、操作背包或提交订单，输出 `native-printer-protocol-regression.json`。正服实际摆放是否成功还需核对服务器方块回包。

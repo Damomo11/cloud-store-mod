@@ -46,6 +46,7 @@ public final class GhastBuilder {
     private long progressStarted;
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets=new TreeMap<>();
     private final Map<BlockPos,BlockState> echoed=new HashMap<>();
+    private final Map<BlockPos,Integer> placeAttempts=new HashMap<>();
     private Map<BlockPos,BlockState> current=Map.of();
     private long confirmed;
     private boolean reconciling;
@@ -71,6 +72,25 @@ public final class GhastBuilder {
                 instance.supply.message(message.getString());
         });
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> pause("客户端退出"));
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player,world,hand,hit)->{
+            if(player!=MC.player || !permits())return net.minecraft.world.InteractionResult.PASS;
+            var run=instance;var pos=hit.getBlockPos();
+            if(!run.current.containsKey(pos))pos=pos.relative(hit.getDirection());
+            var wanted=run.current.get(pos);
+            if(wanted==null)return net.minecraft.world.InteractionResult.PASS;
+            int attempt=run.placeAttempts.merge(pos.immutable(),1,Integer::sum);
+            var vec=hit.getLocation();
+            run.recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),
+                "face",hit.getDirection().name(),"hit",List.of(vec.x,vec.y,vec.z),"held",player.getItemInHand(hand).toString(),
+                "slot",player.getInventory().getSelectedSlot(),"wanted",wanted.toString(),"actualBefore",world.getBlockState(pos).toString(),
+                "attempt",attempt,"camera",List.of(player.getYRot(),player.getXRot())));
+            if(attempt>8) {
+                run.recordLocal("placement_attempt_limit",Map.of("position",pos.toShortString(),"attempt",attempt,"wanted",wanted.toString()));
+                pause("同一位置连续 8 次放置未确认："+pos.toShortString());
+                return net.minecraft.world.InteractionResult.FAIL;
+            }
+            return net.minecraft.world.InteractionResult.PASS;
+        });
     }
     public static boolean active(){return running;}
     public static fi.dy.masa.litematica.world.WorldSchematic projectionWorld(){return running && instance!=null && instance.plan!=null?instance.plan.projectedWorld():null;}
@@ -162,7 +182,7 @@ public final class GhastBuilder {
         var equipment=GhastEquipment.read(MC.player);
         if(!equipment.harness() || !equipment.chest() || !mountId.equals(equipment.mount()))throw new IllegalStateException("请回到绑定乐魂并核对装备");
         observeMount();
-        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(continuous);continuousFailures=0;
+        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(continuous);continuousFailures=0;placeAttempts.clear();
         printerPermitted=false;GhastPacketTrace.install();running=true;
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply"))back("supply");
@@ -209,7 +229,9 @@ public final class GhastBuilder {
     }
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
     public static boolean contains(BlockPos p) {
-        return running && instance!=null && p.getY()==instance.layer && instance.current.containsKey(p);
+        var run=instance;
+        return running && run!=null && p.getY()==run.layer && run.current.containsKey(p)
+            && !(run.continuous && run.phase.equals("cruise") && GhastPrinter.requiresLook(run.current.get(p)));
     }
     public static void record(String type,Map<String,?> data) {
         var run=instance;if(run!=null && run.journal!=null)run.journal.event(type,data);
@@ -521,7 +543,7 @@ public final class GhastBuilder {
             var echo=echoed.get(e.getKey());
             if(echo!=null && plan.matchesAt(e.getKey(),e.getValue(),echo) && plan.matchesAt(e.getKey(),e.getValue(),actual))completed.add(e.getKey());
         }
-        for(var p:completed){current.remove(p);echoed.remove(p);}
+        for(var p:completed){current.remove(p);echoed.remove(p);placeAttempts.remove(p);}
         if(!completed.isEmpty()) {
             confirmed+=completed.size();lastProgress=ticks;routeRound=0;continuousFailures=0;
             recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed));
@@ -665,6 +687,9 @@ public final class GhastBuilder {
             if(!item.isEmpty() && loose.getOrDefault(item.getItem(),0L)==0) {
                 boolean boxed=GhastInventory.counts(true).getOrDefault(item.getItem(),0L)>0;
                 settle(boxed?"unpack":"supply",boxed?"工作用料即将用完":"补充后续材料",boxed?item.getItem():null);return;
+            }
+            if(GhastPrinter.requiresLook(e.getValue())) {
+                settle("print","停稳后放置需要朝向的梯子",null);return;
             }
         }
         if(local.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;

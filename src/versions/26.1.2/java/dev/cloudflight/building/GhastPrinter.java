@@ -11,6 +11,9 @@ import net.minecraft.core.*;
 
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
+    public static boolean requiresLook(net.minecraft.world.level.block.state.BlockState state) {
+        return state.getBlock() instanceof net.minecraft.world.level.block.LadderBlock;
+    }
     private final Map<ConfigBoolean,Boolean> booleans=new LinkedHashMap<>();
     private final Map<ConfigOptionList,fi.dy.masa.malilib.config.IConfigOptionListEntry> options=new LinkedHashMap<>();
     private final Map<ConfigInteger,Integer> integers=new LinkedHashMap<>();
