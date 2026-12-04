@@ -10,6 +10,7 @@ import net.minecraft.world.phys.*;
 
 /** Ordinary riding input with predictive stopping. No position or velocity packets are fabricated. */
 public final class GhastFlight {
+    private static final double ARRIVAL_RADIUS=.2;
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age;
     private Vec3 goal;
@@ -42,7 +43,7 @@ public final class GhastFlight {
         return move(mount,false,Double.POSITIVE_INFINITY);
     }
     public boolean glide(HappyGhast mount,double speedLimit){return move(mount,true,speedLimit);}
-    public static boolean printHeight(double actual,double planned){return actual>=planned-.1;}
+    public static boolean printHeight(double actual,double planned){return actual>=planned-ARRIVAL_RADIUS;}
     public static boolean passed(Vec3 from,Vec3 to,Vec3 point,double radius) {
         Vec3 step=to.subtract(from);double length=step.lengthSqr();
         double t=length<1e-12?0:Math.clamp(point.subtract(from).dot(step)/length,0,1);
@@ -67,7 +68,7 @@ public final class GhastFlight {
             else clearanceY=Double.NaN;
         }
         Vec3 delta=destination.subtract(pos);
-        if(through && (goal.distanceToSqr(pos)<=.04 || last!=null && passed(last,pos,goal,.2))) {
+        if(through && (goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS))) {
             goal=null;return true;
         }
         if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
