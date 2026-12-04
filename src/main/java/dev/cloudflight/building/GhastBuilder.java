@@ -29,6 +29,10 @@ public final class GhastBuilder {
     private final GhastInventory inventory=new GhastInventory();
     private GhastSupply supply;
     private UUID mountId;
+    private HappyGhast observedMount;
+    private int mountEntityId;
+    private float mountHealth;
+    private boolean mountWasHurt;
     private Object connection;
     private String phase="idle",beforePause="",status="未开始",afterBack="",afterPacking="choose";
     private int ticks,age,stable,layer,lastRemaining,lastProgress,routeRound;
@@ -72,6 +76,8 @@ public final class GhastBuilder {
         if(running)throw new IllegalStateException("已有自动建造任务");
         BuildProjects.prepare();
         var project=BuildProjects.selected();var initialGear=GhastEquipment.read(MC.player);
+        if(project!=null && !project.mount().isEmpty() && !project.mount().equals(String.valueOf(initialGear.mount())))
+            throw new IllegalStateException("当前乐魂与工程绑定不同，请先在自动建造页点“更换乐魂”");
         boolean knownBack=project!=null && !project.journal().isEmpty() && initialGear.onBack()
             && project.mount().equals(String.valueOf(initialGear.mount()));
         if(instance!=null && instance.phase.equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
@@ -79,7 +85,8 @@ public final class GhastBuilder {
             instance.journal.flush();instance=null;
         }
         if(instance!=null && instance.phase.equals("paused")) {
-            if(MC.getConnection()==instance.connection && instance.plan.current()){instance.resume();return;}
+            if(MC.getConnection()==instance.connection && instance.plan.current() && instance.mountId.equals(initialGear.mount())){instance.resume();return;}
+            if(instance.supply!=null && instance.supply.pending())throw new IllegalStateException("原乐魂有未结清订单，需先核对，不能更换绑定");
             var prior=GhastEquipment.read(MC.player);
             knownBack=prior.onBack() && instance.mountId.equals(prior.mount());
             instance.journal.flush();
@@ -94,13 +101,16 @@ public final class GhastBuilder {
         if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
         var run=new GhastBuilder();
         run.mountId=equipment.mount();run.connection=MC.getConnection();
+        run.observeMount();
         run.plan=new GhastProjectionPlan();
         var base=FabricLoader.getInstance().getConfigDir().resolve("flight-console/build-runs")
             .resolve(app.serverScope()).resolve(MC.player.getUUID().toString());
         Path old=BuildProjects.previousJournal(base);
+        String previousMount="";
         if(old!=null) {
             if(Files.isRegularFile(old.resolve("checkpoint.json"))) {
                 var saved=JsonParser.parseString(Files.readString(old.resolve("checkpoint.json"))).getAsJsonObject();
+                if(saved.has("mount"))previousMount=saved.get("mount").getAsString();
                 if(saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean()) {
                     if(!saved.get("projection").getAsString().equals(run.plan.fingerprint())
                             || !saved.get("mount").getAsString().equals(run.mountId.toString()))
@@ -117,6 +127,8 @@ public final class GhastBuilder {
             }
         }
         run.journal=new GhastBuildJournal(BuildProjects.journalBase(base));
+        if(!previousMount.isEmpty() && !previousMount.equals(run.mountId.toString()))
+            run.journal.event("mount_changed",Map.of("previousMount",previousMount,"mount",run.mountId.toString(),"previousJournal",old.toString()));
         try(var build=GhastBuilder.class.getResourceAsStream("/assets/flight_console/build-target.json")) {
             if(build!=null)run.journal.event("client_build",Map.of("metadata",JsonParser.parseString(new String(build.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8))));
         }
@@ -133,7 +145,7 @@ public final class GhastBuilder {
         run.transition("scan","核算投影与现场");
         run.recordLocal("started",Map.of("projection",run.plan.fingerprint(),"mount",run.mountId.toString(),"position",position(),
             "equipment",equipment,"reach",MC.player.blockInteractionRange(),"inventory",GhastInventory.snapshot(),"clientVersion",
-            FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString()));
+            FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString(),"mountState",run.mountState()));
         MinecraftCompat.setScreen(MC,null);
         checkpoint();
     }
@@ -141,6 +153,7 @@ public final class GhastBuilder {
         if(MC.player==null || MC.getConnection()!=connection || !plan.current())throw new IllegalStateException("世界或投影变化，需结束旧任务后重新核算");
         var equipment=GhastEquipment.read(MC.player);
         if(!equipment.harness() || !equipment.chest() || !mountId.equals(equipment.mount()))throw new IllegalStateException("请回到绑定乐魂并核对装备");
+        observeMount();
         printer=new GhastPrinter();GhastPacketTrace.install();running=true;
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply"))back("supply");
@@ -261,6 +274,37 @@ public final class GhastBuilder {
         if(supplyPosition==null || layer!=supplyLayer || mount().position().distanceToSqr(supplyPosition)>.04)
             throw new IllegalStateException("补货期间工位或施工层发生变化，已停止自动走位");
     }
+    private void observeMount() {
+        observedMount=mount();mountEntityId=observedMount.getId();mountHealth=observedMount.getHealth();mountWasHurt=false;
+        if(!observedMount.isAlive() || mountHealth<=0)throw new IllegalStateException("乐魂已无生命值，不能施工");
+    }
+    private Map<String,Object> mountState() {
+        var g=observedMount;
+        return Map.of("entityId",g.getId(),"health",g.getHealth(),"maxHealth",g.getMaxHealth(),"hurtTicks",g.hurtTime,
+            "deathTicks",g.deathTime,"removed",g.isRemoved(),"removalReason",String.valueOf(g.getRemovalReason()),
+            "inWall",g.isInWall(),"onFire",g.isOnFire(),"noAI",g.isNoAi());
+    }
+    public static boolean tracesEntity(int id) {
+        if(!running)return false;
+        var run=instance;return run!=null && run.mountEntityId==id;
+    }
+    public static void mountDamage(int id,net.minecraft.world.damagesource.DamageSource source,int causeId,int directId) {
+        if(!tracesEntity(id))return;
+        var run=instance;run.mountWasHurt=true;
+        run.recordLocal("mount_damage",Map.of("entityId",id,"source",source.getMsgId(),"damageSource",source.toString(),
+            "causeEntityId",causeId,"directEntityId",directId,
+            "causeEntity",source.getEntity()==null?"unloaded":source.getEntity().getType()+" "+source.getEntity().getUUID(),
+            "directEntity",source.getDirectEntity()==null?"unloaded":source.getDirectEntity().getType()+" "+source.getDirectEntity().getUUID(),
+            "mountState",run.mountState()));
+    }
+    private void checkMountHealth() {
+        float health=observedMount.getHealth();
+        if(mountWasHurt || health<mountHealth || !observedMount.isAlive() || observedMount.isRemoved()) {
+            recordLocal("mount_unsafe",Map.of("previousHealth",mountHealth,"mountState",mountState(),"damageSignal",mountWasHurt));
+            throw new IllegalStateException(observedMount.isRemoved()?"绑定乐魂已消失，施工已暂停":"乐魂受伤，已停止施工以免继续受损");
+        }
+        mountHealth=health;
+    }
     private void tick() {
         try {
             ticks++;age++;
@@ -272,13 +316,14 @@ public final class GhastBuilder {
             if(MC.player.getHealth()<10)throw new IllegalStateException("角色生命值过低");
             if(MC.player.getFoodData().getFoodLevel()<=6)throw new IllegalStateException("角色需要补充食物");
             GhastPacketTrace.drain();
+            checkMountHealth();
             if(ticks%20==0) {
                 recordLocal("sample",Map.of("phase",phase,"layer",layer,"remaining",current.size(),"confirmed",confirmed,"position",position(),
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
                     "flight",Map.of("velocity",mount().getDeltaMovement().toString(),"mountYaw",mount().getYRot(),"playerYaw",MC.player.getYRot(),
                         "playerPitch",MC.player.getXRot(),"target",String.valueOf(flight.goal()),
                         "selectedSlot",MC.player.getInventory().getSelectedSlot(),"heldItem",MC.player.getMainHandItem().toString(),
-                        "mountEntityId",mount().getId(),"playerEntityId",MC.player.getId(),"shift",MC.player.input.keyPresses.shift())));
+                        "mountEntityId",mount().getId(),"playerEntityId",MC.player.getId(),"mountState",mountState())));
                 checkpoint();
             }
             if(MinecraftCompat.screen(MC)!=null && !inventory.active())throw new IllegalStateException("玩家打开界面，施工交还手动操作");

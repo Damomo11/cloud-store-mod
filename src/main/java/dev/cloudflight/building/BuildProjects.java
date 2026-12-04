@@ -133,12 +133,25 @@ public final class BuildProjects {
         return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
+    public static void bindCurrentMount(String id)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停施工，再更换乐魂");
+        var p=data().get(id);
+        if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+        var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
+        if(p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
+            throw new IllegalStateException("当前建筑有未结清订单，需先回原乐魂核对，不能更换绑定");
+        var gear=GhastEquipment.read(Minecraft.getInstance().player);
+        if(!gear.driver() || !gear.harness() || !gear.chest())
+            throw new IllegalStateException("请坐进合格乐魂驾驶位，核对安宁、稚形 III 挽具与延展 IV 装备");
+        data().bindMount(id,gear.mount().toString());
+    }
     public static void resume(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("已有建筑正在施工，请先按 Esc 暂停");
         select(id);var p=Objects.requireNonNull(selected());
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
         var gear=GhastEquipment.read(Minecraft.getInstance().player);
-        if(!p.mount().isEmpty() && !p.mount().equals(String.valueOf(gear.mount())))throw new IllegalStateException("请回到该建筑绑定的乐魂");
+        if(!p.mount().isEmpty() && !p.mount().equals(String.valueOf(gear.mount())))throw new IllegalStateException("当前乐魂与工程绑定不同，请先点“更换乐魂”");
         for(var other:list())if(!other.id().equals(id) && !other.journal().isEmpty()) {
             var saved=readCheckpoint(Path.of(other.journal()));
             if(saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())

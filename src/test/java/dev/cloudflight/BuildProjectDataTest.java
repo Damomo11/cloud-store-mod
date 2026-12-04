@@ -26,6 +26,16 @@ public final class BuildProjectDataTest {
         loaded.select(a.id());check(new BuildProjectData(file).selected(SCOPE).id().equals(a.id()),"selection must survive restart");
         loaded.update(a.id(),"scan","继续施工",0,450,72,false,"",root.resolve("run-b").toString());loaded.save();
         check(new BuildProjectData(file).get(a.id()).journals().size()==2,"previous journals must remain associated with the same building");
+        var beforeMount=loaded.get(a.id());String replacement="74d09b1b-b3e4-4d8a-a742-482b67a6859e";
+        loaded.bindMount(a.id(),replacement);var rebound=new BuildProjectData(file).get(a.id());
+        check(rebound.mount().equals(replacement) && rebound.id().equals(beforeMount.id()),"replacement mount must persist on the same project");
+        check(rebound.placement().equals(beforeMount.placement()) && rebound.sourceSha256().equals(beforeMount.sourceSha256())
+            && rebound.journals().equals(beforeMount.journals()) && rebound.remaining()==beforeMount.remaining()
+            && rebound.confirmed()==beforeMount.confirmed() && rebound.layer()==beforeMount.layer(),"mount replacement changed building progress or source");
+        check(new BuildProjectData(file).get(b.id()).mount().isEmpty(),"replacement leaked to another building");
+        loaded.update(a.id(),"paused","等待旧单",0,450,72,true,replacement,"");loaded.save();
+        try{loaded.bindMount(a.id(),"11111111-1111-4111-8111-111111111111");throw new AssertionError("unresolved order allowed mount replacement");}catch(IllegalStateException expected){}
+        check(new BuildProjectData(file).get(a.id()).mount().equals(replacement),"refused replacement changed persisted mount");
         try{create(loaded,"\n",SCOPE);throw new AssertionError("invalid project name accepted");}catch(IllegalArgumentException expected){}
         Path broken=root.resolve("broken.json");Files.writeString(broken,"{broken");var invalid=new BuildProjectData(broken);
         check(!invalid.warning().isEmpty(),"corrupt project index must be visible");
@@ -34,6 +44,11 @@ public final class BuildProjectDataTest {
         Path blocking=root.resolve("parent-file");Files.writeString(blocking,"keep");var failure=new BuildProjectData(blocking.resolve("projects.json"));
         try{create(failure,"失败回滚",SCOPE);throw new AssertionError("write unexpectedly succeeded");}catch(java.io.IOException expected){}
         check(failure.list(SCOPE).isEmpty() && failure.selected(SCOPE)==null,"failed creation must not leave an unpersisted project selected");
+        Path bindParent=root.resolve("bind-parent"),bindFile=bindParent.resolve("projects.json");var binding=new BuildProjectData(bindFile);
+        var bindProject=create(binding,"换绑失败回滚",SCOPE);String original=Files.readString(bindFile);
+        Path preserved=root.resolve("bind-preserved");Files.move(bindParent,preserved);Files.writeString(bindParent,"blocked");
+        try{binding.bindMount(bindProject.id(),replacement);throw new AssertionError("mount binding write unexpectedly succeeded");}catch(java.io.IOException expected){}
+        check(binding.get(bindProject.id()).mount().isEmpty() && Files.readString(preserved.resolve("projects.json")).equals(original),"failed mount save must preserve original state and bytes");
         System.out.println("Passed building identity, scope isolation, restart recovery, journal history, corrupt-file preservation and failed-write rollback checks");
     }
 }

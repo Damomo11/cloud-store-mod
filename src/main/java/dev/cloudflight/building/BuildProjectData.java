@@ -69,6 +69,15 @@ public final class BuildProjectData {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");String previous=state.selected.put(p.scope(),id);
         try{save();}catch(IOException error){if(previous==null)state.selected.remove(p.scope());else state.selected.put(p.scope(),previous);throw error;}
     }
+    public void bindMount(String id,String mount)throws IOException {
+        Project p=Objects.requireNonNull(get(id),"建筑工程不存在");
+        if(p.unresolvedOrder())throw new IllegalStateException("当前建筑有未结清订单，不能更换乐魂");
+        UUID.fromString(mount);
+        var changed=new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),p.sourceSha256(),
+            mount,p.journals(),p.phase(),"已更换乐魂，可继续施工",p.confirmed(),p.remaining(),p.layer(),false,p.createdAt(),Instant.now().toString());
+        state.projects.put(id,changed);
+        try{save();}catch(IOException error){state.projects.put(id,p);throw error;}
+    }
     public void update(String id,String phase,String status,long confirmed,long remaining,int layer,boolean unresolved,String mount,String journal) {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");var logs=new ArrayList<>(p.journals());
         if(!journal.isEmpty() && (logs.isEmpty() || !logs.getLast().equals(journal)))logs.add(journal);

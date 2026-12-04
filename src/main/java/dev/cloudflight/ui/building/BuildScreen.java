@@ -64,9 +64,13 @@ public final class BuildScreen extends Screen {
         var selected=BuildProjects.selected();
         if(selected!=null){
             int detailX=left+listW+23;
-            button((selected.phase().equals("complete")?"复核建筑":"继续建造")+" ("+BuildInput.resumeLabel()+")",detailX,top+h-55,Math.min(180,w-listW-45),HubButton.Variant.PRIMARY,()->{
+            int available=w-listW-45,bindW=Math.min(88,available/2),resumeW=Math.min(180,available-bindW-6);
+            button((selected.phase().equals("complete")?"复核建筑":"继续建造")+" ("+BuildInput.resumeLabel()+")",detailX,top+h-55,resumeW,HubButton.Variant.PRIMARY,()->{
                 try{BuildProjects.resume(selected.id());}catch(Exception e){error=FlightClient.message(e);}
             });
+            button("更换乐魂",detailX+resumeW+6,top+h-55,bindW,HubButton.Variant.SECONDARY,()->{
+                try{BuildProjects.bindCurrentMount(selected.id());error="已绑定当前乐魂，可继续建造";rebuildWidgets();}catch(Exception e){error=FlightClient.message(e);}
+            }).tooltip("暂停后，绑定当前合格驾驶位；保留建筑进度和施工记录。未结清订单时不能更换。");
         }
     }
     @Override public void tick(){
