@@ -11,15 +11,16 @@ import java.util.zip.*;
 /** Read construction evidence on a worker. No game, warehouse or player actions. */
 public final class BuildProjectHistory {
     private static final Gson GSON=new GsonBuilder().disableHtmlEscaping().create();
-    private static final Set<String> DETAIL=Set.of("phase","paused","completed","blocks_confirmed","withdraw_intent","delivery_verified","partial_delivery_closed","failure","cloud_error","continuous_special_stop","printer_protocol_rejected","projection_restored","sample");
+    private static final Set<String> DETAIL=Set.of("phase","paused","completed","blocks_confirmed","withdraw_intent","delivery_verified","partial_delivery_closed","failure","cloud_error","continuous_special_stop","printer_protocol_rejected","projection_restored","sample","usage_interval","state_transition","supply_cycle_finished_v1");
     private static final Set<String> INCIDENT=Set.of("failure","paused","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","projection_restored","final_waypoint_print","completed","retry_notice");
     private BuildProjectHistory() {}
     public static JsonObject read(List<Path> journals)throws Exception {
         var phases=new LinkedHashMap<String,Long>();var counts=new LinkedHashMap<String,Long>();var unique=new HashSet<String>();var layerCounts=new TreeMap<Integer,Long>();var warnings=new JsonArray();
-        long[] confirmed={0},refillUnits={0},refillMillis={0};double[] minimumHealth={Double.POSITIVE_INFINITY};int runs=0;
+        long[] confirmed={0},refillUnits={0},refillMillis={0},unobserved={0};double[] minimumHealth={Double.POSITIVE_INFINITY};int runs=0;
         var versions=new LinkedHashSet<String>();JsonObject lastFailure=new JsonObject();
         for(var journal:journals){
             var timeline=new ArrayList<JsonObject>();final long[] first={Long.MAX_VALUE},last={0};
+            var measured=new LinkedHashMap<String,Long>();
             try {
                 visit(journal,(at,type,row)->{
                     long time=Instant.parse(at).toEpochMilli();first[0]=Math.min(first[0],time);last[0]=Math.max(last[0],time);counts.merge(type,1L,Long::sum);
@@ -30,20 +31,33 @@ public final class BuildProjectHistory {
                     if(type.equals("withdraw_intent")&&row.has("expected"))for(var e:row.getAsJsonObject("expected").entrySet())refillUnits[0]+=e.getValue().getAsLong();
                     if(type.equals("delivery_verified")&&row.has("elapsedMs"))refillMillis[0]+=row.get("elapsedMs").getAsLong();
                     if(type.equals("sample")&&row.has("health"))minimumHealth[0]=Math.min(minimumHealth[0],row.get("health").getAsDouble());
+                    if(type.equals("usage_interval")){
+                        measured.merge(row.get("phase").getAsString(),Math.max(0,row.get("activeMillis").getAsLong()),Long::sum);
+                        if(row.has("unobservedMillis"))unobserved[0]+=Math.max(0,row.get("unobservedMillis").getAsLong());
+                    }
                     if(type.equals("failure")){lastFailure.entrySet().clear();for(var e:row.entrySet())lastFailure.add(e.getKey(),e.getValue().deepCopy());}
                 });
                 if(last[0]>0){
-                    runs++;String phase="startup";long begin=first[0];
-                    for(var point:timeline){long end=point.get("at").getAsLong();phases.merge(phase,Math.max(0,end-begin),Long::sum);phase=point.get("phase").getAsString();begin=end;}
-                    phases.merge(phase,Math.max(0,last[0]-begin),Long::sum);
+                    runs++;
+                    if(!measured.isEmpty()){
+                        measured.forEach((key,value)->phases.merge(key,value,Long::sum));
+                        String prior="";long begin=first[0];
+                        for(var point:timeline){long end=point.get("at").getAsLong();if(prior.equals("paused"))phases.merge("paused",Math.max(0,end-begin),Long::sum);prior=point.get("phase").getAsString();begin=end;}
+                        if(prior.equals("paused"))phases.merge("paused",Math.max(0,last[0]-begin),Long::sum);
+                    }
+                    else{String phase="startup";long begin=first[0];
+                        for(var point:timeline){long end=point.get("at").getAsLong();phases.merge(phase,Math.max(0,end-begin),Long::sum);phase=point.get("phase").getAsString();begin=end;}
+                        phases.merge(phase,Math.max(0,last[0]-begin),Long::sum);
+                    }
                 }
             }catch(Exception e){warnings.add(journal.getFileName()+" · "+e.getMessage());}
         }
         long active=phases.entrySet().stream().filter(e->!Set.of("paused","complete","completed").contains(e.getKey())).mapToLong(Map.Entry::getValue).sum();
         var result=new JsonObject();result.addProperty("generatedAt",Instant.now().toString());result.addProperty("activeMillis",active);result.addProperty("pausedMillis",phases.getOrDefault("paused",0L));result.addProperty("runs",runs);result.addProperty("uniqueConfirmed",unique.size());result.addProperty("confirmationEvents",confirmed[0]);result.addProperty("requestedUnitsIncludingRetries",refillUnits[0]);result.addProperty("verifiedReceiptMillis",refillMillis[0]);
         result.add("phaseMillis",GSON.toJsonTree(phases));result.add("eventCounts",GSON.toJsonTree(counts));result.add("confirmedByLayer",GSON.toJsonTree(layerCounts));result.add("versions",GSON.toJsonTree(versions));result.add("warnings",warnings);result.add("lastFailure",lastFailure);
+        result.addProperty("unobservedMillis",unobserved[0]);result.addProperty("stateTransitions",counts.getOrDefault("state_transition",0L));result.addProperty("supplyCycles",counts.getOrDefault("supply_cycle_finished_v1",0L));
         if(Double.isFinite(minimumHealth[0]))result.addProperty("minimumPlayerHealth",minimumHealth[0]);
-        result.addProperty("timeDefinition","累计施工时间包含核料、移动、打印、整理和补货，排除显式暂停、完工后时间及日志间空档；不代表无人干预验收。");
+        result.addProperty("timeDefinition","新日志优先使用单调时钟记录的实际施工区间，排除暂停、离线及超过30秒的未观测间隔；旧日志按状态时间线估算。时间包含核料、移动、打印、整理和补货，不代表无人干预验收。");
         return result;
     }
     private interface EventConsumer {void accept(String at,String type,JsonObject row)throws Exception;}

@@ -1,0 +1,30 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.GhastBuildMachine;
+import dev.cloudflight.building.GhastBuildMachine.State;
+import java.time.Instant;
+import java.util.*;
+
+public final class GhastBuildMachineTest {
+    private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private static long clock=System.nanoTime()+10_000_000;
+    private static Map<String,Object> move(GhastBuildMachine m,State next,boolean pending){clock+=100_000_000;return m.move(next,pending,"fixture",Instant.parse("2026-12-05T00:00:00Z"),clock);}
+    public static void main(String[] args){
+        var m=new GhastBuildMachine();
+        try{move(m,State.PRINT,false);throw new AssertionError("unplanned printing allowed");}catch(IllegalStateException expected){check(m.state()==State.IDLE,"rejected edge mutated state");}
+        for(var s:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.BACK,State.SUPPLY))move(m,s,false);
+        for(var s:State.values())if(!Set.of(State.SCAN,State.PROJECTION,State.BACK,State.SUPPLY,State.PAUSED).contains(s))
+            check(!m.canMove(s,true),"pending order allowed "+s);
+        check(!m.prints(true,true),"pending receipt allowed printer");
+        move(m,State.PACKING,false);move(m,State.SUPPLY,false);move(m,State.ARM,false);move(m,State.CRUISE,false);
+        check(m.prints(true,false)&&!m.prints(false,false),"continuous permission mismatch");
+        for(var s:List.of(State.SETTLE,State.UNPACK,State.CRUISE,State.RECOVER_FLIGHT,State.ARM,State.FLY,State.PRINT,State.PROJECTION,State.CHOOSE,State.VERIFY,State.COMPLETE))move(m,s,false);
+        check(!m.prints(true,false)&&!m.canMove(State.PRINT,false),"completed project restarted without a fresh run");
+        var paused=new GhastBuildMachine();move(paused,State.SCAN,true);move(paused,State.BACK,true);move(paused,State.SUPPLY,true);
+        var e=move(paused,State.PAUSED,true);check(e.get("fromState").equals("supply")&&(long)e.get("stateElapsedMs")==100,"transition evidence lost prior state or monotonic duration");
+        check(!paused.canMove(State.CRUISE,false),"resume skipped reconciliation/rescan");move(paused,State.BACK,true);move(paused,State.SUPPLY,true);move(paused,State.SCAN,false);
+        check(paused.snapshot().get("state").equals("scan")&&(long)paused.snapshot().get("sequence")==7,"checkpoint does not describe actual machine");
+        try{State.read("unknown_from_newer_version");throw new AssertionError("unknown state silently accepted");}catch(IllegalStateException expected){}
+        System.out.println("Passed actual construction machine: illegal edges, normal layered work, boxed refill, collision recovery, projection repair, receipt lock, pause/resume and immutable completion");
+    }
+}

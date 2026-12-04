@@ -35,7 +35,7 @@ public final class BuildMaterialsModal implements ModalDialog {
             shell.button(display(row)+" · "+BuildMaterialPlan.description(row,cloud.owner()),x+10,at,w-20,20,HubButton.Variant.SECONDARY,()->showMaterial(row)).tooltip(row.itemId()+"\n点击查看原料消耗、单项合成或 QQ 缺料提醒");
         }
         if(BuildProjects.materialPending(id)&&!BuildProjects.materialBusy())shell.button("核对原任务",x+10,y+h-28,88,20,HubButton.Variant.SECONDARY,this::confirmOriginal);
-        else shell.button("工程详情",x+10,y+h-28,88,20,HubButton.Variant.GHOST,()->shell.openModal(new BuildInfoModal(id,BuildInfoModal.Mode.DETAILS)));
+        else shell.button("返回开工检测",x+10,y+h-28,96,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildInfoModal(id,BuildInfoModal.Mode.CHECK)));
         var previous=shell.button("上一页",x+w-110,y+h-28,46,20,HubButton.Variant.GHOST,()->{page--;shell.rebuildPreservingFocus();});previous.active=page>0;
         var next=shell.button("下一页",x+w-58,y+h-28,46,20,HubButton.Variant.GHOST,()->{page++;shell.rebuildPreservingFocus();});next.active=(page+1)*rows<list.size();
     }

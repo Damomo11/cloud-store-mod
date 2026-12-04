@@ -19,6 +19,16 @@ public final class GhastSupplyDeliveryTest {
         GhastInventory.have=Map.of(Items.STONE,64L);partial.tick();stableFull(partial);check(partial.ready(),"remaining delayed items were not accepted");
         var busy=start();cloud.busyFlag=true;GhastInventory.have=Map.of(Items.STONE,64L);busy.tick();check((long)get(busy,"receivedAt")>0&&GhastBuilder.events.contains("delivery_materials_observed"),"busy HTTP hid actual pickup observation");cloud.busyFlag=false;stableFull(busy);check(busy.ready(),"pickup after busy request did not complete");
         var original=start();original.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");var saved=original.checkpoint();var recovered=GhastSupply.recover(saved);recovered.tick();check(recovered.pending()&&!recovered.ready()&&cloud.posts==0,"reconnect reused stale elapsed time to close an uncollected order");
-        System.out.println("Passed actual GhastSupply with offline transport: completion-before-pickup, 15s timer wakeup, busy HTTP, partial pickup grace, unknown delivery retention and reconnect; no orders submitted");
+        var inventory=new com.google.gson.JsonObject();var rows=new com.google.gson.JsonArray();inventory.add("items",rows);
+        var empty=new com.google.gson.JsonObject();empty.addProperty("itemId","minecraft:shulker_box");empty.addProperty("itemKey","minecraft:shulker_box|"+"a".repeat(40));empty.addProperty("available",2);empty.addProperty("nbtJson","null");empty.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");empty.add("shulkerContents",new com.google.gson.JsonArray());rows.add(empty);
+        var named=empty.deepCopy();named.addProperty("itemKey","minecraft:shulker_box|"+"b".repeat(40));named.addProperty("metaJson","{\"components\":[{\"type\":\"custom_name\",\"data\":\"纪念盒\"}]}");rows.add(named);
+        var filled=empty.deepCopy();filled.addProperty("itemKey","minecraft:shulker_box|"+"c".repeat(40));filled.getAsJsonArray("shulkerContents").add(new com.google.gson.JsonObject());rows.add(filled);
+        cloud.offlineInventory=inventory;cloud.mutations=0;GhastBuilder.allowNewIntent=true;GhastBuilder.persisted=0;GhastInventory.have=Map.of();var boxes=GhastSupply.emptyBoxes(2);boxes.tick();boxes.tick();boxes.tick();
+        check(boxes.pending()&&cloud.mutations==1&&GhastBuilder.persisted==1&&!boxes.ready(),"empty-box request bypassed durable original order");
+        boxes.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共2个。");check(!boxes.ready(),"empty boxes trusted receipt before pickup");
+        GhastInventory.have=Map.of(Items.SHULKER_BOX,2L);boxes.tick();stableFull(boxes);check(boxes.ready()&&!boxes.pending(),"empty-box pickup was not reconciled");
+        cloud.quoteShortage=true;var changed=GhastSupply.emptyBoxes(2);changed.tick();changed.tick();check(changed.ready()&&!changed.pending()&&cloud.mutations==1,"optional empty-box shortage submitted or broke construction fallback");
+        cloud.quoteShortage=false;cloud.offlineInventory=new com.google.gson.JsonObject();var unavailable=GhastSupply.emptyBoxes(2);unavailable.tick();check(unavailable.ready()&&!unavailable.pending()&&cloud.mutations==1,"unavailable empty box did not fall back safely");
+        System.out.println("Passed actual GhastSupply with offline transport: completion-before-pickup, 15s timer wakeup, busy HTTP, partial pickup grace, unknown delivery retention reconnect and empty-box receipt; original receipt tests submit no orders, empty-box tests use an explicit offline intent");
     }
 }

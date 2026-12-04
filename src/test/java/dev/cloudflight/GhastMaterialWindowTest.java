@@ -22,6 +22,15 @@ public final class GhastMaterialWindowTest {
         if(empty.layers()!=0 || !empty.demand().isEmpty())throw new AssertionError("empty projection");
         try{GhastMaterialWindow.plan(layers,Map.of(),0,item->64);throw new AssertionError("invalid capacity accepted");}
         catch(IllegalArgumentException expected){}
+        int boxes=GhastMaterialWindow.emptyBoxesNeeded(120,24,0);
+        if(boxes!=4||GhastMaterialWindow.emptyBoxesNeeded(24,24,0)!=0||GhastMaterialWindow.emptyBoxesNeeded(120,24,108)!=0||GhastMaterialWindow.emptyBoxesNeeded(120,4,0)!=0)
+            throw new AssertionError("empty boxes must be bounded by useful storage and pickup headroom");
+        var many=Collections.nCopies(12,Map.of("stone",640L));
+        var before=GhastMaterialWindow.plan(many,Map.of(),24,i->64);
+        var boxed=GhastMaterialWindow.plan(many,Map.of(),24-boxes+27*boxes,i->64);
+        if(before.layers()!=2||boxed.layers()!=12)throw new AssertionError("box-aware lookahead did not reduce refill landings from six to one");
+        // Incoming loose items must still be chunked at 20 physical slots, even with 108 box slots.
+        if(boxed.looseSlots()!=120||24-boxes!=20)throw new AssertionError("storage and immediate pickup capacity confused");
         System.out.println("Passed boxed-stock lookahead, current-layer priority, partial batches, exact stack capacity and non64-stack checks");
     }
 }

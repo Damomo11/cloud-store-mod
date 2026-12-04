@@ -117,6 +117,21 @@ class RecordsTest(unittest.TestCase):
             self.assertEqual(total[metric], 1000)
         self.assertEqual(total["activeMillis"], 6000)
 
+    def test_state_and_refill_facts_survive_duplicate_upload(self):
+        self.body["events"] = [
+            {"sequence": 1, "at": "2026-12-03T16:01:00Z", "type": "state_transition", "detail": {"phase": "supply", "step": "back", "elapsedMs": 1500, "count": 7, "code": "fsm_v1"}},
+            {"sequence": 2, "at": "2026-12-03T16:01:01Z", "type": "supply_window_v2", "detail": {"count": 12, "amount": 7680, "itemTypes": 1}},
+            {"sequence": 3, "at": "2026-12-03T16:01:02Z", "type": "empty_box_received_v1", "detail": {"amount": 4, "elapsedMs": 6000}},
+            {"sequence": 4, "at": "2026-12-03T16:01:03Z", "type": "supply_cycle_finished_v1", "detail": {"retry": 6, "remaining": 0, "outcome": "window_ready"}},
+        ]
+        self.archive.ingest(self.user, self.body)
+        self.assertEqual(self.archive.ingest(self.user, self.body)["duplicates"], 4)
+        total = self.summary()["lifetime"]
+        self.assertEqual((total["stateTransitions"], total["supplyWindows"], total["emptyBoxesReceived"], total["supplyCycles"]), (1, 1, 4, 1))
+        self.assertNotIn("activeMillis", total)  # State dwell is not a second source of active time.
+        exported = self.archive.export(self.user)
+        self.assertEqual(exported["events"][0]["detail"]["step"], "back")
+
     def test_checkpoints_and_admin_name_lookup(self):
         self.archive.ingest(self.user, self.body)
         check = {"schema": 1, "sources": [self.body["sourceId"]], "projects": [self.body["project"]["id"]]}

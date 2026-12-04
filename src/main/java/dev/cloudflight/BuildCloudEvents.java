@@ -23,6 +23,12 @@ public final class BuildCloudEvents {
         for(String key:List.of("health","reach"))if(row.has(key)&&row.get(key).isJsonPrimitive())try{double v=row.get(key).getAsDouble();if(Double.isFinite(v)&&v>=0&&v<=1_000_000)detail.addProperty(key,v);}catch(RuntimeException ignored){}
         if(row.has("mountState")&&row.get("mountState").isJsonObject())try{double v=row.getAsJsonObject("mountState").get("health").getAsDouble();if(Double.isFinite(v)&&v>=0&&v<=1_000_000)detail.addProperty("mountHealth",v);}catch(RuntimeException ignored){}
         String type=HubCloudApi.text(row,"type","");
+        // New event types only: never alter the canonical contents of previously uploaded v1 facts.
+        if(type.equals("state_transition")){
+            detail.addProperty("step",HubCloudApi.text(row,"fromState","unknown"));
+            detail.addProperty("elapsedMs",Math.min(1_000_000_000L,Math.max(0,HubCloudApi.number(row,"stateElapsedMs",0))));
+            detail.addProperty("count",HubCloudApi.number(row,"transitionSequence",0));detail.addProperty("code","fsm_v1");
+        }
         if(type.equals("blocks_confirmed")){
             detail.addProperty("count",HubCloudApi.array(row,"positions").size());
             if(row.has("items")&&row.get("items").isJsonObject()){

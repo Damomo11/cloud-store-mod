@@ -37,6 +37,9 @@ public final class BuildProjectHistoryTest {
         try(var zip=new ZipFile(exported.toFile())){for(var entry:Collections.list(zip.entries())){String text=new String(zip.getInputStream(entry).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);check(!text.contains("secret-"),"credentials leaked to exported report");}check(zip.getEntry("runs/1-a/events.jsonl")!=null&&zip.getEntry("runs/2-b/events.jsonl")!=null,"full per-run streams missing");check(zip.stream().noneMatch(e->e.getName().contains("sqlite")),"live SQLite/WAL must not be copied");String recovered=new String(zip.getInputStream(zip.getEntry("runs/1-a/events.jsonl")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);check(recovered.lines().count()==events.size()&&!recovered.contains("truncated"),"transaction index must recover complete events from a truncated text log");}
         Files.writeString(projectEvents,"{broken\n");try{BuildProjectHistory.export(root.resolve("bad.zip"),metadata,List.of(a),projectEvents);throw new AssertionError("corrupt export reported success");}catch(JsonParseException expected){}
         check(!Files.exists(root.resolve("bad.zip")),"failed export left a partial archive");
+        var measured=root.resolve("measured");Files.createDirectories(measured);
+        Files.writeString(measured.resolve("events.jsonl"),event(0,"phase",",\"phase\":\"print\"")+"\n"+event(40,"usage_interval",",\"phase\":\"print\",\"activeMillis\":2000,\"unobservedMillis\":36000")+"\n"+event(45,"completed","")+"\n");
+        var accurate=BuildProjectHistory.read(List.of(measured));check(accurate.get("activeMillis").getAsLong()==2000&&accurate.get("unobservedMillis").getAsLong()==36000,"local summary inflated a long unobserved gap instead of using measured intervals");
         System.out.println("Passed project history timing, WAL reads, unique placement counts, partial warnings, event ordering and atomic redacted log export");
     }
 }

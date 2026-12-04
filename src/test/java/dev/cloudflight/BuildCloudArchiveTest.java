@@ -31,6 +31,8 @@ public final class BuildCloudArchiveTest {
         var intervals=clock.update("supply",true,now.plusSeconds(2),2_000_000_000L);check((Long)intervals.getFirst().get("activeMillis")==2000L&&intervals.getFirst().get("phase").equals("print"),"phase boundary lost");
         intervals=clock.update("supply",false,now.plusSeconds(3),3_000_000_000L);check((Long)intervals.getFirst().get("activeMillis")==1000L,"pause did not flush observed work");
         check(clock.update("print",true,now.plusSeconds(300),300_000_000_000L).isEmpty(),"pause counted as work");intervals=clock.update("print",true,now.plusSeconds(360),360_000_000_000L);check((Long)intervals.getFirst().get("activeMillis")==0L&&(Long)intervals.getFirst().get("unobservedMillis")==60000L,"long offline gap counted as work");
+        var fact=new JsonObject();fact.addProperty("sequence",1);fact.addProperty("at",now.toString());fact.addProperty("type","state_transition");fact.addProperty("phase","supply");fact.addProperty("fromState","back");fact.addProperty("transitionSequence",7);fact.addProperty("stateElapsedMs",1234);fact.addProperty("reason","private coordinates and chat");
+        var sanitized=BuildCloudEvents.event(fact);check(sanitized.getAsJsonObject("detail").get("elapsedMs").getAsLong()==1234&&sanitized.getAsJsonObject("detail").get("step").getAsString().equals("back")&&!sanitized.toString().contains("private"),"state transition facts lost timing or exposed raw diagnostics");
         System.out.println("Passed durable cloud cursors, retries, identity isolation, sanitization, archive preservation and monotonic phase/pause/gap accounting");
     }
 }

@@ -56,7 +56,10 @@ def metrics(event):
     result = {"events": 1}
     counters = {"place_intent": "placementAttempts", "place_packet": "placementPackets", "started": "sessions",
                 "completed": "completedRuns", "paused": "pauses", "layer_completed": "layersCompleted",
-                "withdraw_intent": "supplyRequests", "craft_intent": "craftRequests", "delivery_verified": "deliveries"}
+                "withdraw_intent": "supplyRequests", "craft_intent": "craftRequests", "delivery_verified": "deliveries",
+                "state_transition": "stateTransitions", "state_transition_rejected": "rejectedTransitions",
+                "supply_window_v2": "supplyWindows", "supply_cycle_finished_v1": "supplyCycles",
+                "empty_box_planned_v1": "emptyBoxPlans", "empty_box_unavailable_v1": "emptyBoxFallbacks"}
     if kind in counters:
         result[counters[kind]] = 1
     if kind == "blocks_confirmed":
@@ -67,6 +70,8 @@ def metrics(event):
         result["craftItems"] = data.get("amount", 0)
     if kind == "delivery_verified":
         result["deliveryMillis"] = data.get("elapsedMs", 0)
+    if kind == "empty_box_received_v1":
+        result["emptyBoxesReceived"] = data.get("amount", 0)
     if kind in {"failure", "cloud_error"} or kind.endswith(("_failed", "_rejected", "_recovery_required")):
         result["errorEvents"] = 1
     return result

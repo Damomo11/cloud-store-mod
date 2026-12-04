@@ -1,0 +1,3 @@
+package dev.cloudflight.ui.shell;
+import java.util.*;import dev.cloudflight.ui.widget.*;
+public final class HubShellScreen {public final List<HubButton> buttons=new ArrayList<>();public ModalDialog modal;public HubButton button(String label,int x,int y,int w,int h,HubButton.Variant v,Runnable a){var b=new HubButton(label,x,y,w,h,v,a);buttons.add(b);return b;}public void openModal(ModalDialog m){modal=m;}public void closeModal(){modal=null;}public void rebuildPreservingFocus(){}public void showMessage(String text,boolean error){}public void setClipboard(String s){}public net.minecraft.client.gui.Font fontRenderer(){return null;}}

@@ -47,6 +47,8 @@ public final class BuildRecordsModal implements ModalDialog {
             for(var entry:Map.of("printingMillis","打印","movingMillis","移动","supplyMillis","核料与补货","inventoryMillis","背包与盒子整理","verificationMillis","检测与其他").entrySet())lines.add(entry.getValue()+" · "+BuildProjectHistory.duration(n(total,entry.getKey())));
             lines.add("补货请求 · "+n(total,"supplyRequests")+" 次 · 请求物品 "+n(total,"requestedItems")+" 个");lines.add("收货确认 · "+n(total,"deliveries")+" 次 · 累计等待 "+BuildProjectHistory.duration(n(total,"deliveryMillis")));
             lines.add("合成请求 · "+n(total,"craftRequests")+" 次 · 请求产物 "+n(total,"craftItems")+" 个");lines.add("暂停 · "+n(total,"pauses")+" 次 · 异常事件 "+n(total,"errorEvents")+" 条");lines.add("长时间未观测 · "+BuildProjectHistory.duration(n(total,"unobservedMillis"))+"（不计施工时间）");
+            lines.add("状态转换 · "+n(total,"stateTransitions")+" 次 · 被阻止 "+n(total,"rejectedTransitions")+" 次");
+            lines.add("补货停靠 · "+n(total,"supplyCycles")+" 次 · 多层备料计划 "+n(total,"supplyWindows")+" 次 · 空盒实收 "+n(total,"emptyBoxesReceived")+" 个");
             lines.add("常用建材");for(var item:HubCloudApi.array(data,"items")){var v=item.getAsJsonObject();lines.add("  "+HubCloudApi.text(v,"item","")+" · "+n(v,"count"));}
             lines.add(HubCloudApi.text(data,"definitions",""));
         }else if(tab==1){

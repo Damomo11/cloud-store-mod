@@ -34,10 +34,17 @@ public final class GhastBuilder {
     private float mountHealth;
     private boolean mountWasHurt;
     private Object connection;
-    private String phase="idle",beforePause="",status="未开始",afterBack="",afterPacking="choose";
+    private final GhastBuildMachine machine=new GhastBuildMachine();
+    private String phase(){return machine.state().key();}
+    private String beforePause="",status="未开始",afterBack="",afterPacking="choose";
     private int ticks,age,stable,layer,lastRemaining,lastProgress,routeRound;
     private List<LayerRoute.Point> route=List.of();
     private int stop,clearanceRaises,supplyWindowLayers;
+    private Map<Item,Long> supplyWindow=Map.of();
+    private boolean boxesChecked,gettingBoxes;
+    private int supplyBatches;
+    private long supplyStarted;
+    private Map<String,Object> supplyCycle=Map.of();
     private double workY;
     private volatile long lastPlace;
     private volatile boolean printerPermitted;
@@ -70,7 +77,7 @@ public final class GhastBuilder {
         if(installed)return;installed=true;
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if(running && instance!=null) {
-                var run=instance;run.recordUsage(run.phase,true);run.tick();run.printerPermitted=permits();run.publishProgress();
+                var run=instance;run.recordUsage(run.phase(),true);run.tick();run.printerPermitted=permits();run.publishProgress();
             }
         });
         net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.GAME.register((message,overlay)->{
@@ -118,11 +125,11 @@ public final class GhastBuilder {
         var app=FlightClient.instance();
         if(app.flying() || app.repairing())throw new IllegalStateException("请先结束飞行或修装备任务");
         if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
-        if(instance!=null && instance.phase.equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
+        if(instance!=null && instance.phase().equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
             if(instance.supply!=null && instance.supply.pending())throw new IllegalStateException("原建筑有未结清订单，请先回原建筑核对");
             instance.journal.flush();instance=null;
         }
-        if(instance!=null && instance.phase.equals("paused")) {
+        if(instance!=null && instance.phase().equals("paused")) {
             if(MC.getConnection()==instance.connection && instance.plan.current() && instance.mountId.equals(initialGear.mount())){instance.resume();return;}
             if(instance.supply!=null && instance.supply.pending() && !instance.mountId.equals(initialGear.mount()))
                 throw new IllegalStateException("原乐魂有未结清订单，需先核对，不能更换绑定");
@@ -210,10 +217,10 @@ public final class GhastBuilder {
     }
     public static void pause(String reason) {
         if(instance==null || !running)return;
-        var run=instance;run.beforePause=run.phase;
-        run.recordUsage(run.phase,false);
-        var stop=BuildFeedback.stopped(run.phase,run.status,reason,run.layer,run.supply!=null && run.supply.pending());
-        running=false;run.printerPermitted=false;run.phase="paused";run.status=reason;
+        var run=instance;run.beforePause=run.phase();
+        run.recordUsage(run.phase(),false);
+        var stop=BuildFeedback.stopped(run.phase(),run.status,reason,run.layer,run.supply!=null && run.supply.pending());
+        running=false;run.printerPermitted=false;run.moveState("paused",reason);run.status=reason;
         var cleanup=new ArrayList<String>();
         try{run.flight.release();}catch(Throwable e){cleanup.add("释放移动输入："+FlightClient.message(e));}
         try{run.inventory.cancel();}catch(Throwable e){cleanup.add("归还盒子操作："+FlightClient.message(e));}
@@ -239,7 +246,7 @@ public final class GhastBuilder {
     public static void warning(String message){
         var run=instance;long now=System.currentTimeMillis();
         if(!running || run==null || now-run.warningAt<30000)return;
-        run.warningAt=now;run.recordLocal("retry_notice",Map.of("phase",run.phase,"message",message));
+        run.warningAt=now;run.recordLocal("retry_notice",Map.of("phase",run.phase(),"message",message));
         report(message+"。正在按既有间隔重试，可按 Esc 暂停。");
     }
     public static void finishPaused() {
@@ -262,8 +269,8 @@ public final class GhastBuilder {
         var run=instance;if(run==null)return false;
         // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
         if(!MC.isSameThread())return run.printerPermitted;
-        if(!(run.phase.equals("print") || run.continuous && run.phase.equals("cruise")) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
-        if(run.continuous && run.phase.equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.workY))return false;
+        if(!run.machine.prints(run.continuous,run.supply!=null&&run.supply.pending()) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
+        if(run.continuous && run.phase().equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.workY))return false;
         var equipment=GhastEquipment.read(MC.player);
         return MinecraftCompat.screen(MC)==null
             && !run.inventory.active() && run.plan.current() && run.mountId.equals(equipment.mount())
@@ -274,7 +281,7 @@ public final class GhastBuilder {
         var run=instance;
         if(!running || run==null || !run.continuous || run.inventory.active() || MC.player==null
                 || MC.player.getVehicle()!=run.observedMount || MC.getConnection()!=run.connection)return null;
-        return run.phase.equals("cruise") || run.phase.equals("fly") || run.phase.equals("settle")
+        return run.phase().equals("cruise") || run.phase().equals("fly") || run.phase().equals("settle")
             ?run.observedMount.getDeltaMovement():null;
     }
     public static boolean nativePlacement(BlockPos pos,BlockState state) {
@@ -283,7 +290,7 @@ public final class GhastBuilder {
     public static boolean contains(BlockPos p) {
         var run=instance;
         return running && run!=null && p.getY()==run.layer && run.current.containsKey(p)
-            && !(run.continuous && run.phase.equals("cruise") && nativePlacement(p,run.current.get(p)));
+            && !(run.continuous && run.phase().equals("cruise") && nativePlacement(p,run.current.get(p)));
     }
     public static void record(String type,Map<String,?> data) {
         var run=instance;if(run!=null && run.journal!=null)run.journal.event(type,data);
@@ -294,19 +301,19 @@ public final class GhastBuilder {
         for(var interval:usageClock.update(next,active,java.time.Instant.now(),System.nanoTime()))recordLocal("usage_interval",interval);
     }
     private void publishProgress() {
-        String part=supply!=null && (phase.equals("supply") || phase.equals("preflight"))?supply.step()
+        String part=supply!=null && (phase().equals("supply") || phase().equals("preflight"))?supply.step()
             :inventory.active()?inventory.step():"";
-        String step=phase+"|"+part+"|"+layer+"|"+stop;
+        String step=phase()+"|"+part+"|"+layer+"|"+stop;
         long now=System.currentTimeMillis();
         if(!step.equals(progressStep)) {
             progressStep=step;progressStarted=now;
-            recordLocal("step_started",Map.of("phase",phase,"step",part,"layer",layer,"stop",stop,"detail",status));
+            recordLocal("step_started",Map.of("phase",phase(),"step",part,"layer",layer,"stop",stop,"detail",status));
         }
         long seconds=Math.max(0,(now-progressStarted)/1000);
         String elapsed=seconds<60?seconds+" 秒":seconds/60+" 分 "+seconds%60+" 秒";
         long remaining=targets.values().stream().mapToLong(Map::size).sum();
         String place="Y"+layer+(route.isEmpty()?"":" · "+(continuous?"路线点 ":"工位 ")+Math.min(stop,route.size())+"/"+route.size());
-        String counts=phase.equals("verify")?"正在逐格回查整座建筑":!plan.done()?"材料及剩余数量核算中"
+        String counts=phase().equals("verify")?"正在逐格回查整座建筑":!plan.done()?"材料及剩余数量核算中"
             :place+" · 本层剩 "+current.size()+" · 总剩 "+remaining+" 格";
         progress=List.of("当前 · "+status+" · "+elapsed,counts);
     }
@@ -333,7 +340,7 @@ public final class GhastBuilder {
     public static void checkpoint() {
         var run=instance;if(run==null || run.journal==null)return;
         var state=new LinkedHashMap<String,Object>();
-        state.put("phase",run.phase);state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
+        state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}
         state.put("layer",run.layer);state.put("confirmed",run.confirmed);state.put("position",position());
         long remaining=0;for(var row:run.targets.values())remaining+=row.size();state.put("remainingBlocks",remaining);
@@ -351,19 +358,23 @@ public final class GhastBuilder {
         }
     }
     private static List<Double> position(){return MC.player==null?List.of():List.of(MC.player.getX(),MC.player.getY(),MC.player.getZ());}
+    private void moveState(String next,String detail) {
+        try {recordLocal("state_transition",machine.move(GhastBuildMachine.State.read(next),supply!=null&&supply.pending(),detail,java.time.Instant.now(),System.nanoTime()));}
+        catch(IllegalStateException error){recordLocal("state_transition_rejected",Map.of("phase",phase(),"next",next,"reason",error.getMessage()));throw error;}
+    }
     private void transition(String next,String detail) {
         printerPermitted=false;
-        recordUsage(next,running);
-        phase=next;status=detail;age=stable=0;
+        moveState(next,detail);recordUsage(next,running);status=detail;age=stable=0;
         recordLocal("phase",Map.of("phase",next,"detail",detail,"layer",layer,"position",position()));
         checkpoint();
     }
     private void back(String next) {
-        back(next,phase.equals("print") || phase.equals("cruise"));
+        back(next,phase().equals("print") || phase().equals("cruise"));
     }
     private void back(String next,boolean continueHere) {
-        if(next.equals("supply") && !phase.equals("paused") && !reconciling) {
+        if(next.equals("supply") && !phase().equals("paused") && !reconciling) {
             supplyPosition=null;supplyLayer=layer;printAfterSupply=continueHere;
+            supplyWindow=Map.of();supplyBatches=0;supplyStarted=System.currentTimeMillis();gettingBoxes=false;supplyCycle=Map.of();
         }
         printer.pause();flight.release();afterBack=next;transition("back","下鞍并在乐魂背顶站稳");
     }
@@ -415,7 +426,7 @@ public final class GhastBuilder {
             checkMountHealth();
             if(!plan.current()){repairProjection();return;}
             if(ticks%20==0) {
-                recordLocal("sample",Map.of("phase",phase,"layer",layer,"remaining",current.size(),"confirmed",confirmed,"position",position(),
+                recordLocal("sample",Map.of("phase",phase(),"layer",layer,"remaining",current.size(),"confirmed",confirmed,"position",position(),
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
                     "flight",Map.of("velocity",mount().getDeltaMovement().toString(),"mountYaw",mount().getYRot(),"playerYaw",MC.player.getYRot(),
                         "playerPitch",MC.player.getXRot(),"target",String.valueOf(flight.goal()),
@@ -424,7 +435,7 @@ public final class GhastBuilder {
                 checkpoint();
             }
             if(MinecraftCompat.screen(MC)!=null && !inventory.active())throw new IllegalStateException("玩家打开界面，施工交还手动操作");
-            switch(phase) {
+            switch(phase()) {
                 case "projection" -> finishProjectionRepair();
                 case "scan" -> scan();
                 case "back" -> {
@@ -452,22 +463,15 @@ public final class GhastBuilder {
                     supply.tick();status="核料与合成 · "+supply.status();
                     if(supply.ready()){supply=null;transition("choose","全部用料已核实，规划当前层");}
                 }
-                case "supply" -> {
-                    checkSupplyPosition();
-                    if(supply==null && stowBeforeSupply())return;
-                    if(supply==null)supply=new GhastSupply(windowDemand(),false);
-                    supply.tick();status="背顶补货"+(supplyWindowLayers>0?"（计划 "+supplyWindowLayers+" 层）":"")+" · "+supply.status();
-                    if(supply.ready()){
-                        if(reconciling)BuildProjects.requireCapacity(plan);
-                        supply=null;
-                        if(reconciling && !printAfterSupply) {reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
-                        else {reconciling=false;transition("arm","原位补货核对完成，回到驾驶位");}
-                    }
-                }
+                case "supply" -> supply();
                 case "choose" -> choose();
                 case "arm" -> {
                     if(equipment.driver() && mountId.equals(equipment.mount())) {
                         flight.release();
+                        if(!supplyCycle.isEmpty()){
+                            var cycle=new LinkedHashMap<String,Object>(supplyCycle);cycle.put("elapsedMs",supplyStarted==0?0:Math.min(1_000_000_000L,Math.max(0,System.currentTimeMillis()-supplyStarted)));
+                            recordLocal("supply_cycle_finished_v1",cycle);supplyCycle=Map.of();
+                        }
                         if(printAfterSupply) {
                             checkSupplyPosition();printAfterSupply=false;lastProgress=ticks;lastRemaining=current.size();
                             printer.layer(layer);
@@ -546,10 +550,10 @@ public final class GhastBuilder {
                     }
                 }
                 case "verify" -> verify();
-                default -> throw new IllegalStateException("未知施工阶段 "+phase);
+                default -> throw new IllegalStateException("未知施工阶段 "+phase());
             }
         }catch(Throwable failure) {
-            if((phase.equals("fly") || phase.equals("cruise")) && failure instanceof IllegalStateException
+            if((phase().equals("fly") || phase().equals("cruise")) && failure instanceof IllegalStateException
                     && "乐魂前方通道被方块遮挡".equals(failure.getMessage()) && routeRound<3) {
                 var equipment=GhastEquipment.read(MC.player);
                 if(equipment.driver() && equipment.harness() && equipment.chest() && mountId.equals(equipment.mount())) {
@@ -581,7 +585,7 @@ public final class GhastBuilder {
     }
     private void repairProjection()throws Exception {
         printer.pause();flight.release();
-        if(!projectionRepair){projectionRepair=true;projectionFrom=phase;projectionAttempts=0;transition("projection","投影被关闭或改变，停止打印并恢复工程投影");}
+        if(!projectionRepair){projectionRepair=true;projectionFrom=phase();projectionAttempts=0;transition("projection","投影被关闭或改变，停止打印并恢复工程投影");}
         if(inventory.active()){inventory.tick();status="先完成当前物品操作，再恢复工程投影";return;}
         if(++projectionAttempts>3)throw new IllegalStateException("工程投影连续恢复仍不稳定，请关闭干扰投影的操作后继续");
         BuildProjects.restoreBoundProjection();plan=new GhastProjectionPlan();
@@ -609,11 +613,47 @@ public final class GhastBuilder {
     private Map<Item,Long> windowDemand() {
         Iterable<Map<Item,Long>> layers=()->targets.tailMap(layer,true).values().stream().map(this::layerDemand).iterator();
         int availableSlots=Math.max(1,GhastInventory.emptySlots()-3);
-        var window=GhastMaterialWindow.plan(layers,GhastInventory.counts(true),availableSlots,item->new ItemStack(item).getMaxStackSize());
+        int storageSlots=GhastInventory.storageSlots(allDemand().keySet());
+        var window=GhastMaterialWindow.plan(layers,GhastInventory.counts(true),availableSlots+storageSlots,item->new ItemStack(item).getMaxStackSize());
         supplyWindowLayers=window.layers();
         recordLocal("supply_window_planned",Map.of("fromLayer",layer,"layers",window.layers(),"missingUnits",window.missingUnits(),
             "estimatedLooseSlots",window.looseSlots(),"availableSlots",availableSlots,"demand",GhastSupply.ids(window.demand())));
+        recordLocal("supply_window_v2",Map.of("layer",layer,"count",window.layers(),"amount",window.missingUnits(),"itemTypes",window.demand().size(),
+            "pickupSlots",availableSlots,"storageSlots",storageSlots,"stackSlots",window.looseSlots(),"demand",GhastSupply.ids(window.demand())));
         return window.demand();
+    }
+    private void supply()throws Exception {
+        checkSupplyPosition();
+        if(inventory.active())throw new IllegalStateException("补货前盒子操作尚未对账，请保留现场");
+        if(supply==null){
+            if(stowBeforeSupply())return;
+            if(!boxesChecked){
+                boxesChecked=true;
+                var forecast=GhastMaterialWindow.plan(()->targets.tailMap(layer,true).values().stream().map(this::layerDemand).iterator(),
+                    GhastInventory.counts(true),Integer.MAX_VALUE,i->new ItemStack(i).getMaxStackSize());
+                int boxes=GhastMaterialWindow.emptyBoxesNeeded(forecast.looseSlots(),Math.max(0,GhastInventory.emptySlots()-3),GhastInventory.storageSlots(allDemand().keySet()));
+                if(boxes>0){supply=GhastSupply.emptyBoxes(boxes);gettingBoxes=true;}
+            }
+            if(supply==null){if(supplyWindow.isEmpty())supplyWindow=windowDemand();supply=new GhastSupply(supplyWindow,false);}
+        }
+        supply.tick();status=(reconciling?"背顶核对原单":gettingBoxes?"背顶预备空盒":"背顶补货（计划 "+supplyWindowLayers+" 层，第 "+(supplyBatches+1)+" 批）")+" · "+supply.status();
+        if(!supply.ready())return;
+        if(reconciling)BuildProjects.requireCapacity(plan);
+        supply=null;
+        if(gettingBoxes){gettingBoxes=false;checkpoint();return;}
+        supplyBatches++;
+        var have=GhastInventory.counts(true);
+        long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
+        if(!reconciling&&missing>0&&supplyBatches<8){
+            if(stowBeforeSupply())return;
+            if(GhastInventory.emptySlots()>3){checkpoint();return;}
+        }
+        var cycle=Map.<String,Object>of("retry",supplyBatches,"elapsedMs",supplyStarted==0?0:Math.max(0,System.currentTimeMillis()-supplyStarted),
+            "count",supplyWindowLayers,"remaining",missing,"itemTypes",supplyWindow.size(),"outcome",reconciling?"original_reconciled":missing==0?"window_ready":"capacity_reached");
+        recordLocal("supply_materials_ready_v1",cycle);
+        supplyWindow=Map.of();
+        if(reconciling&&!printAfterSupply){reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
+        else{reconciling=false;supplyCycle=cycle;transition("arm","多层用料已核对，回到驾驶位");}
     }
     private Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks) {
         var result=new LinkedHashMap<Item,Long>();
@@ -654,7 +694,7 @@ public final class GhastBuilder {
             var needed=new HashSet<Item>();
             current.values().forEach(s->MaterialCache.getInstance().getItems(s).forEach(i->{if(!i.isEmpty())needed.add(i.getItem());}));
             for(var e:GhastInventory.counts(false).entrySet()) {
-                if(allDemand().containsKey(e.getKey()) && inventory.pack(e.getKey(),needed.contains(e.getKey())?64:0)) {
+                if(allDemand().containsKey(e.getKey()) && inventory.pack(e.getKey(),needed.contains(e.getKey())?64:0,allDemand().keySet())) {
                     afterPacking="choose";
                     transition("packing","将后续材料装入随身盒");return;
                 }
@@ -671,9 +711,9 @@ public final class GhastBuilder {
         // before planning receipt capacity, even when they belong to this layer.
         var needed=allDemand();var loose=GhastInventory.counts(false);
         for(int keep:new int[]{64,0}) {
-            if(keep==0 && GhastInventory.emptySlots()>=6)break;
+            if(keep==0 && GhastInventory.emptySlots()>=(supplyWindow.isEmpty()?6:18))break;
             for(var e:loose.entrySet()) {
-                if(!needed.containsKey(e.getKey()) || !inventory.pack(e.getKey(),keep))continue;
+                if(!needed.containsKey(e.getKey()) || !inventory.pack(e.getKey(),keep,needed.keySet()))continue;
                 afterPacking="supply";
                 recordLocal("supply_stow_started",Map.of("item",e.getKey().toString(),"loose",e.getValue(),"keep",keep,
                     "emptySlots",GhastInventory.emptySlots(),"layer",layer,"stop",stop));
@@ -876,8 +916,8 @@ public final class GhastBuilder {
         transition("scan","回查漏块并补全");
     }
     private void complete() {
-        recordUsage(phase,false);
-        flight.release();printer.close();running=false;phase="complete";status="整座投影核对完成";
+        recordUsage(phase(),false);
+        flight.release();printer.close();running=false;moveState("complete","整座投影核对完成");status="整座投影核对完成";
         publishProgress();
         FlightClient.instance().warehouse().buildingStopped();
         recordLocal("completed",Map.of("confirmed",confirmed,"ticks",ticks,"position",position()));checkpoint();journal.flush();

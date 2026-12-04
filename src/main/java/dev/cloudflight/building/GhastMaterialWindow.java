@@ -7,6 +7,11 @@ import java.util.function.ToIntFunction;
 public final class GhastMaterialWindow {
     public record Window<T>(Map<T,Long> demand,int layers,long missingUnits,long looseSlots) {}
     private GhastMaterialWindow() {}
+    /** Box slots are storage only. Every physical receipt still uses the real free inventory slots. */
+    public static int emptyBoxesNeeded(long missingStackSlots,int pickupSlots,int boxStorageSlots){
+        long excess=Math.max(0,missingStackSlots-Math.max(0,pickupSlots)-Math.max(0,boxStorageSlots));
+        return (int)Math.min(Math.max(0,pickupSlots-6),Math.min(4,Math.ceilDiv(excess,26L)));
+    }
     public static <T> Window<T> plan(Iterable<Map<T,Long>> layers,Map<T,Long> carried,int availableSlots,ToIntFunction<T> stackSize) {
         if(availableSlots<1)throw new IllegalArgumentException("需要至少一个收货余位");
         Map<T,Long> selected=new LinkedHashMap<>();int count=0;long selectedMissing=0,selectedSlots=0;

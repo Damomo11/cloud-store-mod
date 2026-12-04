@@ -248,7 +248,7 @@ public final class BuildProjects {
     }
     public static void delete(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再删除工程");var p=data().get(id);
-        if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))throw new IllegalStateException("工程正在检测，请先等待结果或关闭检测页取消");
+        if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))throw new IllegalStateException("工程正在检测，请先等待结果或在检测页点击取消检测");
         if(materialBusy()&&materialWork.projectId().equals(id)||materialPending(id))throw new IllegalStateException("请先结束并核对该建筑的合成任务");
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(pending(p))throw new IllegalStateException("原取货单尚未结清，请先核对，不能删除建筑");
@@ -279,6 +279,8 @@ public final class BuildProjects {
         for(var other:list())if(materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有合成结果待核对");
         if(!FlightClient.instance().warehouse().craftPending().isEmpty())throw new IllegalStateException("云仓仍在等待合成回执，请先核对原任务");
         select(id);var p=Objects.requireNonNull(selected());
+        if(p.phase().equals("complete")&&workflow().action()!=BuildWorkflow.Action.REPAIR)
+            throw new IllegalStateException("建筑已完成，请先重新复核；检测发现缺块后再选择修补");
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
         var gear=GhastEquipment.read(Minecraft.getInstance().player);
         boolean order=pending(p);
@@ -336,6 +338,16 @@ public final class BuildProjects {
         checkJob=new BuildStartCheck(p);log(p,"check_started","开始只读开工检测",Map.of("withdrawalsSubmitted",0,"craftsSubmitted",0));
     }
     public static BuildStartCheck checking(){return checkJob;}
+    public static void cancelCheck(){if(checkJob!=null&&!checkJob.done())checkJob.cancel();}
+    public static BuildWorkflow.Next workflow(){
+        var p=selected();if(p==null)return BuildWorkflow.next("",false,new JsonObject(),false,false,false,false,List.of());
+        var check=data().check(p.id());var cloud=FlightClient.instance().warehouse();
+        boolean current=p.sourceSha256().equals(dev.cloudflight.HubCloudApi.text(check,"sourceSha256",""))
+            &&cloud.owner().equals(dev.cloudflight.HubCloudApi.text(check,"owner",""))&&scope().equals(dev.cloudflight.HubCloudApi.text(check,"scope",""));
+        if(p.phase().equals("complete"))current&=dev.cloudflight.HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0;
+        return BuildWorkflow.next(p.phase(),p.unresolvedOrder(),check,current,checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(p.id()),
+            materialBusy(),materialPending(p.id()),blockers());
+    }
     public static void checked(BuildProjectData.Project project,JsonObject result){
         if(data().get(project.id())==null)return;data().check(project.id(),result);dirty=true;flush();
         log(project,"check_completed","开工检测完成",Map.of("result",result));
@@ -430,7 +442,7 @@ public final class BuildProjects {
     public static List<String> details(String id){
         var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
         lines.add("建筑 · "+p.name());lines.add("状态 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
-        lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
+        lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("状态转换 · "+metric(metrics,"stateTransitions")+" 次 · 补货停靠 "+metric(metrics,"supplyCycles")+" 次");lines.add("未观测间隔 · "+BuildProjectHistory.duration(metric(metrics,"unobservedMillis"))+"（不计施工时间）");lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
         lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");
         lines.add("历史唯一确认 · "+metric(metrics,"uniqueConfirmed")+" 格 · 含修正确认 "+metric(metrics,"confirmationEvents")+" 次");
         lines.add("创建 · "+p.createdAt());lines.add("最近记录 · "+p.updatedAt());lines.add("投影 · "+p.placement().get("name"));

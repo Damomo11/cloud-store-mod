@@ -30,6 +30,12 @@ public final class BuildInventorySpaceTest {
         expect(box(List.of(new ItemStack(Items.STONE),new ItemStack(Items.APPLE))),materials,false,false,"mixed box containing foreign items is protected");
         expect(box(List.of(custom)),materials,false,false,"box of custom material is protected");
         expect(box(List.of()),materials,false,true,"empty box can be reused after initial start");
+        var storage=GhastInventory.class.getDeclaredMethod("storageBox",ItemStack.class,Set.class);storage.setAccessible(true);
+        if(!(boolean)storage.invoke(null,box(List.of(new ItemStack(Items.STONE))),materials))throw new AssertionError("safe project box not usable for storage");
+        if((boolean)storage.invoke(null,box(List.of(new ItemStack(Items.APPLE))),materials))throw new AssertionError("foreign box used for packing");
+        var named=box(List.of());named.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("纪念盒"));
+        if((boolean)storage.invoke(null,named,materials))throw new AssertionError("named box used for automatic packing");
+        if((boolean)storage.invoke(null,box(List.of()),Set.of(Items.SHULKER_BOX)))throw new AssertionError("construction box consumed as storage");
         System.out.println("Passed first-start empty capacity and resumed loose, boxed, mixed and custom material protection");
     }
 }
