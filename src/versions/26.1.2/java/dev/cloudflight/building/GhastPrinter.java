@@ -37,19 +37,24 @@ public final class GhastPrinter {
             if((boolean)type.getMethod("active").invoke(null))throw new IllegalStateException("请先暂停已有建筑任务");
         }catch(ClassNotFoundException optional){}
         var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();
-        boolean enabled=BuildProjects.data().directPlacement(BuildProjects.scope());
-        if(enabled)
-            option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
-        continuous=enabled && fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
-        if(continuous)bool(Configs.Print.EASY_PLACE_PROTOCOL,true);
-        bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
-        option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
-        option(Configs.Print.PRINT_SELECTION_TYPE,SelectionType.LITEMATICA_RENDER_LAYER);
-        bool(Configs.Print.PLACE_IN_AIR,true);bool(Configs.Print.BREAK_EXTRA_BLOCK,false);
-        bool(Configs.Print.BREAK_WRONG_BLOCK,true);bool(Configs.Print.BREAK_WRONG_STATE_BLOCK,true);
-        bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
-        integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));
-        integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,2);
+        try {
+            boolean enabled=BuildProjects.data().directPlacement(BuildProjects.scope());
+            if(enabled)
+                option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
+            continuous=enabled && fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
+            if(continuous)bool(Configs.Print.EASY_PLACE_PROTOCOL,true);
+            bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
+            option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
+            option(Configs.Print.PRINT_SELECTION_TYPE,SelectionType.LITEMATICA_RENDER_LAYER);
+            bool(Configs.Print.PLACE_IN_AIR,true);bool(Configs.Print.BREAK_EXTRA_BLOCK,false);
+            bool(Configs.Print.BREAK_WRONG_BLOCK,true);bool(Configs.Print.BREAK_WRONG_STATE_BLOCK,true);
+            bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
+            integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));
+            integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,2);
+        }catch(RuntimeException | LinkageError error){
+            try{close();}catch(RuntimeException restore){error.addSuppressed(restore);}
+            throw error;
+        }
     }
     private void bool(ConfigBoolean config,boolean value){booleans.put(config,config.getBooleanValue());config.setBooleanValue(value);}
     private void option(ConfigOptionList config,fi.dy.masa.malilib.config.IConfigOptionListEntry value){options.put(config,config.getOptionListValue());config.setOptionListValue(value);}
@@ -62,10 +67,11 @@ public final class GhastPrinter {
     public boolean continuous(){return continuous;}
     public void pause(){Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
     public void close() {
-        if(closed)return;closed=true;pause();
-        booleans.forEach(ConfigBoolean::setBooleanValue);options.forEach(ConfigOptionList::setOptionListValue);integers.forEach(ConfigInteger::setIntegerValue);
-        var range=DataManager.getRenderLayerRange();range.setAxis(axis);range.setLayerMode(mode);range.setLayerSingle(layer);
-        // A completed or interrupted automatic session always leaves the shared work switch off.
-        Configs.Core.WORK_SWITCH.setBooleanValue(false);
+        if(closed)return;closed=true;
+        try {
+            pause();
+            booleans.forEach(ConfigBoolean::setBooleanValue);options.forEach(ConfigOptionList::setOptionListValue);integers.forEach(ConfigInteger::setIntegerValue);
+            var range=DataManager.getRenderLayerRange();range.setAxis(axis);range.setLayerMode(mode);range.setLayerSingle(layer);
+        }finally{pause();}
     }
 }

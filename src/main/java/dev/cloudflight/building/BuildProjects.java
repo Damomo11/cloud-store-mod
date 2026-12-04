@@ -43,6 +43,47 @@ public final class BuildProjects {
         return Minecraft.getInstance().player==null || Minecraft.getInstance().level==null?null:data().selected(scope());
     }
     public static BuildProjectData.Project running(){return data().get(runningId);}
+    public static void interrupted(BuildFeedback.Stop stop){
+        if(running()==null)return;
+        data().interrupted(runningId,stop);dirty=true;flush();
+    }
+    /** Cheap read-only checks. Source hash, restored projection and orders are checked again when starting. */
+    public static List<String> blockers(){
+        var result=new ArrayList<String>();var mc=Minecraft.getInstance();
+        if(mc.player==null || mc.level==null)return List.of("请先进入建筑所在服务器");
+        if(!warning().isEmpty())result.add(warning());
+        var p=selected();var gear=GhastEquipment.read(mc.player);
+        if(p==null) {
+            var projection=DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+            if(projection==null || !projection.isEnabled())result.add("请在 Litematica 中选中已启用的投影，再创建建筑");
+        }else if(!p.dimension().equals(FlightClient.instance().dimension()))result.add("请进入建筑所在维度："+p.dimension());
+        boolean back=p!=null && !p.journal().isEmpty() && gear.onBack() && p.mount().equals(String.valueOf(gear.mount()));
+        if(!gear.driver() && !back)result.add("请坐进乐魂驾驶位；已开工建筑也可回到绑定乐魂背顶");
+        if(!gear.harness())result.add("挽具需要安宁 I 与稚形 III");
+        if(!gear.chest())result.add("胸甲或鞘翅需要延展 IV");
+        if(mc.player.getHealth()<10)result.add("角色生命值过低，请先恢复");
+        if(mc.player.getFoodData().getFoodLevel()<=6)result.add("角色需要先补充食物");
+        if(p!=null && gear.mount()!=null && !p.mount().isEmpty() && !p.mount().equals(gear.mount().toString()))result.add("当前乐魂与工程绑定不同，请点“更换乐魂”");
+        if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())result.add("请放回鼠标上的物品并关闭容器");
+        var app=FlightClient.instance();var cloud=app.warehouse();
+        if(app.flying() || app.repairing())result.add("请先停止自动飞行或修装备");
+        if(!cloud.loggedIn())result.add("请先登录云仓");
+        else if(cloud.owner().isBlank() || !cloud.owner().equals(cloud.defaultOwner()))result.add("请在云仓选择并设定本次默认仓库");
+        return List.copyOf(result);
+    }
+    public static String diagnostics()throws Exception {
+        var mc=Minecraft.getInstance();var p=Objects.requireNonNull(selected(),"请先选择建筑");
+        var report=new LinkedHashMap<String,Object>();
+        report.put("recordedAt",java.time.Instant.now().toString());
+        report.put("version",FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString());
+        report.put("project",p);report.put("lastInterruption",data().interruption(p.id()));report.put("checks",blockers());
+        report.put("active",GhastBuilder.active());report.put("equipment",GhastEquipment.read(mc.player));
+        report.put("position",List.of(mc.player.getX(),mc.player.getY(),mc.player.getZ()));report.put("health",mc.player.getHealth());
+        var cloud=FlightClient.instance().warehouse();report.put("warehouseStatus",cloud.status());report.put("warehouseLoggedIn",cloud.loggedIn());
+        var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
+        if(saved!=null)for(String key:List.of("unresolvedOrder","supply","supplyAnchor"))if(saved.has(key))report.put(key,saved.get(key));
+        return new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(report);
+    }
     public static void select(String id)throws IOException {
         var p=data().get(id);
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
@@ -155,6 +196,18 @@ public final class BuildProjects {
         data().bindMount(id,gear.mount().toString());
     }
     public static void resume(String id)throws Exception {
+        try{resumeChecked(id);}
+        catch(Exception error){
+            var p=data().get(id);
+            if(!GhastBuilder.active() && p!=null && Minecraft.getInstance().player!=null && Minecraft.getInstance().level!=null && p.scope().equals(scope())) {
+                data().interrupted(id,BuildFeedback.stopped("start","检查开工条件",FlightClient.message(error),p.layer(),p.unresolvedOrder()));
+                dirty=true;flush();
+            }
+            org.slf4j.LoggerFactory.getLogger("flight_console").error("Could not resume building "+id,error);
+            throw error;
+        }
+    }
+    private static void resumeChecked(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("已有建筑正在施工，请先按 Esc 暂停");
         select(id);var p=Objects.requireNonNull(selected());
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
@@ -165,7 +218,7 @@ public final class BuildProjects {
             if(saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
                 throw new IllegalStateException("建筑“"+other.name()+"”有未结清订单，请先回原建筑核对");
         }
-        restore(p);prepare();GhastBuilder.start();
+        restore(p);GhastBuilder.start();
     }
     private static void restore(BuildProjectData.Project project)throws Exception {
         var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();

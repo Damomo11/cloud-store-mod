@@ -32,6 +32,7 @@ public final class BuildProjectData {
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
         Map<String,Boolean> directPlacement=new LinkedHashMap<>();
+        Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
     }
     private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
@@ -52,6 +53,9 @@ public final class BuildProjectData {
             if(loaded.directPlacement==null)loaded.directPlacement=new LinkedHashMap<>();
             if(loaded.directPlacement.size()>256 || loaded.directPlacement.entrySet().stream().anyMatch(e->
                     !e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}") || e.getValue()==null))throw new IOException("建筑协议配置无效");
+            if(loaded.interruptions==null)loaded.interruptions=new LinkedHashMap<>();
+            if(loaded.interruptions.size()>256 || loaded.interruptions.entrySet().stream().anyMatch(e->
+                    !loaded.projects.containsKey(e.getKey()) || e.getValue()==null))throw new IOException("建筑中断记录无效");
             state=loaded;
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
     }
@@ -65,6 +69,10 @@ public final class BuildProjectData {
         try{save();}catch(IOException error){if(previous==null)state.directPlacement.remove(scope);else state.directPlacement.put(scope,previous);throw error;}
     }
     public Project get(String id){return state.projects.get(id);}
+    public BuildFeedback.Stop interruption(String id){return state.interruptions.get(id);}
+    public void interrupted(String id,BuildFeedback.Stop stop){
+        Objects.requireNonNull(get(id),"建筑工程不存在");state.interruptions.put(id,Objects.requireNonNull(stop));
+    }
     public Project selected(String scope){return get(state.selected.getOrDefault(scope,""));}
     public List<Project> list(String scope){return state.projects.values().stream().filter(p->p.scope().equals(scope))
         .sorted(Comparator.comparing(Project::updatedAt).reversed()).toList();}
@@ -93,6 +101,7 @@ public final class BuildProjectData {
     public void update(String id,String phase,String status,long confirmed,long remaining,int layer,boolean unresolved,String mount,String journal) {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");var logs=new ArrayList<>(p.journals());
         if(!journal.isEmpty() && (logs.isEmpty() || !logs.getLast().equals(journal)))logs.add(journal);
+        if(!phase.equals("paused"))state.interruptions.remove(id);
         state.projects.put(id,new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),p.sourceSha256(),
             mount.isEmpty()?p.mount():mount,logs,phase,status,confirmed,remaining,layer,unresolved,p.createdAt(),Instant.now().toString()));
     }

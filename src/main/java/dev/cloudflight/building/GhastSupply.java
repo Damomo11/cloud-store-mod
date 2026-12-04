@@ -155,6 +155,7 @@ public final class GhastSupply {
             else if(stage.equals("craft"))throw new IllegalStateException("无法合成 "+craftItem+" · "+reason);
             else {next=now+5000;if(!stage.equals("checkTasks") && !stage.equals("craftReconcile"))stage="stock";}
             retryUntil=next;retryReason=reason.length()>64?reason.substring(0,64)+"…":reason;
+            GhastBuilder.warning(status());
             return;
         }
         switch(stage) {

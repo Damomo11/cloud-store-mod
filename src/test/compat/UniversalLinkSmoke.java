@@ -60,6 +60,8 @@ public final class UniversalLinkSmoke {
     Class<?> type=Class.forName("me.aleksilassila.litematica.printer."+name,false,loader);
     if(Arrays.stream(type.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightConsole$")))throw new AssertionError("Printer guard missing: "+name);
    }
+   if(game.equals("26.1.2") || game.equals("26.3"))
+    Class.forName("dev.cloudflight.GhastPrinterStopTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
   System.out.println("UNIVERSAL_LINK_OK game="+game+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
  }

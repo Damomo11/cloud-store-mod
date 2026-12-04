@@ -16,8 +16,14 @@ public final class BuildProjectDataTest {
         Path root=Files.createTempDirectory("build-projects-test");Path file=root.resolve("projects.json");var data=new BuildProjectData(file);
         var a=create(data,"宝塔",SCOPE);var b=create(data,"城堡",SCOPE);var other=create(data,"另一服务器",OTHER);
         data.update(a.id(),"paused","未结清订单",123,456,72,true,"",root.resolve("run-a").toString());data.save();
+        var stopped=dev.cloudflight.building.BuildFeedback.stopped("supply","等待机器人交货","原单尚未确认",72,true);
+        data.interrupted(a.id(),stopped);data.save();
         var loaded=new BuildProjectData(file);
         check(loaded.warning().isEmpty(),"valid project index failed to load");
+        check(loaded.interruption(a.id()).equals(stopped) && loaded.interruption(b.id())==null,"interruption context lost across restart or leaked to another building");
+        var legacy=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacy.remove("interruptions");
+        Path legacyFile=root.resolve("legacy.json");Files.writeString(legacyFile,legacy.toString());
+        check(new BuildProjectData(legacyFile).warning().isEmpty(),"old project index without interruption metadata failed to load");
         check(!loaded.directPlacement(SCOPE),"existing projects must retain automatic protocol until explicitly enabled");
         loaded.directPlacement(SCOPE,true);var protocol=new BuildProjectData(file);
         check(protocol.directPlacement(SCOPE) && !protocol.directPlacement(OTHER),"continuous protocol must persist only in the chosen server/player scope");
@@ -31,6 +37,7 @@ public final class BuildProjectDataTest {
         check(restored.journal().equals(root.resolve("run-a").toString()),"project journal association was lost");
         loaded.select(a.id());check(new BuildProjectData(file).selected(SCOPE).id().equals(a.id()),"selection must survive restart");
         loaded.update(a.id(),"scan","继续施工",0,450,72,false,"",root.resolve("run-b").toString());loaded.save();
+        check(new BuildProjectData(file).interruption(a.id())==null,"resolved interruption stayed active after successful resume");
         check(new BuildProjectData(file).get(a.id()).journals().size()==2,"previous journals must remain associated with the same building");
         var beforeMount=loaded.get(a.id());String replacement="74d09b1b-b3e4-4d8a-a742-482b67a6859e";
         loaded.bindMount(a.id(),replacement);var rebound=new BuildProjectData(file).get(a.id());

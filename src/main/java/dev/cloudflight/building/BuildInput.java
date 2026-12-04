@@ -54,7 +54,7 @@ public final class BuildInput {
     }
     private static void resume(){
         try{BuildProjects.resumeSelected();}
-        catch(Exception error){FlightClient.instance().notifyUser("无法恢复建筑 · "+FlightClient.message(error));}
+        catch(Exception error){GhastBuilder.report("无法恢复建筑 · "+FlightClient.message(error)+"。请打开自动建造页查看检查项与处理建议。");}
     }
     private static void render(GuiGraphicsExtractor g){
         var mc=Minecraft.getInstance();if(mc.player==null || mc.level==null || !locked() || MinecraftCompat.screen(mc)!=null)return;

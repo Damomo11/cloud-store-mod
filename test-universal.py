@@ -44,6 +44,15 @@ def check(game):
  shutil.copy2(api,mods/'fabric-api.jar')
  if args.printer:
   for p in optional:shutil.copy2(p,mods/p.name)
+  if game in ('26.1.2','26.3'):
+   # This fault injection needs EMT's actual ConfigExtension mixin, not untransformed classpath classes.
+   tests=work/'stop-test';tests.mkdir(exist_ok=True)
+   native=WORK/'native'/game;test_cp=str(native/'classes')+':'+(native/'classpath.txt').read_text()
+   r=subprocess.run([str(JAVA/'javac'),'--release','25','-cp',test_cp,'-d',str(tests),str(ROOT/'src/test/java/dev/cloudflight/GhastPrinterStopTest.java')],capture_output=True,text=True)
+   if r.returncode:raise RuntimeError(r.stderr)
+   with zipfile.ZipFile(mods/'building-stop-test.jar','w') as test_mod:
+    test_mod.writestr('fabric.mod.json',json.dumps({'schemaVersion':1,'id':'building_stop_test','version':'1.0.0','environment':'client'}))
+    for file in tests.rglob('*.class'):test_mod.write(file,file.relative_to(tests).as_posix())
  helper=work/'helper';helper.mkdir(exist_ok=True)
  r=subprocess.run([str(JAVA/'javac'),'--release','21','-cp',':'.join(map(str,cp)),'-d',str(helper),str(ROOT/'src/test/compat/UniversalLinkSmoke.java')],capture_output=True,text=True)
  if r.returncode:raise RuntimeError(r.stderr[:2000])

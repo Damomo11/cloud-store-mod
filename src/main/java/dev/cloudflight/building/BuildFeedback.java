@@ -1,0 +1,64 @@
+package dev.cloudflight.building;
+
+import java.time.Instant;
+import java.util.Locale;
+import java.util.List;
+import java.util.Objects;
+
+/** Presentation of a stopped operation; never authorizes order retries or changes world state. */
+public final class BuildFeedback {
+    public record Stop(String at,String phase,String step,String reason,int layer,boolean pendingOrder,List<String> cleanupFailures) {
+        public Stop {
+            Instant.parse(at);Objects.requireNonNull(phase);Objects.requireNonNull(step);Objects.requireNonNull(reason);
+            if(phase.length()>128 || step.length()>1024 || reason.length()>8192)throw new IllegalArgumentException("中断记录过长");
+            cleanupFailures=cleanupFailures==null?List.of():List.copyOf(cleanupFailures);
+        }
+        public Advice advice(){return describe(phase,reason,pendingOrder);}
+        public Stop withCleanup(List<String> failures){return new Stop(at,phase,step,reason,layer,pendingOrder,failures);}
+    }
+    public record Advice(String title,String next,boolean manual) {}
+    private BuildFeedback() {}
+    public static Stop stopped(String phase,String step,String reason,int layer,boolean pending) {
+        return new Stop(Instant.now().toString(),text(phase,128),text(step,1024),text(reason,8192),layer,pending,List.of());
+    }
+    private static String text(String text,int limit){
+        String clean=Objects.requireNonNullElse(text,"").replaceAll("[\\p{Cntrl}]"," ").strip();
+        return clean.length()>limit?clean.substring(0,limit-1)+"…":clean;
+    }
+    private static boolean has(String text,String... words){for(var word:words)if(text.contains(word))return true;return false;}
+    public static Advice describe(String phase,String reason,boolean pending) {
+        String lower=reason.toLowerCase(Locale.ROOT),title,next;boolean manual=false;
+        if(has(reason,"玩家按","已结束本次任务","客户端退出","交还手动操作")) {
+            title="已暂停";next="准备好后，在自动建造页继续所选建筑。";manual=true;
+        }else if(has(reason,"施工记录","工程记录","检查点","工程索引","订单意图记录")) {
+            title="施工记录无法读写";next="检查磁盘空间与施工记录目录权限；保留原文件，修复后再继续。";
+        }else if(has(lower,"nullpointerexception","cannot invoke","nosuchmethod","classnotfound","linkageerror","exceptionininitializer")) {
+            title="插件内部异常";next="保留现场，点击复制诊断反馈；不要靠重复启动或新建工程绕过错误。";
+        }else if(has(reason,"连接变化","连接中断") || has(lower,"disconnected","connection reset")) {
+            title="服务器连接已中断";next="重新进入原服务器和维度，回到绑定乐魂后继续；会重新核对现场。";
+        }else if(has(reason,"受伤","生命值","已消失","需要补充食物")) {
+            title="角色或乐魂需要照料";next="先检查角色、乐魂生命值和食物，排除伤害来源；安全后再继续。";
+        }else if(phase.equals("unpack") || phase.equals("packing") || !phase.equals("supply") && !phase.equals("preflight") && has(reason,"潜影盒","源盒","光标","槽位","鼠标上的","容器")) {
+            title="物品操作尚未确认";next="保留源盒和当前窗口，核对物品后放回鼠标上的物品、关闭容器，再继续。";
+        }else if(has(reason,"投影","原理图","子区域")) {
+            title="投影需要检查";next=has(reason,"源文件已修改")?"源文件已改变；保留原工程，使用修改后的投影创建新工程。":"在自动建造页选择原工程继续，会恢复已保存的投影位置；检查源文件和已加载区域。";
+        }else if(has(reason,"放置","打印","工位","方块","通道")) {
+            title="本层施工未能继续";next="检查报错坐标、通道和打印模式；排除原因后继续，将重新核对缺块。";
+        }else if(has(reason,"乐魂","驾驶位","挽具","延展","装备被更换")) {
+            title="坐骑或装备检查未通过";next="回到绑定乐魂，核对驾驶位、安宁与稚形 III 挽具、延展 IV 胸甲或鞘翅。";
+        }else if(has(reason,"云仓","仓库","合成","原单","未结清订单","实物到账","材料不足") || has(lower,"withdrawing","craft","withdraw") || phase.equals("supply") || phase.equals("preflight")) {
+            title="材料或云仓处理未完成";next="查看云仓登录、默认仓库、库存与机器人回执；处理下方具体原因后继续。";
+        }else {
+            title="施工已中断";next="保留现场，复制诊断反馈；处理具体原因后从原工程继续。";
+        }
+        if(pending)next="原取货单仍保留；先回绑定乐魂背顶核对实收与机器人回执，勿重复下单或更换绑定。 "+next;
+        return new Advice(title,next,manual);
+    }
+    public static String phaseName(String phase){return switch(phase){
+        case "idle","start"->"开工检查";case "ready"->"待开工";case "scan"->"扫描现场";case "back"->"站到乐魂背顶";case "preflight"->"核料与合成";
+        case "choose"->"规划本层";case "arm"->"回到驾驶位";case "fly","recover_flight"->"移动与避障";
+        case "cruise"->"移动打印";case "settle"->"停稳";case "print","confirm"->"打印与放置确认";
+        case "supply"->"背顶补货";case "packing"->"整理背包";case "unpack"->"从盒中取料";case "verify","complete"->"整座复核";
+        case "paused"->"已暂停";default->phase;
+    };}
+}

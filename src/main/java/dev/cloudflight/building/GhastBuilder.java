@@ -60,6 +60,7 @@ public final class GhastBuilder {
     private String afterSettle="";
     private Item unpackAfterSettle;
     private int continuousFailures,localVisibleSince;
+    private long warningAt;
 
     public static void install() {
         if(installed)return;installed=true;
@@ -107,25 +108,31 @@ public final class GhastBuilder {
             throw new IllegalStateException("当前乐魂与工程绑定不同，请先在自动建造页点“更换乐魂”");
         boolean knownBack=project!=null && !project.journal().isEmpty() && initialGear.onBack()
             && project.mount().equals(String.valueOf(initialGear.mount()));
+        if((!initialGear.driver() && !knownBack) || !initialGear.harness() || !initialGear.chest())
+            throw new IllegalStateException("请坐进装备安宁、稚形 III 挽具的乐魂驾驶位，并穿延展 IV 胸甲或鞘翅；恢复时也可站在绑定乐魂背顶");
+        var app=FlightClient.instance();
+        if(app.flying() || app.repairing())throw new IllegalStateException("请先结束飞行或修装备任务");
+        if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
         if(instance!=null && instance.phase.equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
             if(instance.supply!=null && instance.supply.pending())throw new IllegalStateException("原建筑有未结清订单，请先回原建筑核对");
             instance.journal.flush();instance=null;
         }
         if(instance!=null && instance.phase.equals("paused")) {
             if(MC.getConnection()==instance.connection && instance.plan.current() && instance.mountId.equals(initialGear.mount())){instance.resume();return;}
-            if(instance.supply!=null && instance.supply.pending())throw new IllegalStateException("原乐魂有未结清订单，需先核对，不能更换绑定");
+            if(instance.supply!=null && instance.supply.pending() && !instance.mountId.equals(initialGear.mount()))
+                throw new IllegalStateException("原乐魂有未结清订单，需先核对，不能更换绑定");
             var prior=GhastEquipment.read(MC.player);
             knownBack=prior.onBack() && instance.mountId.equals(prior.mount());
+            // A bot receipt can arrive after pause. Persist the latest in-memory order before reopening it.
+            checkpoint();
             instance.journal.flush();
+            if(!instance.journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+instance.journal.failure());
             instance=null;
         }
         if(MC.player==null || MC.level==null || MC.gameMode==null)throw new IllegalStateException("请进入投影所在世界");
         if(!FabricLoader.getInstance().isModLoaded("litematica-printer"))throw new IllegalStateException("请启用已适配的 EMT 投影打印器");
         var equipment=GhastEquipment.read(MC.player);
         if((!equipment.driver() && !knownBack) || !equipment.harness() || !equipment.chest())throw new IllegalStateException("请坐进装备安宁、稚形 III 挽具的乐魂驾驶位，并穿延展 IV 胸甲或鞘翅");
-        var app=FlightClient.instance();
-        if(app.flying() || app.repairing())throw new IllegalStateException("请先结束飞行或修装备任务");
-        if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
         var run=new GhastBuilder();
         run.mountId=equipment.mount();run.connection=MC.getConnection();
         run.observeMount();
@@ -166,17 +173,23 @@ public final class GhastBuilder {
                 java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(source)))));
         }
         instance=run;
-        run.printer=new GhastPrinter();
-        run.continuous=run.printer.continuous();run.flight.fixedCamera(run.continuous);
-        GhastPacketTrace.install();
-        running=true;
-        run.transition("scan","核算投影与现场");
-        run.recordLocal("started",Map.of("projection",run.plan.fingerprint(),"mount",run.mountId.toString(),"position",position(),
-            "equipment",equipment,"reach",MC.player.blockInteractionRange(),"inventory",GhastInventory.snapshot(),"clientVersion",
-            FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString(),"mountState",run.mountState()));
-        run.recordLocal("printer_mode",Map.of("continuous",run.continuous,"protocol",fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion().toString()));
-        MinecraftCompat.setScreen(MC,null);
-        checkpoint();
+        try {
+            run.printer=new GhastPrinter();
+            run.continuous=run.printer.continuous();run.flight.fixedCamera(run.continuous);
+            GhastPacketTrace.install();
+            running=true;
+            run.transition("scan","核算投影与现场");
+            run.recordLocal("started",Map.of("projection",run.plan.fingerprint(),"mount",run.mountId.toString(),"position",position(),
+                "equipment",equipment,"reach",MC.player.blockInteractionRange(),"inventory",GhastInventory.snapshot(),"clientVersion",
+                FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString(),"mountState",run.mountState()));
+            run.recordLocal("printer_mode",Map.of("continuous",run.continuous,"protocol",fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion().toString()));
+            MinecraftCompat.setScreen(MC,null);
+            checkpoint();
+        }catch(Exception | LinkageError failure){
+            running=true;
+            pause("启动失败 · "+FlightClient.message(failure));
+            throw failure;
+        }
     }
     private void resume() throws Exception {
         if(MC.player==null || MC.getConnection()!=connection || !plan.current())throw new IllegalStateException("世界或投影变化，需结束旧任务后重新核算");
@@ -192,14 +205,35 @@ public final class GhastBuilder {
     }
     public static void pause(String reason) {
         if(instance==null || !running)return;
-        var run=instance;run.beforePause=run.phase;running=false;
-        run.flight.release();run.inventory.cancel();
-        if(run.printer!=null)run.printer.close();
-        FlightClient.instance().warehouse().buildingStopped();
-        run.phase="paused";run.status=reason;
+        var run=instance;run.beforePause=run.phase;
+        var stop=BuildFeedback.stopped(run.phase,run.status,reason,run.layer,run.supply!=null && run.supply.pending());
+        running=false;run.printerPermitted=false;run.phase="paused";run.status=reason;
+        var cleanup=new ArrayList<String>();
+        try{run.flight.release();}catch(Throwable e){cleanup.add("释放移动输入："+FlightClient.message(e));}
+        try{run.inventory.cancel();}catch(Throwable e){cleanup.add("归还盒子操作："+FlightClient.message(e));}
+        try{if(run.printer!=null)run.printer.close();}catch(Throwable e){cleanup.add("恢复打印设置："+FlightClient.message(e));}
+        try{FlightClient.instance().warehouse().buildingStopped();}catch(Throwable e){cleanup.add("停止云仓本地等待："+FlightClient.message(e));}
+        stop=stop.withCleanup(cleanup);
+        if(!cleanup.isEmpty())run.status+=" · 停止操作仍需核对，详见诊断";
+        BuildProjects.interrupted(stop);
         run.publishProgress();
-        run.recordLocal("paused",Map.of("reason",reason,"from",run.beforePause,"layer",run.layer));
-        checkpoint();run.journal.flush();FlightClient.instance().notifyUser("自动建造已暂停 · "+reason);
+        run.recordLocal("paused",Map.of("reason",reason,"from",run.beforePause,"layer",run.layer,"interruption",stop,"cleanupFailures",cleanup));
+        report(stop.advice().title()+" · "+BuildFeedback.phaseName(stop.phase())+" · "+reason+"\n"+stop.advice().next());
+        if(!cleanup.isEmpty())report("停止时有操作尚未确认 · "+String.join("；",cleanup)+"。请保留现场并复制诊断。");
+        checkpoint();run.journal.flush();
+        if(!BuildProjects.warning().isEmpty())report(BuildProjects.warning()+"。工程索引尚未保存，请保留原文件并检查磁盘空间与权限。");
+        if(!run.journal.failure().isEmpty())report("施工记录保存失败 · "+run.journal.failure()+"。请保留原文件并检查磁盘空间。");
+    }
+    /** Local history plus the short HUD notice. No server chat message is sent. */
+    public static void report(String message){
+        FlightClient.instance().notifyUser(message.replace('\n',' '));
+        if(MC.player!=null)MinecraftCompat.chat(MC).addClientSystemMessage(net.minecraft.network.chat.Component.literal("[自动建造] "+message));
+    }
+    public static void warning(String message){
+        var run=instance;long now=System.currentTimeMillis();
+        if(!running || run==null || now-run.warningAt<30000)return;
+        run.warningAt=now;run.recordLocal("retry_notice",Map.of("phase",run.phase,"message",message));
+        report(message+"。正在按既有间隔重试，可按 Esc 暂停。");
     }
     public static void finishPaused() {
         if(running)pause("已结束本次任务");
@@ -660,6 +694,17 @@ public final class GhastBuilder {
         }
         printer.pause();flight.release();
         boolean predicted=continuous && current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
+        // A zero-distance/last waypoint can arrive before the range printer gets a working frame.
+        // Keep a bounded stationary opportunity instead of immediately draining and replanning the route.
+        double reach=MC.player.blockInteractionRange()-.25;
+        boolean inReach=current.keySet().stream().anyMatch(p->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(p))<reach*reach);
+        if(continuous && !predicted && inReach && GhastFlight.printHeight(mount().getY(),workY)) {
+            if(++continuousFailures>3)throw new IllegalStateException("最后工位多次打印仍未获确认，请检查本层拒绝位置");
+            lastProgress=ticks;lastRemaining=current.size();resumeCruise=false;cruiseGoal=null;
+            transition("print","最后工位继续范围打印，等待方块确认");printer.print();
+            recordLocal("final_waypoint_print",Map.of("layer",layer,"remaining",current.size(),"attempt",continuousFailures));
+            return;
+        }
         transition(predicted?"confirm":"choose",predicted?"等待本层最后一批服务端确认":"重新规划本层剩余工位");
     }
     private void settle(String next,String reason,Item item) {
@@ -794,6 +839,6 @@ public final class GhastBuilder {
         publishProgress();
         FlightClient.instance().warehouse().buildingStopped();
         recordLocal("completed",Map.of("confirmed",confirmed,"ticks",ticks,"position",position()));checkpoint();journal.flush();
-        FlightClient.instance().notifyUser(status);
+        report(status+" · 可在自动建造页查看工程；打印已停止，操作已交还。");
     }
 }

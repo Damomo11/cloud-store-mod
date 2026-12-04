@@ -1,0 +1,28 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.BuildFeedback;
+
+public final class BuildFeedbackTest {
+    private static void check(boolean value,String reason){if(!value)throw new AssertionError(reason);}
+    public static void main(String[] args){
+        var pause=BuildFeedback.stopped("cruise","沿本层路线连续打印","玩家按 Esc 退出自动搭建",140,false);
+        check(pause.advice().manual() && !pause.advice().title().contains("失败"),"manual pause was presented as a failure");
+        var lost=BuildFeedback.stopped("supply","等待机器人交货","客户端连接变化",140,true);
+        check(lost.advice().title().contains("连接") && lost.advice().next().contains("勿重复下单") && lost.pendingOrder(),"disconnect lost original-order guidance");
+        check(lost.phase().equals("supply") && lost.step().equals("等待机器人交货") && lost.layer()==140,"stop context was flattened into paused");
+        var box=BuildFeedback.describe("unpack","潜影盒窗口内容与源盒记录不符，保留窗口供核对",false);
+        check(box.title().contains("物品操作") && !box.title().contains("记录无法读写"),"box metadata mismatch was mistaken for disk failure");
+        var cloud=BuildFeedback.describe("supply","机器人潜影盒容器确认超时",true);
+        check(cloud.title().contains("云仓") && !cloud.next().contains("关闭容器"),"bot window error instructed player to alter their inventory");
+        var route=BuildFeedback.describe("cruise","乐魂前方通道被方块遮挡",false);
+        check(route.next().contains("通道") && !route.next().contains("挽具"),"path obstruction was mistaken for missing equipment");
+        check(BuildFeedback.describe("scan","施工记录写入失败 disk full",false).next().contains("磁盘空间"),"disk failure has no actionable advice");
+        var raw="操作失败：withdrawing minecraft:spruce_planks";
+        var failed=BuildFeedback.stopped("supply","等待送货",raw,85,true);
+        check(failed.reason().equals(raw) && failed.advice().title().contains("云仓"),"original bot error was hidden or mistranslated as crafting");
+        var cleanup=failed.withCleanup(java.util.List.of("恢复打印设置：restore failed"));
+        check(cleanup.reason().equals(raw) && cleanup.cleanupFailures().size()==1,"cleanup failure overwrote original failure");
+        check(BuildFeedback.stopped("scan","检查\n现场","x".repeat(9000),66,false).reason().length()<=8192,"unbounded message enters persistent index");
+        System.out.println("Passed actionable feedback for manual pause, pending disconnect, bot/player window distinction, route, disk and original-error preservation");
+    }
+}

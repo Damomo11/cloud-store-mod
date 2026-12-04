@@ -26,4 +26,11 @@ public final class PrinterCapabilities {
             && method("me.aleksilassila.litematica.printer.printer.ActionManager","clearQueue","()V")
             && fabric.getModContainer("litematica-printer").orElseThrow().getMetadata().getVersion().getFriendlyString().startsWith("1.4-EMT+");
     }
+    public static String unavailableReason(){
+        var fabric=FabricLoader.getInstance();
+        if(!fabric.isModLoaded("litematica"))return "缺少 Litematica 投影模组，请安装与当前游戏匹配的版本。";
+        if(!fabric.isModLoaded("litematica-printer"))return "缺少 EMT 投影打印器，请安装与当前游戏匹配的版本。";
+        if(BuildTarget.MINECRAFT.startsWith("1."))return "当前游戏版本支持云仓，乐魂自动建造需要 26.x。";
+        return "当前 EMT 打印器接口不兼容，请使用与当前游戏匹配的适配版本。";
+    }
 }
