@@ -1,7 +1,10 @@
 package dev.cloudflight.building;
 
-import com.google.gson.JsonParser;
+import com.google.gson.*;
+import java.util.concurrent.*;
 import dev.cloudflight.FlightClient;
+import dev.cloudflight.HubCloudApi;
+import java.time.Instant;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import java.io.IOException;
@@ -19,17 +22,31 @@ public final class BuildProjects {
     private static String runningId="",problem="";
     private static boolean installed,dirty;
     private static long nextSave;
+    private static Path storageRoot;
+    private static final ExecutorService readers=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"tsl-building-history");t.setDaemon(true);return t;});
+    private static final ExecutorService logger=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"tsl-building-project-log");t.setDaemon(true);return t;});
+    private static final Set<String> loading=new HashSet<>(),exporting=new HashSet<>();
+    private static final Map<String,String> historyStatus=new HashMap<>();
+    private static final Map<String,String> logProblems=new HashMap<>();
+    private static final Map<String,List<JsonObject>> recent=new HashMap<>();
+    private static final Map<String,Long> lastRead=new HashMap<>();
+    private static BuildStartCheck checkJob;
+    private static BuildMaterialWork materialWork;
+    private static Path root(){return storageRoot==null?FabricLoader.getInstance().getConfigDir().resolve("flight-console"):storageRoot;}
+    private static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
     private BuildProjects() {}
     public static boolean supported(){return dev.cloudflight.compat.PrinterCapabilities.supported();}
     public static BuildProjectData data(){
-        if(data==null)data=new BuildProjectData(FabricLoader.getInstance().getConfigDir().resolve("flight-console/build-projects.json"));
+        if(data==null)data=new BuildProjectData(root().resolve("build-projects.json"));
         return data;
     }
-    public static String warning(){return problem.isEmpty()?data().warning():problem;}
+    public static String warning(){if(!problem.isEmpty())return problem;var p=selected();return p!=null&&logProblems.containsKey(p.id())?logProblems.get(p.id()):data().warning();}
     public static void install(){
         if(installed)return;installed=true;
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             if(dirty && System.currentTimeMillis()>=nextSave)flush();
+            if(checkJob!=null)checkJob.tick();
+            if(materialWork!=null)materialWork.tick();
             if(!problem.isEmpty() && GhastBuilder.active())GhastBuilder.pause(problem);
         });
     }
@@ -47,29 +64,56 @@ public final class BuildProjects {
         if(running()==null)return;
         data().interrupted(runningId,stop);dirty=true;flush();
     }
-    /** Cheap read-only checks. Source hash, restored projection and orders are checked again when starting. */
+    /** Immediate conditions are rechecked at start; projection/material scanning is available through the check button. */
     public static List<String> blockers(){
         var result=new ArrayList<String>();var mc=Minecraft.getInstance();
         if(mc.player==null || mc.level==null)return List.of("请先进入建筑所在服务器");
         if(!warning().isEmpty())result.add(warning());
         var p=selected();var gear=GhastEquipment.read(mc.player);
-        if(p==null) {
-            var projection=DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-            if(projection==null || !projection.isEnabled())result.add("请在 Litematica 中选中已启用的投影，再创建建筑");
-        }else if(!p.dimension().equals(FlightClient.instance().dimension()))result.add("请进入建筑所在维度："+p.dimension());
-        boolean back=p!=null && !p.journal().isEmpty() && gear.onBack() && p.mount().equals(String.valueOf(gear.mount()));
-        if(!gear.driver() && !back)result.add("请坐进乐魂驾驶位；已开工建筑也可回到绑定乐魂背顶");
+        if(p==null)return List.of("请先从已放置的投影中创建建筑");
+        if(materialBusy())result.add("正在核对或合成建材，请在原料查询页查看进度");
+        for(var other:list())if(materialPending(other.id()))result.add("建筑“"+other.name()+"”有合成结果待核对，请先到原料查询页处理");
+        if(!p.dimension().equals(FlightClient.instance().dimension()))result.add("请进入建筑所在维度："+p.dimension());
+        boolean pending=p.unresolvedOrder();
+        boolean back=pending && gear.onBack() && p.mount().equals(String.valueOf(gear.mount()));
+        if(!gear.driver() && !back)result.add("请坐进符合要求的乐魂驾驶位");
+        if(pending && !p.mount().equals(String.valueOf(gear.mount())))result.add("原取货单未结清，请先回原乐魂核对");
         if(!gear.harness())result.add("挽具需要安宁 I 与稚形 III");
         if(!gear.chest())result.add("胸甲或鞘翅需要延展 IV");
+        if(mc.player.blockInteractionRange()<6.49)result.add("当前方块交互距离未达到 6.5 格，请核对延展装备是否生效");
         if(mc.player.getHealth()<10)result.add("角色生命值过低，请先恢复");
         if(mc.player.getFoodData().getFoodLevel()<=6)result.add("角色需要先补充食物");
-        if(p!=null && gear.mount()!=null && !p.mount().isEmpty() && !p.mount().equals(gear.mount().toString()))result.add("当前乐魂与工程绑定不同，请点“更换乐魂”");
+        if(mc.player.getVehicle() instanceof net.minecraft.world.entity.animal.happyghast.HappyGhast g){
+            if(!g.isAlive() || g.getHealth()<=0 || g.isOnFire() || g.isInWall())result.add("当前乐魂状态不安全，请先排除伤害来源");
+            if(!g.isNoAi())result.add("当前乐魂仍有 AI，未满足本服稳定施工条件");
+            if(g.getBoundingBox().getXsize()>2.1 || g.getBoundingBox().getZsize()>2.1)result.add("当前乐魂尚未缩小，请核对稚形 III 是否生效");
+        }
         if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())result.add("请放回鼠标上的物品并关闭容器");
         var app=FlightClient.instance();var cloud=app.warehouse();
         if(app.flying() || app.repairing())result.add("请先停止自动飞行或修装备");
         if(!cloud.loggedIn())result.add("请先登录云仓");
         else if(cloud.owner().isBlank() || !cloud.owner().equals(cloud.defaultOwner()))result.add("请在云仓选择并设定本次默认仓库");
+        if(!cloud.craftPending().isEmpty())result.add("云仓仍在等待合成回执，请先核对原任务");
+        if(!pending){
+            var items=data().materials(p.id());
+            if(data().firstStart(p.id()) || !items.isEmpty()){
+                int capacity=GhastInventory.constructionSlots(materialItems(p),data().firstStart(p.id()));
+                if(capacity<27)result.add((data().firstStart(p.id())?"首次开工至少需要 27 个空格":"恢复施工至少需要 27 格空位或本工程建材空间")+"，当前 "+capacity+" 格");
+            }
+        }
         return List.copyOf(result);
+    }
+    private static Set<net.minecraft.world.item.Item> materialItems(BuildProjectData.Project p){
+        var result=new LinkedHashSet<net.minecraft.world.item.Item>();for(String id:data().materials(p.id()))result.add(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id)));return result;
+    }
+    public static void recordMaterials(GhastProjectionPlan plan){
+        var p=Objects.requireNonNull(selected());data().materials(p.id(),plan.buildItems().stream().map(i->net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).toString()).toList());dirty=true;
+    }
+    public static void requireCapacity(GhastProjectionPlan plan)throws Exception {
+        var p=Objects.requireNonNull(selected());recordMaterials(plan);
+        int capacity=GhastInventory.constructionSlots(plan.buildItems(),data().firstStart(p.id()));
+        if(capacity<27)throw new IllegalStateException((data().firstStart(p.id())?"首次开工至少预留 27 个空格":"恢复施工至少预留 27 格空位或本工程建材空间")+"，当前 "+capacity+" 格");
+        data().prepared(p.id());
     }
     public static String diagnostics()throws Exception {
         var mc=Minecraft.getInstance();var p=Objects.requireNonNull(selected(),"请先选择建筑");
@@ -77,6 +121,7 @@ public final class BuildProjects {
         report.put("recordedAt",java.time.Instant.now().toString());
         report.put("version",FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString());
         report.put("project",p);report.put("lastInterruption",data().interruption(p.id()));report.put("checks",blockers());
+        report.put("lastFullCheck",data().check(p.id()));report.put("statistics",data().metrics(p.id()));report.put("lastMaterialAction",data().action(p.id()));
         report.put("active",GhastBuilder.active());report.put("equipment",GhastEquipment.read(mc.player));
         report.put("position",List.of(mc.player.getX(),mc.player.getY(),mc.player.getZ()));report.put("health",mc.player.getHealth());
         var cloud=FlightClient.instance().warehouse();report.put("warehouseStatus",cloud.status());report.put("warehouseLoggedIn",cloud.loggedIn());
@@ -88,19 +133,32 @@ public final class BuildProjects {
         var p=data().get(id);
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(GhastBuilder.active() && !id.equals(runningId))throw new IllegalStateException("请先按 Esc 暂停当前建筑");
+        if(materialBusy()&&!id.equals(materialWork.projectId()))throw new IllegalStateException("请先等待或停止当前建筑的合成队列");
         data().select(id);
     }
+    public static List<SchematicPlacement> placements(){return List.copyOf(DataManager.getSchematicPlacementManager().getAllSchematicsPlacements());}
     public static BuildProjectData.Project create(String name)throws Exception {
-        if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停当前建筑");
-        return capture(name);
+        var choice=DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();if(choice==null)throw new IllegalStateException("请先选择一个已放置的投影");return create(name,choice);
     }
-    private static BuildProjectData.Project capture(String name)throws Exception {
-        var plan=new GhastProjectionPlan();var placement=DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
-        Path file=placement.getSchematicFile();
-        if(file==null || !Files.isRegularFile(file))throw new IllegalStateException("当前投影没有可读取的文件");
-        var gear=GhastEquipment.read(Minecraft.getInstance().player);
-        return data().create(name.isBlank()?plan.name():name,scope(),FlightClient.instance().dimension(),plan.fingerprint(),placement.toJson(),
-            hash(file),gear.mount()==null?"":gear.mount().toString());
+    public static BuildProjectData.Project create(String name,SchematicPlacement choice)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停当前建筑");
+        if(materialBusy())throw new IllegalStateException("请先等待或停止当前合成队列");
+        if(!placements().contains(choice))throw new IllegalStateException("所选投影已被移除，请重新选择");
+        return capture(name,choice);
+    }
+    private static BuildProjectData.Project capture(String name)throws Exception {return capture(name,DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement());}
+    private static BuildProjectData.Project capture(String name,SchematicPlacement placement)throws Exception {
+        if(placement==null)throw new IllegalStateException("请从已放置的投影中选择一个");Path file=placement.getSchematicFile();
+        if(file==null || !Files.isRegularFile(file))throw new IllegalStateException("所选投影没有可读取的源文件");
+        if(placement.getEnabledRelativeSubRegionPlacements().isEmpty())throw new IllegalStateException("所选投影没有已启用的子区域，请先启用要施工的区域");
+        String sha=hash(file);Path copy=root().resolve("build-sources").resolve(sha).resolve(file.getFileName());Files.createDirectories(copy.getParent());
+        if(!Files.exists(copy)){Path temporary=Files.createTempFile(copy.getParent(),"source-",".tmp");try{Files.copy(file,temporary,StandardCopyOption.REPLACE_EXISTING);if(!hash(temporary).equals(sha))throw new IOException("复制投影期间源文件发生变化");Files.move(temporary,copy,StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(temporary);}}
+        if(!hash(copy).equals(sha))throw new IOException("工程投影副本校验失败，请保留文件并反馈");
+        var json=enabledPlacement(placement.toJson());json.addProperty("schematic",copy.toAbsolutePath().toString());
+        String fingerprint=GhastProjectionPlan.fingerprint(placement);fingerprint=copy.toAbsolutePath()+fingerprint.substring(fingerprint.indexOf('|'));
+        for(var existing:list())if(existing.fingerprint().equals(fingerprint))throw new IllegalStateException("这个投影已绑定建筑“"+existing.name()+"”，请直接选择该工程");
+        var project=data().create(name.isBlank()?placement.getName():name,scope(),FlightClient.instance().dimension(),fingerprint,json,sha,"");
+        log(project,"project_created","已创建建筑并保存投影副本",Map.of("originalFile",file.toString(),"sourceSha256",sha));return project;
     }
     private static String hash(Path path)throws Exception {
         var digest=MessageDigest.getInstance("SHA-256");
@@ -115,9 +173,10 @@ public final class BuildProjects {
         if(project==null){
             String fingerprint=new GhastProjectionPlan().fingerprint();
             if(!fingerprint.equals(state.get("projection").getAsString()))throw new IllegalStateException("当前投影与施工记录不一致");
-            project=capture(new GhastProjectionPlan().name());
+            var placement=DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+            project=data().create(placement.getName(),scope(),FlightClient.instance().dimension(),fingerprint,placement.toJson(),hash(placement.getSchematicFile()),state.get("mount").getAsString());
         }
-        data().select(project.id());runningId=project.id();
+        data().select(project.id());data().prepared(project.id());runningId=project.id();
         var saved=new LinkedHashMap<String,Object>();
         for(String key:List.of("phase","status","mount"))saved.put(key,state.get(key).getAsString());
         for(String key:List.of("confirmed","layer","remainingBlocks"))if(state.has(key))saved.put(key,state.get(key).getAsLong());
@@ -126,13 +185,16 @@ public final class BuildProjects {
     }
     public static void prepare()throws Exception {
         if(!warning().isEmpty())throw new IllegalStateException(warning());
+        if(materialBusy())throw new IllegalStateException("请先结束建材合成队列");
+        for(var other:list())if(materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有合成结果待核对");
         var player=Minecraft.getInstance().player;
         if(player==null || Minecraft.getInstance().level==null)throw new IllegalStateException("请进入建筑所在服务器");
         if(player.containerMenu!=player.inventoryMenu || !player.containerMenu.getCarried().isEmpty())
             throw new IllegalStateException("恢复前请关闭当前容器并放回鼠标上的物品");
         var p=selected();if(p==null)p=capture(new GhastProjectionPlan().name());
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
-        if(!p.fingerprint().equals(new GhastProjectionPlan().fingerprint()))throw new IllegalStateException("当前投影不属于所选建筑，请在自动建造页继续该建筑或新建工程");
+        restore(p);
+        if(!p.fingerprint().equals(new GhastProjectionPlan().fingerprint()))throw new IllegalStateException("工程绑定的投影无法恢复");
         if(!hash(DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement().getSchematicFile()).equals(p.sourceSha256()))
             throw new IllegalStateException("投影源文件已修改，请重新创建建筑工程");
         for(var other:list())if(!other.id().equals(p.id()) && !other.journal().isEmpty()) {
@@ -140,6 +202,9 @@ public final class BuildProjects {
             if(saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
                 throw new IllegalStateException("建筑“"+other.name()+"”有未结清订单，请先回原建筑核对");
         }
+        var gear=GhastEquipment.read(player);
+        if(pending(p) && !p.mount().equals(String.valueOf(gear.mount())))throw new IllegalStateException("原取货单未结清，请先回原乐魂核对");
+        if(!pending(p) && gear.driver() && gear.harness() && gear.chest() && !String.valueOf(gear.mount()).equals(p.mount())){data().bindMount(p.id(),gear.mount().toString());log(p,"mount_detected","自动采用当前符合条件的乐魂",Map.of("previousMount",p.mount(),"mount",gear.mount().toString()));}
         runningId=p.id();
     }
     public static boolean ownsJournal(Path journal){var p=selected();return p!=null && p.journals().contains(journal.toString());}
@@ -156,12 +221,13 @@ public final class BuildProjects {
             Path legacy=base.resolve(Files.readString(base.resolve("latest-job")).strip()).normalize();
             if(!legacy.getParent().equals(base))throw new IllegalStateException("旧施工记录路径无效");
             for(var known:list())if(known.journals().contains(legacy.toString()))return null;
+            var saved=readCheckpoint(legacy);if(saved!=null && saved.has("projectId"))return null;
             return legacy;
         }
         return null;
     }
     private static Path checkedJournal(Path path){
-        Path base=FabricLoader.getInstance().getConfigDir().resolve("flight-console/build-runs")
+        Path base=root().resolve("build-runs")
             .resolve(FlightClient.instance().serverScope()).resolve(Minecraft.getInstance().player.getUUID().toString()).toAbsolutePath().normalize();
         Path value=path.toAbsolutePath().normalize();
         if(!value.startsWith(base) || value.equals(base))throw new IllegalStateException("工程施工记录不属于当前玩家");
@@ -174,33 +240,30 @@ public final class BuildProjects {
         return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
-    public static void directPlacement(boolean enabled)throws Exception {
-        if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工，再更改当前服务器打印模式");
-        var p=selected();
-        var saved=p==null || p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
-        if(p!=null && p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
-            throw new IllegalStateException("请先核对当前未结清订单");
-        data().directPlacement(scope(),enabled);
-    }
-    public static void bindCurrentMount(String id)throws Exception {
-        if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停施工，再更换乐魂");
-        var p=data().get(id);
-        if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
-        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+    private static boolean pending(BuildProjectData.Project p)throws Exception {
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
-        if(p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
-            throw new IllegalStateException("当前建筑有未结清订单，需先回原乐魂核对，不能更换绑定");
-        var gear=GhastEquipment.read(Minecraft.getInstance().player);
-        if(!gear.driver() || !gear.harness() || !gear.chest())
-            throw new IllegalStateException("请坐进合格乐魂驾驶位，核对安宁、稚形 III 挽具与延展 IV 装备");
-        data().bindMount(id,gear.mount().toString());
+        return p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean() || p.id().equals(runningId) && GhastBuilder.pendingOrder();
+    }
+    public static void delete(String id)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再删除工程");var p=data().get(id);
+        if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))throw new IllegalStateException("工程正在检测，请先等待结果或关闭检测页取消");
+        if(materialBusy()&&materialWork.projectId().equals(id)||materialPending(id))throw new IllegalStateException("请先结束并核对该建筑的合成任务");
+        if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(pending(p))throw new IllegalStateException("原取货单尚未结清，请先核对，不能删除建筑");
+        if(!warning().isEmpty())throw new IllegalStateException(warning());
+        data().delete(id);log(p,"project_deleted","工程已从列表移除；建筑、投影和历史日志保留",Map.of());
+        if(checkJob!=null && checkJob.projectId().equals(id))checkJob=null;
     }
     public static void resume(String id)throws Exception {
-        try{resumeChecked(id);}
+        try{
+            var p=data().get(id);if(p!=null&&Minecraft.getInstance().player!=null&&Minecraft.getInstance().level!=null&&p.scope().equals(scope()))log(p,"build_start_requested","玩家请求开始或恢复施工",Map.of("phase",p.phase(),"unresolvedOrder",p.unresolvedOrder()));
+            resumeChecked(id);
+        }
         catch(Exception error){
             var p=data().get(id);
             if(!GhastBuilder.active() && p!=null && Minecraft.getInstance().player!=null && Minecraft.getInstance().level!=null && p.scope().equals(scope())) {
                 data().interrupted(id,BuildFeedback.stopped("start","检查开工条件",FlightClient.message(error),p.layer(),p.unresolvedOrder()));
+                log(p,"build_start_failed",FlightClient.message(error),Map.of("exception",error.getClass().getName(),"trace",Arrays.toString(error.getStackTrace())));
                 dirty=true;flush();
             }
             org.slf4j.LoggerFactory.getLogger("flight_console").error("Could not resume building "+id,error);
@@ -209,46 +272,159 @@ public final class BuildProjects {
     }
     private static void resumeChecked(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("已有建筑正在施工，请先按 Esc 暂停");
+        if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("开工检测进行中，请等待结果或取消检测再继续");
+        if(materialBusy())throw new IllegalStateException("请先结束建材合成队列");
+        for(var other:list())if(materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有合成结果待核对");
+        if(!FlightClient.instance().warehouse().craftPending().isEmpty())throw new IllegalStateException("云仓仍在等待合成回执，请先核对原任务");
         select(id);var p=Objects.requireNonNull(selected());
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
         var gear=GhastEquipment.read(Minecraft.getInstance().player);
-        if(!p.mount().isEmpty() && !p.mount().equals(String.valueOf(gear.mount())))throw new IllegalStateException("当前乐魂与工程绑定不同，请先点“更换乐魂”");
+        boolean order=pending(p);
+        if(order && !p.mount().equals(String.valueOf(gear.mount())))throw new IllegalStateException("原取货单未结清，请先回原乐魂背顶核对");
+        if(!order){
+            if(!gear.driver() || !gear.harness() || !gear.chest())throw new IllegalStateException("请坐在符合安宁、稚形 III 和延展 IV 条件的乐魂驾驶位");
+        }
         for(var other:list())if(!other.id().equals(id) && !other.journal().isEmpty()) {
             var saved=readCheckpoint(Path.of(other.journal()));
             if(saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
                 throw new IllegalStateException("建筑“"+other.name()+"”有未结清订单，请先回原建筑核对");
         }
-        restore(p);GhastBuilder.start();
+        GhastBuilder.start();
+    }
+    public static void restoreBoundProjection()throws Exception {restore(Objects.requireNonNull(running()==null?selected():running()));}
+    private static JsonObject enabledPlacement(JsonObject value){
+        var json=value.deepCopy();json.addProperty("enabled",true);json.addProperty("enable_render",true);
+        for(var row:HubCloudApi.array(json,"placements")){var sub=row.getAsJsonObject().getAsJsonObject("placement");if(sub!=null&&sub.has("enabled")&&sub.get("enabled").getAsBoolean())sub.addProperty("rendering_enabled",true);}
+        return json;
     }
     private static void restore(BuildProjectData.Project project)throws Exception {
-        var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();
-        if(previous!=null && previous.toJson().equals(project.placement())) {
-            if(!hash(previous.getSchematicFile()).equals(project.sourceSha256()))throw new IllegalStateException("投影源文件已修改，请重新创建建筑工程");
-            manager.markAllPlacementsOfSchematicForRebuild(previous.getSchematic());
-            return;
+        var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();var json=enabledPlacement(project.placement());
+        Path file=Path.of(json.get("schematic").getAsString());
+        if(!Files.isRegularFile(file)){
+            for(var old:project.journals()){
+                Path backup=checkedJournal(Path.of(old)).resolve("projection.litematic");if(!Files.isRegularFile(backup) || !hash(backup).equals(project.sourceSha256()))continue;
+                Files.createDirectories(file.getParent());Files.copy(backup,file);break;
+            }
         }
+        if(!Files.isRegularFile(file))throw new IllegalStateException("工程投影源文件与可恢复副本均不可用，请查看详细信息");
+        if(!hash(file).equals(project.sourceSha256()))throw new IllegalStateException("工程投影源文件已修改，不能替换成其他内容施工");
         SchematicPlacement placement=null;
-        for(var candidate:manager.getAllSchematicsPlacements())if(candidate.toJson().equals(project.placement())){placement=candidate;break;}
-        boolean added=false;
-        if(placement==null){placement=SchematicPlacement.fromJson(project.placement().deepCopy());if(placement==null)throw new IllegalStateException("建筑投影文件无法加载");added=true;}
-        if(!hash(placement.getSchematicFile()).equals(project.sourceSha256()))throw new IllegalStateException("投影源文件已修改，请重新创建建筑工程");
+        for(var candidate:manager.getAllSchematicsPlacements())if(candidate.toJson().equals(json)){placement=candidate;break;}
+        boolean added=placement==null;if(added){placement=SchematicPlacement.fromJson(json);if(placement==null)throw new IllegalStateException("工程投影副本无法创建");}
         SchematicPlacement replaced=null;
-        if(added && project.placement().has("hash_code"))for(var candidate:manager.getAllSchematicsPlacements()) {
-            var json=candidate.toJson();
-            if(json.has("hash_code") && json.get("hash_code").equals(project.placement().get("hash_code"))){replaced=candidate;break;}
-        }
+        if(added && json.has("hash_code"))for(var candidate:manager.getAllSchematicsPlacements())if(candidate.toJson().has("hash_code") && candidate.toJson().get("hash_code").equals(json.get("hash_code"))){replaced=candidate;break;}
         if(replaced!=null)manager.removeSchematicPlacement(replaced);
-        try {
-            if(added)manager.addSchematicPlacement(placement,false);
-            manager.setSelectedSchematicPlacement(placement);
-            if(!project.fingerprint().equals(new GhastProjectionPlan().fingerprint()))throw new IllegalStateException("建筑投影的位置或变换无法还原");
+        try{
+            if(added)manager.addSchematicPlacement(placement,false);placement.setEnabled(true);placement.setRenderSchematic(true);manager.setSelectedSchematicPlacement(placement);
+            if(!project.fingerprint().equals(GhastProjectionPlan.fingerprint(placement)))throw new IllegalStateException("工程投影的位置或变换无法还原");
             manager.markAllPlacementsOfSchematicForRebuild(placement.getSchematic());
-        }catch(RuntimeException error){
-            if(added)manager.removeSchematicPlacement(placement);
-            if(replaced!=null)manager.addSchematicPlacement(replaced,false);
-            manager.setSelectedSchematicPlacement(previous);throw error;
-        }
+            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_RENDERING.setBooleanValue(true);
+            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.setBooleanValue(true);
+            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.setBooleanValue(true);
+        }catch(RuntimeException error){if(added)manager.removeSchematicPlacement(placement);if(replaced!=null)manager.addSchematicPlacement(replaced,false);manager.setSelectedSchematicPlacement(previous);throw error;}
     }
+    public static void restoreForCheck(String id)throws Exception {
+        var p=data().get(id);if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());restore(p);
+    }
+    public static void beginCheck()throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再检测");var p=Objects.requireNonNull(selected(),"请先选择建筑");
+        if(materialBusy())throw new IllegalStateException("请等待当前合成核对结束，再查询材料");
+        if(checkJob!=null&&!checkJob.done())checkJob.cancel();
+        checkJob=new BuildStartCheck(p);log(p,"check_started","开始只读开工检测",Map.of("withdrawalsSubmitted",0,"craftsSubmitted",0));
+    }
+    public static BuildStartCheck checking(){return checkJob;}
+    public static void checked(BuildProjectData.Project project,JsonObject result){
+        if(data().get(project.id())==null)return;data().check(project.id(),result);dirty=true;flush();
+        log(project,"check_completed","开工检测完成",Map.of("result",result));
+        try{reconcileMaterial(project,result,false);}catch(Exception e){GhastBuilder.report("合成原单核对失败 · "+FlightClient.message(e));}
+    }
+    public static boolean materialBusy(){return materialWork!=null&&!materialWork.done();}
+    public static boolean materialPending(String id){var action=data().action(id);return action.has("pending")&&action.get("pending").getAsBoolean();}
+    public static String materialStatus(String id){
+        if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
+        return materialPending(id)?"上次合成结果待核对，请先查询；不会自动重发":"查询只预览库存；合成与 QQ 提醒均由按钮发起";
+    }
+    public static List<BuildMaterialPlan.Material> materialRows(String id){
+        var check=data().check(id);if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean())return List.of();
+        return BuildMaterialPlan.parse(BuildMaterialPlan.counts(check.getAsJsonObject("materials")),BuildMaterialPlan.counts(check.getAsJsonObject("inventoryBaseline")),check.getAsJsonObject("warehouseQuote"));
+    }
+    public static void materialQuote(BuildProjectData.Project p,JsonObject result){data().check(p.id(),result);dirty=true;flush();log(p,"materials_queried","已更新云仓材料缺口",Map.of("result",result));}
+    public static void craftMaterials(String id,String onlyItem)throws Exception {
+        if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先结束当前施工或合成任务");
+        if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("材料正在查询，请等待结果");
+        var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");
+        for(var other:list())if(pending(other)||materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有原订单待核对");
+        var check=data().check(id);var cloud=FlightClient.instance().warehouse();
+        if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()||check.get("cancelled").getAsBoolean()||metric(check,"unknown")!=0||metric(check,"unknownCost")!=0)throw new IllegalStateException("请先完整查询工程原料，未加载区域与未知耗材不能跳过");
+        if(!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))||!p.scope().equals(HubCloudApi.text(check,"scope",""))||!cloud.loggedIn()||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!cloud.owner().equals(cloud.defaultOwner()))throw new IllegalStateException("投影、连接或默认仓库变化，请重新查询");
+        if(!cloud.craftPending().isEmpty())throw new IllegalStateException("已有合成回执等待核对");
+        if(materialRows(id).stream().noneMatch(r->r.craftable(cloud.owner())&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))))throw new IllegalStateException("当前没有预览可合成的缺料，请先查询或提醒补货");
+        materialWork=new BuildMaterialWork(p,check,onlyItem);log(p,"material_queue_started","玩家发起建材合成队列",Map.of("onlyItem",onlyItem));
+    }
+    public static void stopMaterialWork(){if(materialBusy())materialWork.stop();}
+    public static void acknowledgeMaterial(String id)throws Exception {var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");reconcileMaterial(p,data().check(id),true);}
+    private static void reconcileMaterial(BuildProjectData.Project p,JsonObject check,boolean manual)throws Exception {
+        if(!materialPending(p.id()))return;if(materialBusy())throw new IllegalStateException("请等待合成队列核对结束");
+        var action=data().action(p.id());var cloud=FlightClient.instance().warehouse();
+        if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()||!check.has("serverTask")||!check.get("serverTask").isJsonNull()||!action.get("owner").getAsString().equals(cloud.owner())||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))throw new IllegalStateException("请在原仓库重新查询，确认云仓当前无任务");
+        if(java.time.Duration.between(java.time.Instant.parse(check.get("materialsQueriedAt").getAsString()),java.time.Instant.now()).toSeconds()>60)throw new IllegalStateException("核对结果超过一分钟，请重新查询");
+        if(Instant.parse(check.get("materialsQueriedAt").getAsString()).isBefore(Instant.parse(action.get("at").getAsString())))throw new IllegalStateException("材料查询早于原合成提交，请重新查询");
+        String item=action.get("itemId").getAsString();boolean covered=materialRows(p.id()).stream().anyMatch(r->r.itemId().equals(item)&&r.missing()==0);
+        if(!covered&&!manual)return;
+        action.addProperty("pending",false);action.addProperty("outcome",covered?"covered_after_reconnect":"manually_acknowledged");action.addProperty("resolvedAt",Instant.now().toString());data().action(p.id(),action);
+        if(!cloud.craftPending().isEmpty())cloud.endCraftWait();log(p,"material_craft_resolved",covered?"查询确认原任务需求已覆盖":"玩家确认原合成任务已结束，未自动补单",Map.of("action",action));
+    }
+    public static void log(BuildProjectData.Project project,String type,String message,Map<String,?> details){
+        var entry=new LinkedHashMap<String,Object>();entry.put("at",java.time.Instant.now().toString());entry.put("type",type);entry.put("message",message);entry.put("projectId",project.id());entry.put("projectName",project.name());entry.put("data",details);
+        String json=new Gson().toJson(entry)+"\n";Path path=projectRoot(project).resolve("project-events.jsonl");
+        logger.execute(()->{try{Files.createDirectories(path.getParent());Files.writeString(path,json,StandardOpenOption.CREATE,StandardOpenOption.APPEND);Minecraft.getInstance().execute(()->logProblems.remove(project.id()));}catch(Exception e){Minecraft.getInstance().execute(()->{String failure="建筑“"+project.name()+"”日志写入失败："+e.getMessage();logProblems.put(project.id(),failure);GhastBuilder.report(failure);});}});
+    }
+    private static List<Path> journals(BuildProjectData.Project p){return p.journals().stream().map(Path::of).map(BuildProjects::checkedJournal).toList();}
+    public static String historyStatus(String id){return historyStatus.getOrDefault(id,"");}
+    public static List<JsonObject> recent(String id){return recent.getOrDefault(id,List.of());}
+    public static void requestHistory(String id){requestHistory(id,false);}
+    public static void requestHistory(String id,boolean force){
+        var p=data().get(id);long now=System.currentTimeMillis();
+        if(p==null || loading.contains(id) || !force && now-lastRead.getOrDefault(id,0L)<5000)return;
+        var owner=data();List<Path> paths;try{paths=journals(p);}catch(RuntimeException e){historyStatus.put(id,e.getMessage());return;}
+        loading.add(id);historyStatus.put(id,"正在汇总历次施工日志…");Path events=projectRoot(p).resolve("project-events.jsonl");
+        readers.execute(()->{try{
+            var metrics=BuildProjectHistory.read(paths);var entries=BuildProjectHistory.recent(paths,events,120);
+            Minecraft.getInstance().execute(()->{
+                loading.remove(id);if(data()!=owner || owner.get(id)==null)return;
+                if(!owner.get(id).journals().equals(p.journals())){requestHistory(id,true);return;}
+                owner.metrics(id,metrics);recent.put(id,entries);lastRead.put(id,System.currentTimeMillis());historyStatus.put(id,metrics.getAsJsonArray("warnings").isEmpty()?"统计已更新":"部分旧日志未能统计，请查看详细信息");dirty=true;flush();
+            });
+        }catch(Exception e){Minecraft.getInstance().execute(()->{loading.remove(id);historyStatus.put(id,"日志读取失败："+e.getMessage());});}});
+    }
+    public static void openLogDirectory()throws Exception {Path directory=root().resolve("build-exports");Files.createDirectories(directory);if(!java.awt.Desktop.isDesktopSupported())throw new IllegalStateException("当前系统不能直接打开目录："+directory);java.awt.Desktop.getDesktop().open(directory.toFile());}
+    public static boolean exporting(String id){return exporting.contains(id);}
+    public static void exportSelected()throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再导出完整日志");var p=Objects.requireNonNull(selected());var paths=journals(p);
+        if(!exporting.add(p.id()))throw new IllegalStateException("日志包正在生成");
+        var metadata=new JsonObject();metadata.add("project",new Gson().toJsonTree(p));metadata.add("lastCheck",data().check(p.id()));metadata.add("statistics",data().metrics(p.id()));metadata.add("diagnostics",JsonParser.parseString(diagnostics()));metadata.addProperty("formatVersion",1);
+        Path destination=root().resolve("build-exports").resolve(p.id()+"-"+System.currentTimeMillis()+".zip"),events=projectRoot(p).resolve("project-events.jsonl");historyStatus.put(p.id(),"正在导出日志包…");
+        readers.execute(()->{try{
+            logger.submit(()->{}).get(10,TimeUnit.SECONDS);BuildProjectHistory.export(destination,metadata,paths,events);
+            Minecraft.getInstance().execute(()->{exporting.remove(p.id());historyStatus.put(p.id(),"日志已导出："+destination);GhastBuilder.report("建筑“"+p.name()+"”日志已导出 · "+destination);});
+        }catch(Exception e){Minecraft.getInstance().execute(()->{exporting.remove(p.id());historyStatus.put(p.id(),"导出失败："+e.getMessage());GhastBuilder.report("建筑日志导出失败 · "+e.getMessage());});}});
+    }
+    public static List<String> details(String id){
+        var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
+        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
+        lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
+        lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");
+        lines.add("历史唯一确认 · "+metric(metrics,"uniqueConfirmed")+" 格 · 含修正确认 "+metric(metrics,"confirmationEvents")+" 次");
+        lines.add("创建 · "+p.createdAt());lines.add("最近记录 · "+p.updatedAt());lines.add("投影 · "+p.placement().get("name"));
+        lines.add("源文件 · "+p.placement().get("schematic"));lines.add("旋转 · "+p.placement().get("rotation")+" · 镜像 · "+p.placement().get("mirror"));
+        lines.add("原取货单 · "+(p.unresolvedOrder()?"待核对":"无未结订单"));lines.add("工程编号 · "+p.id());lines.add("源文件校验 · "+p.sourceSha256());
+        if(metrics.has("phaseMillis"))for(var e:metrics.getAsJsonObject("phaseMillis").entrySet())lines.add("环节耗时 · "+BuildFeedback.phaseName(e.getKey())+" · "+BuildProjectHistory.duration(e.getValue().getAsLong()));
+        if(metrics.has("eventCounts"))for(var e:metrics.getAsJsonObject("eventCounts").entrySet())lines.add("事件计数 · "+e.getKey()+" · "+e.getValue());
+        if(metrics.has("warnings"))for(var w:metrics.getAsJsonArray("warnings"))lines.add("统计提示 · "+w.getAsString());
+        lines.add("计时包含核料、等待、移动、打印和补货，排除暂停与日志间空档。");lines.add(historyStatus(id));return lines;
+    }
+    public static long metric(JsonObject json,String key){return json.has(key)&&json.get(key).isJsonPrimitive()?json.get(key).getAsLong():0;}
     public static void checkpoint(Map<String,?> state,Path journal) {
         var p=data().get(runningId);if(p==null)return;
         boolean unresolved=Boolean.TRUE.equals(state.get("unresolvedOrder"));

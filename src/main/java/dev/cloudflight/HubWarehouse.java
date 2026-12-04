@@ -42,6 +42,8 @@ public final class HubWarehouse {
     private boolean buildOwnedRequests;
     private String status = "请登录云仓", detail = "", craftPending = "", craftBot = "", lastInfoKind = "";
     private String sentRestockId = "";
+    private long craftReceiptSequence;
+    private String lastCraftReceipt = "";
     private JsonObject me = new JsonObject();
     private JsonObject lastPlan, lastInfoJson;
     private List<Item> items = List.of();
@@ -139,6 +141,8 @@ public final class HubWarehouse {
     public String status() { return settings.warning().isEmpty() ? status + sessionWarning : settings.warning(); }
     public String detail() { return detail; }
     public String craftPending() { return craftPending; }
+    public long craftReceiptSequence() { return craftReceiptSequence; }
+    public String lastCraftReceipt() { return lastCraftReceipt; }
     public boolean restockSent(String requestId) { return requestId.equals(sentRestockId); }
     public JsonObject lastPlanJson() { return lastPlan; }
     public JsonObject lastInfoJson() { return lastInfoJson; }
@@ -526,6 +530,9 @@ public final class HubWarehouse {
         });
     }
     public void remindRestock(String itemId, String name, String itemKey, Long amount, String source, String requestId) {
+        remindRestock(itemId,name,itemKey,amount,source,requestId,null);
+    }
+    public void remindRestock(String itemId,String name,String itemKey,Long amount,String source,String requestId,Runnable onSent) {
         requireLogin();
         if (!preferences().endpoint.replaceAll("/+$", "").equals("https://tslmc.cc.cd"))
             throw new IllegalStateException("当前云仓服务尚未接入 QQ 补货提醒");
@@ -544,6 +551,7 @@ public final class HubWarehouse {
         call(client -> client.remindRestock(body), result -> {
             sentRestockId = requestId;
             status = HubCloudApi.text(result, "message", "补货提醒已发送至 QQ 群 1036983671");
+            if(onSent!=null)onSent.run();
         });
     }
     public void endCraftWait() { craftPending = craftBot = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
@@ -579,7 +587,8 @@ public final class HubWarehouse {
         if (!matcher.matches()) return;
         String reply = matcher.group(1); replies.addFirst(reply); while (replies.size() > 40) replies.removeLast();
         status = reply;
-        if (reply.startsWith("合成完成：") || reply.startsWith("仓库里已有足够目标物品") || reply.startsWith("无法合成") || reply.startsWith("仓库内原料不足") || reply.startsWith("合成功能未启用") || reply.startsWith("操作失败：")) {
+        if (reply.startsWith("合成完成：") || reply.startsWith("仓库里已有足够") || reply.startsWith("无法合成") || reply.startsWith("仓库内原料不足") || reply.startsWith("合成功能未启用") || reply.startsWith("操作失败：")) {
+            craftReceiptSequence++; lastCraftReceipt = reply;
             craftPending = craftBot = ""; inventoryDirty = true; nextPoll = 0;
         }
         revision++; app.notifyUser("云仓 · " + reply);

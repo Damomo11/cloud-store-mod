@@ -61,6 +61,9 @@ public final class GhastBuilder {
     private Item unpackAfterSettle;
     private int continuousFailures,localVisibleSince;
     private long warningAt;
+    private boolean projectionRepair;
+    private String projectionFrom="";
+    private int projectionAttempts;
 
     public static void install() {
         if(installed)return;installed=true;
@@ -95,6 +98,7 @@ public final class GhastBuilder {
         });
     }
     public static boolean active(){return running;}
+    public static boolean pendingOrder(){return instance!=null && instance.supply!=null && instance.supply.pending();}
     public static fi.dy.masa.litematica.world.WorldSchematic projectionWorld(){return running && instance!=null && instance.plan!=null?instance.plan.projectedWorld():null;}
     public static String status(){return instance==null?"未开始":instance.status;}
     public static List<String> progress(){return instance==null?List.of():instance.progress;}
@@ -105,7 +109,7 @@ public final class GhastBuilder {
         BuildProjects.prepare();
         var project=BuildProjects.selected();var initialGear=GhastEquipment.read(MC.player);
         if(project!=null && !project.mount().isEmpty() && !project.mount().equals(String.valueOf(initialGear.mount())))
-            throw new IllegalStateException("当前乐魂与工程绑定不同，请先在自动建造页点“更换乐魂”");
+            throw new IllegalStateException("当前乐魂未通过工程开工检查，请检查坐骑与未结订单");
         boolean knownBack=project!=null && !project.journal().isEmpty() && initialGear.onBack()
             && project.mount().equals(String.valueOf(initialGear.mount()));
         if((!initialGear.driver() && !knownBack) || !initialGear.harness() || !initialGear.chest())
@@ -223,6 +227,7 @@ public final class GhastBuilder {
         checkpoint();run.journal.flush();
         if(!BuildProjects.warning().isEmpty())report(BuildProjects.warning()+"。工程索引尚未保存，请保留原文件并检查磁盘空间与权限。");
         if(!run.journal.failure().isEmpty())report("施工记录保存失败 · "+run.journal.failure()+"。请保留原文件并检查磁盘空间。");
+        var project=BuildProjects.running();if(project!=null)BuildProjects.requestHistory(project.id(),true);
     }
     /** Local history plus the short HUD notice. No server chat message is sent. */
     public static void report(String message){
@@ -395,7 +400,6 @@ public final class GhastBuilder {
         try {
             ticks++;age++;
             if(MC.player==null || MC.level==null || MC.getConnection()!=connection)throw new IllegalStateException("客户端连接变化");
-            if(!plan.current())throw new IllegalStateException("投影发生变化");
             if(!journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+journal.failure());
             var equipment=GhastEquipment.read(MC.player);
             if(!equipment.chest())throw new IllegalStateException("延展 IV 装备被更换");
@@ -403,6 +407,7 @@ public final class GhastBuilder {
             if(MC.player.getFoodData().getFoodLevel()<=6)throw new IllegalStateException("角色需要补充食物");
             GhastPacketTrace.drain();
             checkMountHealth();
+            if(!plan.current()){repairProjection();return;}
             if(ticks%20==0) {
                 recordLocal("sample",Map.of("phase",phase,"layer",layer,"remaining",current.size(),"confirmed",confirmed,"position",position(),
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
@@ -414,6 +419,7 @@ public final class GhastBuilder {
             }
             if(MinecraftCompat.screen(MC)!=null && !inventory.active())throw new IllegalStateException("玩家打开界面，施工交还手动操作");
             switch(phase) {
+                case "projection" -> finishProjectionRepair();
                 case "scan" -> scan();
                 case "back" -> {
                     var ghast=mount();
@@ -446,6 +452,7 @@ public final class GhastBuilder {
                     if(supply==null)supply=new GhastSupply(windowDemand(),false);
                     supply.tick();status="背顶补货"+(supplyWindowLayers>0?"（计划 "+supplyWindowLayers+" 层）":"")+" · "+supply.status();
                     if(supply.ready()){
+                        if(reconciling)BuildProjects.requireCapacity(plan);
                         supply=null;
                         if(reconciling && !printAfterSupply) {reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
                         else {reconciling=false;transition("arm","原位补货核对完成，回到驾驶位");}
@@ -549,10 +556,13 @@ public final class GhastBuilder {
             pause(FlightClient.message(failure));
         }
     }
-    private void scan() {
+    private void scan()throws Exception {
         plan.tick();status=plan.progress();
         if(!plan.done())return;
         if(plan.unknown()>0 || plan.unknownCost()>0)throw new IllegalStateException("投影仍有待勘测或用料未知格 "+plan.omissions());
+        BuildProjects.recordMaterials(plan);
+        if(!reconciling)BuildProjects.requireCapacity(plan);
+        var blockers=BuildProjects.blockers();if(!blockers.isEmpty())throw new IllegalStateException(String.join("；",blockers));
         targets.clear();
         routeRound=0;
         plan.targets().forEach((y,map)->targets.put(y,new LinkedHashMap<>(map)));
@@ -562,6 +572,28 @@ public final class GhastBuilder {
         current=targets.getOrDefault(layer,new LinkedHashMap<>());
         if(current.isEmpty())printAfterSupply=false;
         back(reconciling?"supply":"preflight");
+    }
+    private void repairProjection()throws Exception {
+        printer.pause();flight.release();
+        if(!projectionRepair){projectionRepair=true;projectionFrom=phase;projectionAttempts=0;transition("projection","投影被关闭或改变，停止打印并恢复工程投影");}
+        if(inventory.active()){inventory.tick();status="先完成当前物品操作，再恢复工程投影";return;}
+        if(++projectionAttempts>3)throw new IllegalStateException("工程投影连续恢复仍不稳定，请关闭干扰投影的操作后继续");
+        BuildProjects.restoreBoundProjection();plan=new GhastProjectionPlan();
+        recordLocal("projection_restore_started",Map.of("from",projectionFrom,"attempt",projectionAttempts));
+    }
+    private void finishProjectionRepair()throws Exception {
+        printer.pause();flight.release();plan.tick();status="恢复工程投影并重新核对现场 · "+plan.progress();if(!plan.done())return;
+        if(plan.unknown()>0 || plan.unknownCost()>0)throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+plan.omissions());
+        BuildProjects.recordMaterials(plan);
+        if(BuildProjects.data().firstStart(BuildProjects.selected().id()))BuildProjects.requireCapacity(plan);
+        targets.clear();plan.targets().forEach((y,row)->targets.put(y,new LinkedHashMap<>(row)));
+        boolean materialOperation=supply!=null;layer=materialOperation && supplyPosition!=null?supplyLayer:targets.isEmpty()?layer:targets.firstKey();current=targets.getOrDefault(layer,new LinkedHashMap<>());
+        resumeCruise=false;cruiseGoal=null;routeRound=0;projectionRepair=false;
+        recordLocal("projection_restored",Map.of("from",projectionFrom,"remaining",targets.values().stream().mapToLong(Map::size).sum(),"pendingOrder",supply!=null&&supply.pending()));
+        var p=BuildProjects.running();if(p!=null)BuildProjects.log(p,"projection_restored","已恢复绑定投影并重新核对现场",Map.of("from",projectionFrom));
+        if(projectionFrom.equals("scan")||projectionFrom.equals("preflight")||projectionFrom.equals("back")&&afterBack.equals("preflight"))back("preflight",false);
+        else if(materialOperation){reconciling=true;if(supplyPosition==null){supplyPosition=mount().position();supplyLayer=layer;}back("supply",printAfterSupply);}
+        else {supply=null;printAfterSupply=false;transition("choose","工程投影已恢复，重新规划当前层");}
     }
     private Map<Item,Long> allDemand() {
         var demand=new LinkedHashMap<Item,Long>();
@@ -840,5 +872,6 @@ public final class GhastBuilder {
         FlightClient.instance().warehouse().buildingStopped();
         recordLocal("completed",Map.of("confirmed",confirmed,"ticks",ticks,"position",position()));checkpoint();journal.flush();
         report(status+" · 可在自动建造页查看工程；打印已停止，操作已交还。");
+        var project=BuildProjects.running();if(project!=null)BuildProjects.requestHistory(project.id(),true);
     }
 }

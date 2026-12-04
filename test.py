@@ -17,6 +17,7 @@ java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtim
 for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
     print('Testing Minecraft',target,flush=True)
     subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
+    subprocess.run(['python3', str(root / 'test-building-material-work.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     classes = root / 'build/test-classes' / target
     classes.mkdir(parents=True, exist_ok=True)
     compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
@@ -27,7 +28,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
         'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest',
         'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest',
-        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'AssistantRegistryTest', 'LayerRouteTest', 'GhastFlightTest', 'BuildCameraTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'BuildFeedbackTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest',
+        'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'AssistantRegistryTest', 'LayerRouteTest', 'GhastFlightTest', 'BuildCameraTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'BuildFeedbackTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildInventorySpaceTest',
     ):
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:

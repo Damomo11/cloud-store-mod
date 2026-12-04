@@ -64,6 +64,22 @@ public final class BuildProjectDataTest {
         check(binding.get(bindProject.id()).mount().isEmpty() && Files.readString(preserved.resolve("projects.json")).equals(original),"failed mount save must preserve original state and bytes");
         try{binding.directPlacement(SCOPE,true);throw new AssertionError("protocol save unexpectedly succeeded");}catch(java.io.IOException expected){}
         check(!binding.directPlacement(SCOPE) && Files.readString(preserved.resolve("projects.json")).equals(original),"failed protocol save must roll back configuration and preserve original bytes");
+        var action=new JsonObject();action.addProperty("pending",true);action.addProperty("itemId","minecraft:stone");
+        loaded.action(b.id(),action);try{loaded.delete(b.id());throw new AssertionError("pending craft allowed project deletion");}catch(IllegalStateException expected){}
+        check(new BuildProjectData(file).action(b.id()).get("pending").getAsBoolean(),"unknown craft intent was lost after restart");
+        try{binding.action(bindProject.id(),action);throw new AssertionError("craft intent persisted to blocked path");}catch(java.io.IOException expected){}
+        check(binding.action(bindProject.id()).isEmpty(),"failed craft-intent persistence must not authorize dispatch");
+        check(loaded.firstStart(b.id()),"new project must require 27 empty slots until preparation succeeds");loaded.prepared(b.id());check(!new BuildProjectData(file).firstStart(b.id()),"prepared project must retain resume capacity rule");
+        var legacyCapacity=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacyCapacity.remove("unstarted");Path oldCapacity=root.resolve("old-capacity.json");Files.writeString(oldCapacity,legacyCapacity.toString());check(!new BuildProjectData(oldCapacity).firstStart(a.id()),"existing projects cannot be reset to first start during upgrade");
+        action.addProperty("pending",false);loaded.action(b.id(),action);loaded.select(b.id());loaded.delete(b.id());
+        check(loaded.get(b.id())==null&&loaded.selected(SCOPE).id().equals(a.id()),"deletion must select a remaining project in the same scope");
+        check(new BuildProjectData(file).get(b.id())==null&&loaded.get(other.id())!=null,"deletion leaked to another scope or reappeared on restart");
+        try(var archives=Files.list(root.resolve("deleted-buildings"))){check(archives.anyMatch(p->p.getFileName().toString().startsWith(b.id())&&read(p).contains("lastMaterialAction")),"deleted project and diagnostics were not archived");}
+        Path deleteParent=root.resolve("delete-parent"),deleteFile=deleteParent.resolve("projects.json");var deletion=new BuildProjectData(deleteFile);var d=create(deletion,"删除保存失败",SCOPE);
+        Files.delete(deleteFile);Files.createDirectory(deleteFile);Files.writeString(deleteFile.resolve("keep"),"keep");
+        try{deletion.delete(d.id());throw new AssertionError("delete index unexpectedly replaced nonempty directory");}catch(java.io.IOException expected){}
+        check(deletion.get(d.id())!=null&&deletion.selected(SCOPE).id().equals(d.id())&&deletion.firstStart(d.id()),"failed deletion must restore project, selection and first-start state");
         System.out.println("Passed building identity, scope isolation, restart recovery, journal history, corrupt-file preservation and failed-write rollback checks");
     }
+    private static String read(Path path){try{return Files.readString(path);}catch(java.io.IOException e){throw new RuntimeException(e);}}
 }

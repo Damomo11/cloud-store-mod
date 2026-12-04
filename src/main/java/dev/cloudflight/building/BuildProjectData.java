@@ -33,6 +33,9 @@ public final class BuildProjectData {
         Map<String,String> selected=new LinkedHashMap<>();
         Map<String,Boolean> directPlacement=new LinkedHashMap<>();
         Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
+        Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
+        Map<String,List<String>> materials=new LinkedHashMap<>();
+        Set<String> unstarted=new LinkedHashSet<>();
     }
     private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
@@ -56,6 +59,12 @@ public final class BuildProjectData {
             if(loaded.interruptions==null)loaded.interruptions=new LinkedHashMap<>();
             if(loaded.interruptions.size()>256 || loaded.interruptions.entrySet().stream().anyMatch(e->
                     !loaded.projects.containsKey(e.getKey()) || e.getValue()==null))throw new IOException("建筑中断记录无效");
+            if(loaded.metrics==null)loaded.metrics=new LinkedHashMap<>();if(loaded.checks==null)loaded.checks=new LinkedHashMap<>();
+            if(loaded.actions==null)loaded.actions=new LinkedHashMap<>();
+            if(loaded.materials==null)loaded.materials=new LinkedHashMap<>();if(loaded.unstarted==null)loaded.unstarted=new LinkedHashSet<>();
+            for(var map:List.of(loaded.metrics,loaded.checks,loaded.actions,loaded.materials))if(map.size()>256 || !loaded.projects.keySet().containsAll(map.keySet()) || map.values().stream().anyMatch(Objects::isNull))throw new IOException("建筑附加记录无效");
+            if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
+            for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
             state=loaded;
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
     }
@@ -69,6 +78,19 @@ public final class BuildProjectData {
         try{save();}catch(IOException error){if(previous==null)state.directPlacement.remove(scope);else state.directPlacement.put(scope,previous);throw error;}
     }
     public Project get(String id){return state.projects.get(id);}
+    public JsonObject metrics(String id){var value=state.metrics.get(id);return value==null?new JsonObject():value.deepCopy();}
+    public JsonObject check(String id){var value=state.checks.get(id);return value==null?new JsonObject():value.deepCopy();}
+    public JsonObject action(String id){var value=state.actions.get(id);return value==null?new JsonObject():value.deepCopy();}
+    public void action(String id,JsonObject value)throws IOException {Objects.requireNonNull(get(id));var old=state.actions.put(id,value.deepCopy());try{save();}catch(IOException e){if(old==null)state.actions.remove(id);else state.actions.put(id,old);throw e;}}
+    public void metrics(String id,JsonObject value){Objects.requireNonNull(get(id));state.metrics.put(id,value.deepCopy());}
+    public void check(String id,JsonObject value){Objects.requireNonNull(get(id));state.checks.put(id,value.deepCopy());}
+    public List<String> materials(String id){return state.materials.getOrDefault(id,List.of());}
+    public void materials(String id,Collection<String> items){Objects.requireNonNull(get(id));state.materials.put(id,List.copyOf(items));}
+    public boolean firstStart(String id){return state.unstarted.contains(id);}
+    public void prepared(String id)throws IOException {
+        Objects.requireNonNull(get(id));boolean first=state.unstarted.remove(id);
+        try{save();}catch(IOException e){if(first)state.unstarted.add(id);throw e;}
+    }
     public BuildFeedback.Stop interruption(String id){return state.interruptions.get(id);}
     public void interrupted(String id,BuildFeedback.Stop stop){
         Objects.requireNonNull(get(id),"建筑工程不存在");state.interruptions.put(id,Objects.requireNonNull(stop));
@@ -82,7 +104,8 @@ public final class BuildProjectData {
         String now=Instant.now().toString();
         var p=new Project(UUID.randomUUID().toString(),name,scope,dimension,fingerprint,placement,sha,mount,List.of(),"ready","待开始",0,0,0,false,now,now);
         String previous=state.selected.get(scope);state.projects.put(p.id(),p);state.selected.put(scope,p.id());
-        try{save();}catch(IOException error){state.projects.remove(p.id());if(previous==null)state.selected.remove(scope);else state.selected.put(scope,previous);throw error;}
+        state.unstarted.add(p.id());
+        try{save();}catch(IOException error){state.projects.remove(p.id());state.unstarted.remove(p.id());if(previous==null)state.selected.remove(scope);else state.selected.put(scope,previous);throw error;}
         return p;
     }
     public void select(String id)throws IOException {
@@ -104,6 +127,16 @@ public final class BuildProjectData {
         if(!phase.equals("paused"))state.interruptions.remove(id);
         state.projects.put(id,new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),p.sourceSha256(),
             mount.isEmpty()?p.mount():mount,logs,phase,status,confirmed,remaining,layer,unresolved,p.createdAt(),Instant.now().toString()));
+    }
+    /** Remove the index entry, retaining a recoverable metadata archive and all construction files. */
+    public void delete(String id)throws IOException {
+        var p=Objects.requireNonNull(get(id),"建筑工程不存在");if(p.unresolvedOrder() || action(id).has("pending")&&action(id).get("pending").getAsBoolean())throw new IllegalStateException("原取货单或合成结果尚未结清，不能删除建筑");
+        var archive=new LinkedHashMap<String,Object>();archive.put("deletedAt",Instant.now().toString());archive.put("project",p);archive.put("lastInterruption",state.interruptions.get(id));archive.put("metrics",metrics(id));archive.put("lastCheck",check(id));archive.put("materials",materials(id));archive.put("lastMaterialAction",action(id));
+        Path directory=file.getParent().resolve("deleted-buildings");Files.createDirectories(directory);
+        Files.writeString(directory.resolve(id+"-"+UUID.randomUUID()+".json"),GSON.toJson(archive),StandardOpenOption.CREATE_NEW);
+        var selected=state.selected.get(p.scope());var stop=state.interruptions.remove(id);var stats=state.metrics.remove(id);var check=state.checks.remove(id);var action=state.actions.remove(id);var items=state.materials.remove(id);boolean first=state.unstarted.remove(id);state.projects.remove(id);
+        if(id.equals(selected)){var next=list(p.scope());if(next.isEmpty())state.selected.remove(p.scope());else state.selected.put(p.scope(),next.getFirst().id());}
+        try{save();}catch(IOException e){state.projects.put(id,p);if(selected!=null)state.selected.put(p.scope(),selected);if(stop!=null)state.interruptions.put(id,stop);if(stats!=null)state.metrics.put(id,stats);if(check!=null)state.checks.put(id,check);if(action!=null)state.actions.put(id,action);if(items!=null)state.materials.put(id,items);if(first)state.unstarted.add(id);throw e;}
     }
     public void save()throws IOException {
         if(!warning.isEmpty())throw new IOException(warning);

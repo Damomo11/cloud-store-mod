@@ -51,6 +51,21 @@ public final class GhastInventory {
         for(int i=0;i<36;i++)if(p.getInventory().getItem(i).isEmpty())count++;
         return count;
     }
+    /** Existing plain project material and boxes containing only project material can be reused on resume. */
+    public static int constructionSlots(Set<Item> materials,boolean firstStart){
+        int slots=0;var player=Minecraft.getInstance().player;if(player==null)return 0;
+        for(int i=0;i<36;i++){
+            if(constructionSlot(player.getInventory().getItem(i),materials,firstStart))slots++;
+        }
+        return slots;
+    }
+    public static boolean constructionSlot(ItemStack stack,Set<Item> materials,boolean firstStart){
+        if(stack.isEmpty())return true;if(firstStart)return false;
+        if(!box(stack))return materials.contains(stack.getItem())&&ItemStack.isSameItemSameComponents(stack,stack.getItem().getDefaultInstance());
+        var contents=stack.get(DataComponents.CONTAINER);
+        if(contents!=null)for(var inner:contents.nonEmptyItems())if(!materials.contains(inner.item().value())||!ItemStack.isSameItemSameComponents(inner.create(),inner.item().value().getDefaultInstance()))return false;
+        return true;
+    }
     public static List<Map<String,Object>> snapshot() {
         List<Map<String,Object>> rows=new ArrayList<>();var p=Minecraft.getInstance().player;
         if(p==null)return rows;

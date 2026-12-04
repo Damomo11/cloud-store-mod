@@ -7,6 +7,7 @@ import dev.cloudflight.ui.theme.HubTheme;
 import dev.cloudflight.ui.widget.HubButton;
 import dev.cloudflight.ui.widget.ModalDialog;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** An explicit reminder, never an automatic stock monitor or repeated group message. */
@@ -18,9 +19,15 @@ public final class RestockReminderModal implements ModalDialog {
     private boolean submitted;
     private HubShellScreen shell;
     private HubButton sendButton;
+    private final BiConsumer<String,Long> onSent;
+    private final Runnable back;
 
     public RestockReminderModal(HubWarehouse cloud, String itemId, String name, String itemKey, Long amount, String source) {
+        this(cloud,itemId,name,itemKey,amount,source,null,null);
+    }
+    public RestockReminderModal(HubWarehouse cloud,String itemId,String name,String itemKey,Long amount,String source,BiConsumer<String,Long> onSent,Runnable back) {
         this.cloud = cloud; this.itemId = itemId; this.name = name; this.itemKey = itemKey; this.source = source;
+        this.onSent=onSent;this.back=back;
         quantity = amount == null ? "" : amount.toString();
     }
     @Override public String title() { return "提醒补货 · " + name; }
@@ -35,17 +42,17 @@ public final class RestockReminderModal implements ModalDialog {
                 String raw = quantity.strip();
                 if (!raw.isEmpty() && !raw.matches("[0-9]+")) throw new IllegalArgumentException("数量请填写整数，或留空");
                 Long amount = raw.isEmpty() ? null : Long.valueOf(raw);
-                cloud.remindRestock(itemId, name, itemKey, amount, source, requestId);
+                cloud.remindRestock(itemId, name, itemKey, amount, source, requestId,()->{if(onSent!=null)onSent.accept(requestId,amount);});
                 submitted = true; error = ""; shell.rebuildPreservingFocus();
             } catch (RuntimeException problem) { error = FlightClient.message(problem); shell.rebuildPreservingFocus(); }
         });
         sendButton.active = !submitted && cloud.loggedIn() && !cloud.busy();
-        shell.button(submitted ? "关闭" : "取消", x + 14, y + h - 29, 60, 21, HubButton.Variant.GHOST, shell::closeModal);
+        shell.button(submitted ? "关闭" : "取消", x + 14, y + h - 29, 60, 21, HubButton.Variant.GHOST, ()->{if(back==null)shell.closeModal();else back.run();});
     }
     @Override public void tick() {
         if (!submitted) { if (sendButton != null) sendButton.active = cloud.loggedIn() && !cloud.busy(); return; }
         if (cloud.restockSent(requestId)) {
-            shell.showMessage("补货提醒已发送至 QQ 群 1036983671", false); shell.closeModal();
+            shell.showMessage("补货提醒已发送至 QQ 群 1036983671", false);if(back==null)shell.closeModal();else back.run();
         } else if (!cloud.busy()) {
             submitted = false; error = cloud.status(); shell.rebuildPreservingFocus();
         }

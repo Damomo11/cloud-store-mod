@@ -38,10 +38,8 @@ public final class GhastPrinter {
         }catch(ClassNotFoundException optional){}
         var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();
         try {
-            boolean enabled=BuildProjects.data().directPlacement(BuildProjects.scope());
-            if(enabled)
-                option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
-            continuous=enabled && fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
+            option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
+            continuous=fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
             if(continuous)bool(Configs.Print.EASY_PLACE_PROTOCOL,true);
             bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
             option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);

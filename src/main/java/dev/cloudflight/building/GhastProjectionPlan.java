@@ -34,6 +34,7 @@ public final class GhastProjectionPlan {
     private final List<Bounds> boxes, others;
     private final String transform;
     private final Map<BlockState,List<ItemStack>> costs = new IdentityHashMap<>();
+    private final Set<net.minecraft.world.item.Item> buildItems=new LinkedHashSet<>();
     private final NavigableMap<Integer,Map<ItemStackTemplate,Long>> layers = new TreeMap<>();
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets = new TreeMap<>();
     private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
@@ -67,6 +68,9 @@ public final class GhastProjectionPlan {
     }
 
     private String signature() {
+        return signature(placement);
+    }
+    private static String signature(SchematicPlacement placement) {
         var state = new StringBuilder().append(placement.getOrigin()).append(placement.getRotation()).append(placement.getMirror());
         placement.getEnabledRelativeSubRegionPlacements().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e ->
             state.append(e.getKey()).append(e.getValue().getPos()).append(e.getValue().getRotation()).append(e.getValue().getMirror()));
@@ -105,6 +109,8 @@ public final class GhastProjectionPlan {
         var wanted=projected.getBlockState(p);
         if (wanted.isAir()) return;
         targetCells++;
+        var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
+        for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
         if (matchesAt(p,wanted,actual)) return;
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
@@ -125,7 +131,6 @@ public final class GhastProjectionPlan {
         addTarget(p);
         if (wanted.getBlock() instanceof DoorBlock && wanted.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER) return;
         if (wanted.getBlock() instanceof BedBlock && wanted.getValue(BedBlock.PART)==BedPart.HEAD) return;
-        var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
@@ -219,11 +224,19 @@ public final class GhastProjectionPlan {
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
     public long unknown() { return unknown; }
     public long unknownCost() { return unknownCost; }
+    public long totalTargets(){return targetCells;}
+    public Set<net.minecraft.world.item.Item> buildItems(){return Collections.unmodifiableSet(buildItems);}
     public fi.dy.masa.litematica.world.WorldSchematic projectedWorld(){return projected;}
     public String fingerprint() { return placement.getSchematicFile()+"|"+transform; }
+    public static String fingerprint(SchematicPlacement placement){return placement.getSchematicFile()+"|"+signature(placement);}
     public boolean current() {
         return mc.level==world && DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement()==placement
-            && placement.isEnabled() && signature().equals(transform);
+            && placement.isEnabled() && placement.isRenderingEnabled() && DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(placement)
+            && placement.getEnabledRelativeSubRegionPlacements().values().stream().allMatch(p->p.isRenderingEnabled())
+            && fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_RENDERING.getBooleanValue()
+            && fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue()
+            && fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.getBooleanValue()
+            && preview==SchematicWorldHandler.getSchematicWorld() && signature().equals(transform);
     }
     public static boolean matches(BlockState wanted,BlockState actual) {
         return matches(wanted,actual,false);

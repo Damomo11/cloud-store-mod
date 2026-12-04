@@ -1,0 +1,35 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.GhastInventory;
+import java.util.*;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.*;
+import net.minecraft.world.item.component.ItemContainerContents;
+
+public final class BuildInventorySpaceTest {
+    private static void expect(ItemStack stack,Set<Item> materials,boolean first,boolean allowed,String message){if(GhastInventory.constructionSlot(stack,materials,first)!=allowed)throw new AssertionError(message);}
+    private static ItemStack box(List<ItemStack> contents){var stack=new ItemStack(Items.SHULKER_BOX);stack.set(DataComponents.CONTAINER,ItemContainerContents.fromItems(contents));return stack;}
+    public static void main(String[] args)throws Exception {
+        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();var materials=Set.of(Items.STONE,Items.SPRUCE_PLANKS);
+        // The headless 26.3 registry has no loaded item-component datapack. Bind only the vanilla
+        // stack limits used by this fixture; older runtimes bind their defaults during bootstrap.
+        for(var item:List.of(Items.STONE,Items.SPRUCE_PLANKS,Items.APPLE,Items.SHULKER_BOX)){
+            var holder=item.builtInRegistryHolder();try{
+                var bound=holder.getClass().getMethod("areComponentsBound");
+                if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE,item==Items.SHULKER_BOX?1:64).build());
+            }catch(NoSuchMethodException olderRuntime){}
+        }
+        expect(ItemStack.EMPTY,materials,true,true,"first start must accept empty slots");
+        expect(new ItemStack(Items.STONE,64),materials,true,false,"first start cannot count carried construction material as empty");
+        expect(new ItemStack(Items.STONE,64),materials,false,true,"resume should reuse carried material slots");
+        expect(new ItemStack(Items.APPLE,64),materials,false,false,"non-project item cannot count as construction capacity");
+        var custom=new ItemStack(Items.STONE);custom.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("protected"));expect(custom,materials,false,false,"named material cannot count as plain construction stock");
+        var full=box(Collections.nCopies(27,new ItemStack(Items.STONE,64)));expect(full,materials,true,false,"full material box is not empty on first start");expect(full,materials,false,true,"one box of project materials must count as a reusable slot");
+        expect(box(List.of(new ItemStack(Items.STONE),new ItemStack(Items.APPLE))),materials,false,false,"mixed box containing foreign items is protected");
+        expect(box(List.of(custom)),materials,false,false,"box of custom material is protected");
+        expect(box(List.of()),materials,false,true,"empty box can be reused after initial start");
+        System.out.println("Passed first-start empty capacity and resumed loose, boxed, mixed and custom material protection");
+    }
+}

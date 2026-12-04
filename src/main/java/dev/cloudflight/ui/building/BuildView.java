@@ -3,147 +3,92 @@ package dev.cloudflight.ui.building;
 import dev.cloudflight.FlightClient;
 import dev.cloudflight.building.*;
 import dev.cloudflight.compat.MinecraftCompat;
-import dev.cloudflight.ui.shell.HubShellScreen;
-import dev.cloudflight.ui.shell.HubView;
+import dev.cloudflight.ui.shell.*;
 import dev.cloudflight.ui.theme.HubTheme;
-import dev.cloudflight.ui.widget.HubButton;
-import java.util.ArrayList;
-import java.util.List;
+import dev.cloudflight.ui.widget.*;
+import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
-/** One building workflow inside the shared shell, with checks before starting and persistent stop details. */
+/** Project dashboard: select placement in creation, check, start, inspect or remove a saved building. */
 public final class BuildView implements HubView {
     private HubShellScreen shell;
     private int left,top,w,h,page,rows,scroll,lineCount,checkTicks;
-    private String draft="",message="",selectedId="";
+    private String message="",selectedId="";
     private boolean messageError;
     private List<BuildProjectData.Project> projects=List.of();
     private List<String> blockers=List.of();
     private HubButton start;
-    private HubButton button(String label,int x,int y,int width,HubButton.Variant style,Runnable action){
-        return shell.button(label,x,y,width,20,style,action);
-    }
-    private void message(String text,boolean error){message=text;messageError=error;}
-    private void failure(Exception error){message(FlightClient.message(error),true);scroll=0;}
+    private HubButton button(String label,int x,int y,int width,HubButton.Variant style,Runnable action){return shell.button(label,x,y,width,20,style,action);}
+    private void failure(Exception error){message=FlightClient.message(error);messageError=true;scroll=0;}
     private void refresh(){
         if(!BuildProjects.supported()){projects=List.of();return;}
-        projects=BuildProjects.list();var selected=BuildProjects.selected();String id=selected==null?"":selected.id();
-        if(!id.equals(selectedId))scroll=0;selectedId=id;
-        if(!BuildProjects.warning().isEmpty())message(BuildProjects.warning(),true);
-        updateChecks();
+        projects=BuildProjects.list();var p=BuildProjects.selected();String id=p==null?"":p.id();if(!id.equals(selectedId))scroll=0;selectedId=id;
+        if(!BuildProjects.warning().isEmpty()){message=BuildProjects.warning();messageError=true;}
+        if(p!=null)BuildProjects.requestHistory(p.id());updateChecks();
     }
     private void updateChecks(){
-        try{blockers=BuildProjects.blockers();}catch(RuntimeException error){blockers=List.of(FlightClient.message(error));}
-        if(start!=null){start.active=blockers.isEmpty();start.tooltip(blockers.isEmpty()?"恢复保存的投影位置，核对现场和原订单后继续。":String.join("\n",blockers));}
+        try{blockers=BuildProjects.blockers();}catch(RuntimeException e){blockers=List.of(FlightClient.message(e));}
+        if(start!=null){var job=BuildProjects.checking();boolean checking=job!=null&&!job.done()&&job.projectId().equals(selectedId);start.active=blockers.isEmpty()&&!checking;start.tooltip(checking?"正在检测，请等待结果或关闭检测取消":blockers.isEmpty()?"自动恢复工程投影，采用当前合格乐魂，核对原单与现场后开始":String.join("\n",blockers));}
     }
-    private void resume(){
-        try{BuildProjects.resumeSelected();message("",false);}catch(Exception e){failure(e);updateChecks();}
-    }
+    private void resume(){try{BuildProjects.resumeSelected();message="";messageError=false;}catch(Exception e){failure(e);updateChecks();}}
     @Override public void init(HubShellScreen shell,int x,int y,int width,int height){
-        this.shell=shell;left=x;top=y;w=width;h=height;start=null;refresh();
-        if(!BuildProjects.supported())return;
-        var name=new EditBox(shell.fontRenderer(),left+12,top+15,Math.max(80,w-118),20,Component.literal("建筑名称"));
-        name.setMaxLength(48);name.setHint(Component.literal("建筑名称（可留空）· 使用选中的投影"));name.setValue(draft);name.setResponder(text->draft=text);shell.widget(name);
-        button("创建建筑",left+w-98,top+15,86,HubButton.Variant.PRIMARY,()->{
-            try{BuildProjects.create(draft);draft="";message("建筑已创建，请查看开工检查后开始",false);page=0;shell.rebuildPreservingFocus();}catch(Exception e){failure(e);}
-        }).tooltip("先在 Litematica 中选中并启用投影。工程会保存投影位置、变换和源文件，继续时自动恢复。");
+        this.shell=shell;left=x;top=y;w=width;h=height;start=null;refresh();if(!BuildProjects.supported())return;
+        button("创建建筑",left+12,top+15,90,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal())).tooltip("从当前已放置的投影中选择一个，再到下一页命名");
+        var materials=button("原料查询",left+108,top+15,88,HubButton.Variant.SECONDARY,()->{try{if(!BuildProjects.materialBusy())BuildProjects.beginCheck();shell.openModal(new BuildMaterialsModal(selectedId));}catch(Exception e){failure(e);}});materials.active=!selectedId.isEmpty();
+        var logs=button("建筑日志",left+202,top+15,70,HubButton.Variant.GHOST,()->shell.openModal(new BuildInfoModal(selectedId,BuildInfoModal.Mode.LOG)));logs.active=!selectedId.isEmpty();
         int listW=Math.min(220,Math.max(120,w/3));rows=Math.max(1,(h-93)/35);page=Math.clamp(page,0,Math.max(0,(projects.size()-1)/rows));
-        for(int i=0;i<rows && page*rows+i<projects.size();i++){
-            var project=projects.get(page*rows+i);
-            button(project.name(),left+12,top+56+i*35,listW-8,project.id().equals(selectedId)?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->{
-                try{BuildProjects.select(project.id());message("",false);scroll=0;shell.rebuildPreservingFocus();}catch(Exception e){failure(e);}
-            }).tooltip(project.status()+"\n"+project.dimension()+(project.unresolvedOrder()?"\n原取货单待核对":""));
+        for(int i=0;i<rows&&page*rows+i<projects.size();i++){
+            var p=projects.get(page*rows+i);button(p.name(),left+12,top+56+i*35,listW-8,p.id().equals(selectedId)?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->{
+                try{BuildProjects.select(p.id());message="";messageError=false;shell.rebuildPreservingFocus();}catch(Exception e){failure(e);}
+            }).tooltip(p.status()+(p.unresolvedOrder()?"\n原取货单待核对":""));
         }
-        if(projects.size()>rows){
-            var previous=button("上一页",left+12,top+h-29,64,HubButton.Variant.GHOST,()->{page--;shell.rebuildPreservingFocus();});previous.active=page>0;
-            var next=button("下一页",left+80,top+h-29,64,HubButton.Variant.GHOST,()->{page++;shell.rebuildPreservingFocus();});next.active=(page+1)*rows<projects.size();
-        }
-        var selected=BuildProjects.selected();
-        if(selected!=null){
-            int dx=left+listW+23,available=w-listW-45,bindW=Math.min(88,available/2),resumeW=Math.min(180,available-bindW-6);
-            boolean continuous=BuildProjects.data().directPlacement(BuildProjects.scope());
-            button("连续打印："+(continuous?"开":"关"),dx,top+h-60,Math.max(54,available-88),HubButton.Variant.SECONDARY,()->{
-                try{BuildProjects.directPlacement(!continuous);message("",false);shell.rebuildPreservingFocus();}catch(Exception e){failure(e);}
-            }).tooltip("服务器支持完整状态打印时开启，可边移动边打印。只在确需修正时停靠，补货始终原地站在乐魂背顶。");
-            button("复制诊断",dx+available-82,top+h-60,82,HubButton.Variant.SECONDARY,()->{
-                try{shell.setClipboard(BuildProjects.diagnostics());message("已复制工程、检查项、中断原因和原单信息，可直接反馈",false);}catch(Exception e){failure(e);}
-            }).tooltip("只复制到本机剪贴板，不发送消息。包含具体原因、现场、版本与未结订单，不包含登录凭证。");
-            String label=selected.phase().equals("ready")?"开始建造":selected.phase().equals("complete")?"复核建筑":selected.unresolvedOrder()?"核对并继续":"继续建造";
-            start=button(label,dx,top+h-33,resumeW,HubButton.Variant.PRIMARY,this::resume);
-            var bind=button("更换乐魂",dx+resumeW+6,top+h-33,bindW,HubButton.Variant.SECONDARY,()->{
-                try{BuildProjects.bindCurrentMount(selected.id());message("已绑定当前乐魂，可继续建造",false);shell.rebuildPreservingFocus();}catch(Exception e){failure(e);}
-            });
-            bind.active=!selected.unresolvedOrder();
-            bind.tooltip(selected.unresolvedOrder()?"原单尚未结清，必须先回原乐魂核对，暂不能更换。":"坐进新的合格驾驶位后绑定；建筑进度与施工记录会保留。");
-            updateChecks();
-        }
+        if(projects.size()>rows){int pager=(listW-20)/2;var previous=button("上一页",left+12,top+h-29,pager,HubButton.Variant.GHOST,()->{page--;shell.rebuildPreservingFocus();});previous.active=page>0;var next=button("下一页",left+18+pager,top+h-29,pager,HubButton.Variant.GHOST,()->{page++;shell.rebuildPreservingFocus();});next.active=(page+1)*rows<projects.size();}
+        var p=BuildProjects.selected();if(p==null)return;
+        int dx=left+listW+23,available=w-listW-45,half=(available-6)/2;
+        button("检测开工",dx,top+h-60,half,HubButton.Variant.SECONDARY,()->{
+            try{BuildProjects.beginCheck();shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.CHECK));}catch(Exception e){failure(e);}
+        }).tooltip("检测绑定投影、当前乐魂、附魔、27格建材空间、生命与食物、云仓及材料；不取货、不合成");
+        button("详细信息",dx+half+6,top+h-60,available-half-6,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS))).tooltip("累计与分环节耗时、完整检测结果、建筑日志和日志包导出");
+        String label=p.phase().equals("ready")?"开始建造":p.phase().equals("complete")?"复核建筑":p.unresolvedOrder()?"核对并继续":"继续建造";
+        start=button(label,dx,top+h-33,available-60,HubButton.Variant.PRIMARY,this::resume);
+        var delete=button("删除",dx+available-54,top+h-33,54,HubButton.Variant.DANGER,()->confirmDelete(p));delete.active=!p.unresolvedOrder()&&!BuildProjects.materialPending(p.id())&&!BuildProjects.materialBusy();delete.tooltip(p.unresolvedOrder()||BuildProjects.materialPending(p.id())?"原订单未结清，先核对才能删除":"移出建筑列表；建筑、投影与历史日志保留");updateChecks();
     }
-    @Override public void tick(){
-        if(!BuildProjects.supported())return;
-        if(GhastBuilder.active()){MinecraftCompat.setScreen(Minecraft.getInstance(),null);return;}
-        if(++checkTicks%10==0)updateChecks();
-    }
-    private int visibleLines(){return Math.max(1,(h-145)/13);}
+    private void confirmDelete(BuildProjectData.Project project){shell.openModal(new ModalDialog(){
+        private String error="";
+        public String title(){return "删除建筑工程";}public int preferredWidth(){return 380;}public int preferredHeight(){return 190;}
+        public void init(HubShellScreen host,int x,int y,int width,int height){
+            int half=(width-30)/2;host.button("取消",x+10,y+height-28,half,20,HubButton.Variant.GHOST,host::closeModal);
+            host.button("删除工程",x+20+half,y+height-28,half,20,HubButton.Variant.DANGER,()->{try{BuildProjects.delete(project.id());host.closeModal();host.showMessage("工程已移出列表，建筑和历史日志已保留",false);}catch(Exception e){error=FlightClient.message(e);}});
+        }
+        public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int width,int height){int at=y+8;String text="删除“"+project.name()+"”？\n仅移出工程列表，保留现场建筑、投影、历史施工日志与工程归档。\n"+error;for(var line:Minecraft.getInstance().font.split(Component.literal(text),width-24)){if(at>y+height-43)break;g.text(Minecraft.getInstance().font,line,x+12,at,error.isEmpty()?HubTheme.TEXT:HubTheme.WARN);at+=13;}}
+    });}
+    @Override public void tick(){if(!BuildProjects.supported())return;if(GhastBuilder.active()){MinecraftCompat.setScreen(Minecraft.getInstance(),null);return;}if(++checkTicks%10==0)updateChecks();}
+    private int visibleLines(){return Math.max(1,(h-127)/13);}
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float delta,int x,int y,int width,int height){
-        var font=shell.fontRenderer();
-        if(!BuildProjects.supported()){
-            int yLine=top+22;
-            for(var line:font.split(Component.literal(dev.cloudflight.compat.PrinterCapabilities.unavailableReason()),Math.max(30,w-30))){g.text(font,line,left+15,yLine,HubTheme.WARN);yLine+=13;}
-            return;
-        }
-        int listW=Math.min(220,Math.max(120,w/3)),dx=left+listW+23,dw=w-listW-38;
-        g.fill(left+listW+10,top+48,left+listW+11,top+h-11,HubTheme.BORDER);
-        var p=BuildProjects.selected();var lines=new ArrayList<String>();
-        if(!message.isEmpty())lines.add((messageError?"操作未完成 · ":"")+message);
-        if(p==null){
-            lines.add("1. 在 Litematica 中摆好并选中投影。");lines.add("2. 创建建筑，查看开工检查。");
-            lines.add("3. 坐进合格乐魂驾驶位后开始。");
-        }else{
-            lines.add(p.name());
-            var stop=BuildProjects.data().interruption(p.id());
-            if(stop!=null){
-                lines.add(stop.advice().title()+" · "+BuildFeedback.phaseName(stop.phase())+" · Y"+stop.layer());
-                lines.add("原因 · "+stop.reason());lines.add("当时正在 · "+stop.step());lines.add("下一步 · "+stop.advice().next());
-                for(var cleanup:stop.cleanupFailures())lines.add("停止操作待核对 · "+cleanup);
-            }
-            lines.add("状态 · "+p.status());
-            if(p.unresolvedOrder())lines.add("原取货单待核对；继续时先对账，不会直接重下单。");
-            lines.add(blockers.isEmpty()?"开工检查已通过；开始时会复核投影文件与现场。":"开工前需处理 · "+blockers.getFirst());
-            String dimension=switch(p.dimension()){case "minecraft:overworld"->"主世界";case "minecraft:the_nether"->"下界";case "minecraft:the_end"->"末地";default->p.dimension();};
-            lines.add("位置 · "+dimension+" "+(p.placement().has("origin")?p.placement().get("origin").toString():""));
-            boolean unknown=p.phase().equals("ready") || p.phase().equals("scan") || p.phase().equals("paused") && stop!=null && (stop.phase().equals("scan") || stop.phase().equals("start"));
+        var font=shell.fontRenderer();if(!BuildProjects.supported()){int at=top+22;for(var line:font.split(Component.literal(dev.cloudflight.compat.PrinterCapabilities.unavailableReason()),w-30)){g.text(font,line,left+15,at,HubTheme.WARN);at+=13;}return;}
+        int listW=Math.min(220,Math.max(120,w/3)),dx=left+listW+23,dw=w-listW-38;g.fill(left+listW+10,top+48,left+listW+11,top+h-11,HubTheme.BORDER);
+        var lines=new ArrayList<String>();var p=BuildProjects.selected();if(!message.isEmpty())lines.add((messageError?"操作未完成 · ":"")+message);
+        if(p==null){lines.add("点击创建建筑，从已放置的投影中选择一个，再命名。");lines.add("工程保存投影绑定，开工时自动恢复显示与位置。");}
+        else{
+            var stats=BuildProjects.data().metrics(p.id());lines.add(p.name());lines.add("累计施工时间 · "+(stats.isEmpty()?"正在汇总…":BuildProjectHistory.duration(BuildProjects.metric(stats,"activeMillis"))));lines.add("状态 · "+p.status());
+            var stop=BuildProjects.data().interruption(p.id());if(stop!=null){lines.add("中断 · "+BuildFeedback.phaseName(stop.phase())+" · "+stop.reason());lines.add("下一步 · "+stop.advice().next());}
+            lines.add("绑定投影 · "+p.placement().get("name"));lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
+            boolean unknown=p.phase().equals("ready")||p.phase().equals("scan")||p.phase().equals("paused")&&stop!=null&&Set.of("start","scan").contains(stop.phase());
             lines.add("施工层 · "+(unknown?"待核算":"Y"+p.layer())+" · 待建 "+(unknown?"待核算":p.remaining()+" 格"));
-            lines.add("最近运行确认 · "+p.confirmed()+" 格 · 施工记录 "+p.journals().size()+" 次");
+            var check=BuildProjects.data().check(p.id());if(check.has("summary"))lines.add("上次检测 · "+check.get("summary").getAsString());
+            if(p.unresolvedOrder())lines.add("原取货单待核对，请回原乐魂背顶继续。");
+            for(String blocker:blockers)lines.add("开工前需处理 · "+blocker);
+            lines.add("首次开工预留27个空格；恢复时已有本工程建材也计入。");lines.add("Esc 暂停 · "+BuildInput.resumeLabel()+" 恢复所选建筑");
         }
-        for(String blocker:blockers)lines.add("未通过 · "+blocker);
-        lines.add("开工后锁定手动操作；Esc 暂停，"+BuildInput.resumeLabel()+" 恢复所选建筑。");
-        lines.add("补货自动原地站上乐魂背顶；不要移动坐骑或更换绑定。");
-        var wrapped=new ArrayList<net.minecraft.util.FormattedCharSequence>();
-        for(String line:lines)wrapped.addAll(font.split(Component.literal(line),Math.max(30,dw)));
-        lineCount=wrapped.size();scroll=Math.clamp(scroll,0,Math.max(0,lineCount-visibleLines()));
-        int lineY=top+58;
-        for(int i=scroll;i<Math.min(lineCount,scroll+visibleLines());i++){g.text(font,wrapped.get(i),dx,lineY,HubTheme.TEXT);lineY+=13;}
-        if(lineCount>visibleLines())HubTheme.text(g,font,"滚轮查看详情 · "+(scroll+1)+"/"+lineCount,dx,top+h-78,dw,HubTheme.MUTED);
+        var wrapped=new ArrayList<net.minecraft.util.FormattedCharSequence>();for(String line:lines)wrapped.addAll(font.split(Component.literal(line),Math.max(30,dw)));lineCount=wrapped.size();scroll=Math.clamp(scroll,0,Math.max(0,lineCount-visibleLines()));int at=top+58;
+        for(int i=scroll;i<Math.min(lineCount,scroll+visibleLines());i++){g.text(font,wrapped.get(i),dx,at,HubTheme.TEXT);at+=13;}
+        if(lineCount>visibleLines())HubTheme.text(g,font,"滚轮查看 · "+(scroll+1)+"/"+lineCount,dx,top+h-78,dw,HubTheme.MUTED);
     }
-    @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){
-        int listW=Math.min(220,Math.max(120,w/3));
-        if(mx<left+listW+12 || mx>left+w || my<top+48 || my>top+h-72 || lineCount<=visibleLines())return false;
-        scroll=Math.clamp(scroll-(int)Math.signum(vertical)*3,0,Math.max(0,lineCount-visibleLines()));return true;
-    }
-    @Override public boolean keyPressed(KeyEvent event){
-        if(BuildProjects.supported() && BuildInput.resumeKey()!=null && BuildInput.resumeKey().matches(event)){
-            resume();return true;
-        }
-        return false;
-    }
-    @Override public String statusText(){
-        if(!message.isEmpty())return message;
-        if(!blockers.isEmpty())return "开工前需处理 · "+blockers.getFirst();
-        return "摆好投影 → 创建建筑 → 开始建造；Esc 暂停，"+BuildInput.resumeLabel()+" 恢复";
-    }
+    @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){int listW=Math.min(220,Math.max(120,w/3));if(mx<left+listW+12||my<top+48||my>top+h-72||lineCount<=visibleLines())return false;scroll=Math.clamp(scroll-(int)Math.signum(vertical)*3,0,Math.max(0,lineCount-visibleLines()));return true;}
+    @Override public boolean keyPressed(KeyEvent event){if(BuildProjects.supported()&&BuildInput.resumeKey()!=null&&BuildInput.resumeKey().matches(event)){resume();return true;}return false;}
+    @Override public String statusText(){if(!message.isEmpty())return message;if(!blockers.isEmpty())return blockers.getFirst();return "选择投影创建建筑 → 检测开工 → 开始；详细信息中查看或导出建筑日志";}
     @Override public boolean statusError(){return !message.isEmpty()?messageError:!blockers.isEmpty();}
 }
