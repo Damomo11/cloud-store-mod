@@ -201,6 +201,7 @@ public final class GhastBuilder {
         // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
         if(!MC.isSameThread())return run.printerPermitted;
         if(!(run.phase.equals("print") || run.continuous && run.phase.equals("cruise")) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
+        if(run.continuous && run.phase.equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.workY))return false;
         var equipment=GhastEquipment.read(MC.player);
         return MinecraftCompat.screen(MC)==null
             && !run.inventory.active() && run.plan.current() && run.mountId.equals(equipment.mount())
@@ -644,6 +645,10 @@ public final class GhastBuilder {
             if(System.currentTimeMillis()-lastPlace<300){flight.coast();return;}
             printer.pause();flight.coast();transition("choose","本层已确认完成，继续上一层");return;
         }
+        if(!GhastFlight.printHeight(mount().getY(),workY)) {
+            if(flight.glide(mount(),.25))nextStop();
+            return;
+        }
         var previousGoal=flight.goal();
         if(raiseForPlacement(equipment)){cruiseGoal=previousGoal;resumeCruise=true;return;}
         double reach=MC.player.blockInteractionRange()-.25;var eye=MC.player.getEyePosition();
@@ -652,7 +657,10 @@ public final class GhastBuilder {
         var loose=GhastInventory.counts(false);
         for(var e:local) {
             var actual=MC.level.getBlockState(e.getKey());
-            if(!actual.isAir() && !actual.canBeReplaced()){settle("print","需要修正已有方块",null);return;}
+            if(!actual.isAir() && !actual.canBeReplaced()) {
+                recordLocal("continuous_state_repair",Map.of("position",e.getKey().toShortString(),"wanted",e.getValue().toString(),"actual",actual.toString()));
+                settle("print","需要修正已有方块",null);return;
+            }
             var item=MaterialCache.getInstance().getRequiredBuildItemForState(e.getValue());
             if(!item.isEmpty() && loose.getOrDefault(item.getItem(),0L)==0) {
                 boolean boxed=GhastInventory.counts(true).getOrDefault(item.getItem(),0L)>0;

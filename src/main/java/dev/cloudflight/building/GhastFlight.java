@@ -42,6 +42,7 @@ public final class GhastFlight {
         return move(mount,false,Double.POSITIVE_INFINITY);
     }
     public boolean glide(HappyGhast mount,double speedLimit){return move(mount,true,speedLimit);}
+    public static boolean printHeight(double actual,double planned){return actual>=planned-.1;}
     public static boolean passed(Vec3 from,Vec3 to,Vec3 point,double radius) {
         Vec3 step=to.subtract(from);double length=step.lengthSqr();
         double t=length<1e-12?0:Math.clamp(point.subtract(from).dot(step)/length,0,1);

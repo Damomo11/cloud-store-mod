@@ -53,11 +53,11 @@ public final class BuildInput {
         catch(Exception error){FlightClient.instance().notifyUser("无法恢复建筑 · "+FlightClient.message(error));}
     }
     private static void render(GuiGraphicsExtractor g){
-        var mc=Minecraft.getInstance();if(mc.player==null || mc.level==null)return;
-        var project=locked()?BuildProjects.running():BuildProjects.selected();
-        if(project==null || !project.scope().equals(BuildProjects.scope()) || (!locked() && !project.phase().equals("paused")))return;
-        String title=(locked()?"自动搭建 · ":"已暂停 · ")+project.name();
-        String hint=(locked()?"Esc 退出自动搭建  ·  ":"")+resumeLabel()+" 恢复所选建筑";
+        var mc=Minecraft.getInstance();if(mc.player==null || mc.level==null || !locked() || MinecraftCompat.screen(mc)!=null)return;
+        var project=BuildProjects.running();
+        if(project==null || !project.scope().equals(BuildProjects.scope()))return;
+        String title="自动搭建 · "+project.name();
+        String hint="Esc 退出自动搭建  ·  "+resumeLabel()+" 恢复所选建筑";
         var content=new java.util.ArrayList<String>();content.add(title);
         if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());
@@ -66,6 +66,6 @@ public final class BuildInput {
         int w=Math.min(g.guiWidth()-16,Math.min(310,longest+12));if(w<70)return;
         var lines=mc.font.split(net.minecraft.network.chat.Component.literal(String.join("\n",content)),w-12);
         g.fill(8,8,8+w,18+lines.size()*10,0xED111D2C);
-        for(int i=0;i<lines.size();i++)g.text(mc.font,lines.get(i),14,13+i*10,locked()?0xFF72DDC3:0xFFFFBD86);
+        for(int i=0;i<lines.size();i++)g.text(mc.font,lines.get(i),14,13+i*10,0xFF72DDC3);
     }
 }

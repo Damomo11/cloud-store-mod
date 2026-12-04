@@ -13,6 +13,8 @@ public final class GhastFlightTest {
         return new Vec3(localX*Math.cos(angle)-localZ*Math.sin(angle),0,localZ*Math.cos(angle)+localX*Math.sin(angle)).scale(.0310907);
     }
     public static void main(String[] args) {
+        check(!GhastFlight.printHeight(84.68,85.8),"printer must remain gated while rising through the new layer");
+        check(GhastFlight.printHeight(85.75,85.8),"printing should resume as the safe work plane is reached, before full-stop arrival");
         check(GhastFlight.passed(Vec3.ZERO,new Vec3(2,0,0),new Vec3(1,.1,0),.2),"a traversed waypoint must not require stopping exactly on it");
         check(!GhastFlight.passed(Vec3.ZERO,new Vec3(2,0,0),new Vec3(1,.3,0),.2),"a route point outside the swept radius must remain pending");
         check(GhastFlight.steering(new Vec3(1,0,0),new Vec3(.2,0,0),false).equals(Vec3.ZERO),"stationary braking must coast rather than turn the camera backwards");
