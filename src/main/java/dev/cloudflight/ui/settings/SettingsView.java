@@ -11,6 +11,7 @@ import dev.cloudflight.ui.shell.HubView;
 import dev.cloudflight.ui.theme.HubTheme;
 import dev.cloudflight.ui.widget.HubButton;
 import dev.cloudflight.ui.widget.ToggleSwitch;
+import dev.cloudflight.ui.widget.UpdateHistoryList;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -34,8 +35,9 @@ public final class SettingsView implements HubView {
     private String cloudEndpoint = "", cloudBot = "";
     private boolean cloudLoaded = false;
 
-    private int historyIndex;
-    private HubButton checkUpdateButton, downloadUpdateButton, newerHistoryButton, olderHistoryButton;
+    private final UpdateHistoryScroll historyScroll=new UpdateHistoryScroll();
+    private UpdateHistoryList historyList;
+    private HubButton checkUpdateButton, downloadUpdateButton;
 
     // Keybind capture state
     private KeyMapping bindingTarget;
@@ -270,23 +272,15 @@ public final class SettingsView implements HubView {
             try { updater.download(); shell.showMessage("开始下载更新包…", false); }
             catch (Exception error) { shell.showMessage(FlightClient.message(error), true); }
         });
-        newerHistoryButton = shell.button("较新版本", x + w - 160, y + 100, 72, 20, HubButton.Variant.GHOST, () -> {
-            historyIndex = Math.max(0, historyIndex - 1); shell.rebuildPreservingFocus();
-        });
-        olderHistoryButton = shell.button("更早版本", x + w - 84, y + 100, 72, 20, HubButton.Variant.GHOST, () -> {
-            historyIndex = Math.min(Math.max(0, updater.history().size() - 1), historyIndex + 1); shell.rebuildPreservingFocus();
-        });
+        historyList=h>146?shell.widget(new UpdateHistoryList(x+12,y+124,w-24,h-134,shell.fontRenderer(),updater::history,historyScroll)):null;
         updateVersionButtons();
     }
 
     private void updateVersionButtons() {
         HubUpdater updater = app.updater();
-        historyIndex = Math.min(historyIndex, Math.max(0, updater.history().size() - 1));
         if (checkUpdateButton == null) return;
         checkUpdateButton.active = !updater.busy() && !updater.hasPendingUpdate();
         downloadUpdateButton.active = !updater.busy() && !updater.latestVersion().isEmpty() && !updater.hasPendingUpdate();
-        newerHistoryButton.active = historyIndex > 0;
-        olderHistoryButton.active = historyIndex + 1 < updater.history().size();
     }
 
     @Override
@@ -374,28 +368,12 @@ public final class SettingsView implements HubView {
         HubTheme.card(g, font, x, y, w, h, "版本与自动更新", "当前版本 v" + updater.current());
         HubTheme.text(g, font, updater.status(), x + 12, y + 28, w - 24, HubTheme.ACCENT);
         HubTheme.text(g, font, "GitHub Releases 更新源 · 启动时及每 1 分钟自动检查", x + 12, y + 46, w - 24, HubTheme.MUTED);
-        HubTheme.text(g, font, "版本更新记录", x + 12, y + 105, Math.max(60, w - 184), HubTheme.TEXT);
-        int boxY = y + 128;
-        int boxH = Math.max(32, y + h - 10 - boxY);
-        HubTheme.panel(g, x + 12, boxY, w - 24, boxH, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
-        var records = updater.history();
-        if (records.isEmpty()) {
-            HubTheme.text(g, font, "正在获取版本更新记录", x + 20, boxY + 10, w - 40, HubTheme.MUTED);
-            return;
-        }
-        HubUpdater.UpdateRecord record = records.get(Math.min(historyIndex, records.size() - 1));
-        HubTheme.text(g, font, "v" + record.version() + " · " + record.date(), x + 20, boxY + 9, w - 40, HubTheme.ACCENT);
-        int lineY = boxY + 27;
-        for (String line : record.notes().split("\n")) {
-            String remaining = line;
-            while (!remaining.isEmpty() && lineY + 10 <= boxY + boxH - 4) {
-                String part = font.plainSubstrByWidth(remaining, Math.max(20, w - 40));
-                if (part.isEmpty()) break;
-                HubTheme.text(g, font, part, x + 20, lineY, w - 40, HubTheme.TEXT);
-                remaining = remaining.substring(part.length());
-                lineY += 13;
-            }
-        }
+        HubTheme.text(g,font,"版本更新记录 · 已显示 "+historyScroll.shown(updater.history().size())+" / "+updater.history().size()+" 个",x+12,y+105,w-24,HubTheme.TEXT);
+        if(historyList==null)HubTheme.text(g,font,"放大窗口后可滚动查看更新记录",x+12,y+124,w-24,HubTheme.MUTED);
+    }
+
+    @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){
+        return state.settingsTab==HubSessionState.SettingsSubTab.UPDATES&&historyList!=null&&historyList.mouseScrolled(mx,my,horizontal,vertical);
     }
 
     @Override

@@ -1,0 +1,3 @@
+package net.minecraft.client.gui;
+import java.util.*;import net.minecraft.network.chat.*;import net.minecraft.util.FormattedCharSequence;
+public final class Font {public final List<String> requests=new ArrayList<>();public List<FormattedCharSequence> split(Component text,int width){String value=text.getString();requests.add(value);var lines=new ArrayList<FormattedCharSequence>();for(String paragraph:value.split("\n",-1)){if(paragraph.isEmpty())paragraph=" ";for(int start=0;start<paragraph.length();start+=width)lines.add(FormattedCharSequence.forward(paragraph.substring(start,Math.min(paragraph.length(),start+width)),Style.EMPTY));}return lines;}}
