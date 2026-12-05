@@ -47,7 +47,8 @@ public final class BuildView implements HubView {
 
     @Override public void init(HubShellScreen shell,int x,int y,int width,int height){
         this.shell=shell;left=x;top=y;w=width;h=height;start=null;refresh();if(!BuildProjects.supported())return;
-        button("创建建筑",left+12,top+15,90,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal())).tooltip("从当前已放置的投影中选择一个，再到下一页命名");
+        button("创建建筑",left+12,top+15,90,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildCreateModal())).tooltip("从当前已放置的投影中选择一个，再到下一页命名");
+        start=button("开始建造",left+114,top+15,Math.max(40,Math.min(260,w-220)),HubButton.Variant.PRIMARY,this::resume);updateChecks();
         button("云端档案",left+w-94,top+15,82,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildRecordsModal())).tooltip("每日贡献、累计施工、建筑纪念与完整云端档案导出");
         int listW=Math.min(220,Math.max(120,w/3));rows=Math.max(1,(h-93)/35);page=Math.clamp(page,0,Math.max(0,(projects.size()-1)/rows));
         for(int i=0;i<rows&&page*rows+i<projects.size();i++){
@@ -58,14 +59,13 @@ public final class BuildView implements HubView {
         if(projects.size()>rows){int pager=(listW-20)/2;var previous=button("上一页",left+12,top+h-29,pager,HubButton.Variant.GHOST,()->{page--;shell.rebuildPreservingFocus();});previous.active=page>0;var next=button("下一页",left+18+pager,top+h-29,pager,HubButton.Variant.GHOST,()->{page++;shell.rebuildPreservingFocus();});next.active=(page+1)*rows<projects.size();}
         var p=BuildProjects.selected();if(p==null)return;
         int dx=left+listW+23,available=w-listW-45,unit=(available-12)/3;
-        button("检测条件",dx,top+h-60,unit,HubButton.Variant.SECONDARY,()->{
+        button("检测清单",dx,top+h-33,unit,HubButton.Variant.SECONDARY,()->{
             try{var job=BuildProjects.checking();if(job==null||job.done())BuildProjects.beginCheck();shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.CHECK));}catch(Exception e){failure(e);}
         }).tooltip("只读检测，不取货、不合成、不放方块；结果显示下一步");
-        button("原料与合成",dx+unit+6,top+h-60,unit,HubButton.Variant.SECONDARY,()->{
+        button("原料与合成",dx+unit+6,top+h-33,unit,HubButton.Variant.SECONDARY,()->{
             try{if(BuildProjects.materialRows(p.id()).isEmpty()&&!BuildProjects.materialBusy()&&(BuildProjects.checking()==null||BuildProjects.checking().done()))BuildProjects.beginCheck();shell.openModal(new BuildMaterialsModal(p.id()));}catch(Exception e){failure(e);}
         });
-        button("详情与日志",dx+2*(unit+6),top+h-60,available-2*(unit+6),HubButton.Variant.GHOST,()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS))).tooltip("施工统计、分环节耗时、异常日志、导出与删除工程");
-        start=button("检测开工条件",dx,top+h-33,available,HubButton.Variant.PRIMARY,this::resume);updateChecks();
+        button("详情与日志",dx+2*(unit+6),top+h-33,available-2*(unit+6),HubButton.Variant.GHOST,()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS))).tooltip("施工统计、分环节耗时、异常日志、导出与删除工程");
     }
 
     public static void confirmDelete(HubShellScreen shell,BuildProjectData.Project project){shell.openModal(new ModalDialog(){
@@ -78,12 +78,12 @@ public final class BuildView implements HubView {
         public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int width,int height){int at=y+8;String text="删除“"+project.name()+"”？\n仅移出工程列表，保留现场建筑、投影、历史施工日志与工程归档。\n"+error;for(var line:Minecraft.getInstance().font.split(Component.literal(text),width-24)){if(at>y+height-43)break;g.text(Minecraft.getInstance().font,line,x+12,at,error.isEmpty()?HubTheme.TEXT:HubTheme.WARN);at+=13;}}
     });}
     @Override public void tick(){if(!BuildProjects.supported())return;if(GhastBuilder.active()){MinecraftCompat.setScreen(Minecraft.getInstance(),null);return;}if(++checkTicks%10==0)updateChecks();}
-    private int visibleLines(){return Math.max(1,(h-127)/13);}
+    private int visibleLines(){return Math.max(1,(h-102)/13);}
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float delta,int x,int y,int width,int height){
         var font=shell.fontRenderer();if(!BuildProjects.supported()){int at=top+22;for(var line:font.split(Component.literal(dev.cloudflight.compat.PrinterCapabilities.unavailableReason()),w-30)){g.text(font,line,left+15,at,HubTheme.WARN);at+=13;}return;}
         int listW=Math.min(220,Math.max(120,w/3)),dx=left+listW+23,dw=w-listW-38;g.fill(left+listW+10,top+48,left+listW+11,top+h-11,HubTheme.BORDER);
         var lines=new ArrayList<String>();var p=BuildProjects.selected();if(!message.isEmpty())lines.add((messageError?"操作未完成 · ":"")+message);
-        if(p==null){lines.add("点击创建建筑，从已放置的投影中选择一个，再命名。");lines.add("工程保存投影绑定，开工时自动恢复显示与位置。");}
+        if(p==null){lines.add("点击顶部“开始建造 · 选投影”，选择投影并命名。");lines.add("创建后进入逐项检测清单，通过后再确认开工。");lines.add("工程保存投影绑定，开工时自动恢复显示与位置。");}
         else{
             var stats=BuildProjects.data().metrics(p.id());lines.add(p.name());lines.add("下一步 · "+BuildProjects.workflow().hint());lines.add("累计施工时间 · "+(stats.isEmpty()?"正在汇总…":BuildProjectHistory.duration(BuildProjects.metric(stats,"activeMillis"))));lines.add("状态 · "+p.status());
             lines.add(FlightClient.instance().records().status());
@@ -98,9 +98,9 @@ public final class BuildView implements HubView {
         }
         var wrapped=new ArrayList<net.minecraft.util.FormattedCharSequence>();for(String line:lines)wrapped.addAll(font.split(Component.literal(line),Math.max(30,dw)));lineCount=wrapped.size();scroll=Math.clamp(scroll,0,Math.max(0,lineCount-visibleLines()));int at=top+58;
         for(int i=scroll;i<Math.min(lineCount,scroll+visibleLines());i++){g.text(font,wrapped.get(i),dx,at,HubTheme.TEXT);at+=13;}
-        if(lineCount>visibleLines())HubTheme.text(g,font,"滚轮查看 · "+(scroll+1)+"/"+lineCount,dx,top+h-78,dw,HubTheme.MUTED);
+        if(lineCount>visibleLines())HubTheme.text(g,font,"滚轮查看 · "+(scroll+1)+"/"+lineCount,dx,top+h-51,dw,HubTheme.MUTED);
     }
-    @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){int listW=Math.min(220,Math.max(120,w/3));if(mx<left+listW+12||my<top+48||my>top+h-72||lineCount<=visibleLines())return false;scroll=Math.clamp(scroll-(int)Math.signum(vertical)*3,0,Math.max(0,lineCount-visibleLines()));return true;}
+    @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){int listW=Math.min(220,Math.max(120,w/3));if(mx<left+listW+12||my<top+48||my>top+h-45||lineCount<=visibleLines())return false;scroll=Math.clamp(scroll-(int)Math.signum(vertical)*3,0,Math.max(0,lineCount-visibleLines()));return true;}
     @Override public boolean keyPressed(KeyEvent event){if(BuildProjects.supported()&&BuildInput.resumeKey()!=null&&BuildInput.resumeKey().matches(event)){resume();return true;}return false;}
     @Override public String statusText(){if(!message.isEmpty())return message;if(!blockers.isEmpty())return blockers.getFirst();return "创建建筑 → 检测条件 → 处理缺料 → 开始；Esc 暂停，详情中保留完整日志";}
     @Override public boolean statusError(){return !message.isEmpty()?messageError:!blockers.isEmpty();}

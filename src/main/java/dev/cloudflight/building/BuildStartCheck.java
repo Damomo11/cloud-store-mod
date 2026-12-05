@@ -46,6 +46,7 @@ public final class BuildStartCheck {
                 row(mc.player.getHealth()>=10 && mc.player.getFoodData().getFoodLevel()>6,"角色安全","生命值 "+mc.player.getHealth()+" · 饥饿值 "+mc.player.getFoodData().getFoodLevel());
                 row(mc.player.containerMenu==mc.player.inventoryMenu && mc.player.containerMenu.getCarried().isEmpty(),"背包窗口与光标","关闭容器，鼠标上无物品");
                 var cloud=FlightClient.instance().warehouse();row(cloud.loggedIn(),"云仓登录",cloud.status());row(!cloud.owner().isBlank() && cloud.owner().equals(cloud.defaultOwner()),"默认仓库","当前仓库与游戏默认仓库必须一致");
+                row(!FlightClient.instance().flying()&&!FlightClient.instance().repairing(),"其他自动任务","开工前停止自动飞行与自动修装备");row(cloud.craftPending().isEmpty(),"云仓合成回执","原合成任务必须已完成核对；未确认时不能重复下单");
                 for(String blocker:BuildProjects.blockers())rows.add(new Row("未通过","开工条件",blocker));
                 if(!project.dimension().equals(FlightClient.instance().dimension())){finish();return;}
                 BuildProjects.restoreForCheck(project.id());plan=new GhastProjectionPlan();rows.add(new Row("通过","投影绑定","已恢复工程保存的位置、变换和显示状态"));
@@ -56,7 +57,7 @@ public final class BuildStartCheck {
             if(!meRead){
                 var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn()){row(false,"云仓连接","尚未登录云仓，不能确认在线状态");finish();return;}
                 status="核对云仓在线状态与当前任务";
-                cloud.buildingRequest("/api/me",null,result->{if(done)return;meRead=true;requested=false;serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;if(!serverTask.isJsonNull())rows.add(new Row("提示","云仓当前任务","当前已有任务，合成和施工前仍需等待或核对"));},reason->{if(!done){row(false,"云仓连接",reason);finish();}});return;
+                cloud.buildingRequest("/api/me",null,result->{if(done)return;meRead=true;requested=false;row(true,"云仓连接","已收到云仓在线状态与本人任务查询结果");serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;if(!serverTask.isJsonNull())rows.add(new Row("提示","云仓当前任务","当前已有任务，合成和施工前仍需等待或核对"));},reason->{if(!done){row(false,"云仓连接",reason);finish();}});return;
             }
             BuildProjects.recordMaterials(plan);
             row(plan.unknown()==0 && plan.unknownCost()==0,"完整现场核算",plan.progress()+" · "+plan.omissions());
@@ -64,9 +65,9 @@ public final class BuildStartCheck {
             row(project.unresolvedOrder() || slots>=27,"建材空间",(BuildProjects.data().firstStart(project.id())?"首次按空格计算":"恢复时计入已有本工程建材")+" · "+slots+" / 27 格"+(project.unresolvedOrder()?"；原单先核对，后续再检查空间":""));
             if(project.unresolvedOrder()){rows.add(new Row("提示","原取货单","继续时先在原乐魂背顶核对原单，不会在检测时新取货"));finish();return;}
             var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().values())layer.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;inventory=GhastInventory.counts(true);
-            var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn() || !owner.equals(cloud.owner())){row(false,"仓库核对","云仓未登录或所选仓库变化");finish();return;}
+            var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn() || !owner.equals(cloud.owner())){row(false,"云仓材料","云仓未登录或所选仓库变化，请重新选择默认仓库后检测");finish();return;}
             JsonObject body=GhastStock.request(demand,cloud);
-            if(body.getAsJsonArray("items").isEmpty()){materialsComplete=true;row(true,"材料","现有随身材料已覆盖剩余需求，或建筑已完成");finish();return;}
+            if(body.getAsJsonArray("items").isEmpty()){materialsComplete=true;row(true,"云仓材料","现有随身材料已覆盖剩余需求，或建筑已完成");finish();return;}
             status="正在只读查询云仓材料缺口";
             cloud.buildingRequest("/api/action/withdraw/plan",body,result->{
                 if(done)return;
@@ -80,7 +81,7 @@ public final class BuildStartCheck {
                     boolean unavailable=materials.stream().anyMatch(r->r.missing()>0&&!r.craftable(owner));
                     rows.add(new Row(unavailable?"未通过":needsCraft?"提示":"通过","云仓材料",unavailable?"部分缺口暂不能合成，请到原料查询页查看并提醒补货":needsCraft?"缺口存在可执行合成预览；可在原料页一键合成，检测本身不提交任务":"云仓预览可覆盖当前缺口；取货前仍会再次核对"));finish();
                 }catch(Exception e){fail(e);}
-            },reason->{if(!done){row(false,"云仓材料预览",reason);finish();}});
+            },reason->{if(!done){row(false,"云仓材料",reason);finish();}});
         }catch(Exception e){fail(e);}
     }
     private static boolean nonempty(JsonElement value){return value!=null&&!value.isJsonNull()&&(value.isJsonArray()? !value.getAsJsonArray().isEmpty():value.isJsonObject()?!value.getAsJsonObject().isEmpty():true);}

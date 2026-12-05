@@ -23,8 +23,12 @@ public final class BuildCreateModal implements ModalDialog {
         if(naming){
             shell.editBox("建筑名称","建筑名称（可留空）",name,x+12,y+44,w-24,20,48,text->name=text);
             shell.button("返回选择",x+12,y+h-28,90,20,HubButton.Variant.GHOST,()->{naming=false;error="";shell.rebuildPreservingFocus();});
-            shell.button("创建建筑",x+w-104,y+h-28,92,20,HubButton.Variant.PRIMARY,()->{
-                try{BuildProjects.create(name,choice);shell.showMessage("建筑已创建，可检测开工条件",false);shell.closeModal();}catch(Exception e){error=FlightClient.message(e);}
+            shell.button("创建并检测",x+w-104,y+h-28,92,20,HubButton.Variant.PRIMARY,()->{
+                try{
+                    var project=BuildProjects.create(name,choice);shell.closeModal();
+                    try{BuildProjects.beginCheck();shell.openModal(new BuildInfoModal(project.id(),BuildInfoModal.Mode.CHECK));shell.showMessage("建筑已创建；请查看检测清单，通过后再确认开始建造",false);}
+                    catch(Exception e){shell.showMessage("建筑已创建，检测未开始 · "+FlightClient.message(e)+"；请点击顶部开始建造重试",true);}
+                }catch(Exception e){error=FlightClient.message(e);}
             });
         }else{
             var placements=BuildProjects.placements();int rows=Math.max(1,(h-60)/34);page=Math.clamp(page,0,Math.max(0,(placements.size()-1)/rows));

@@ -10,7 +10,7 @@ public final class BuildWorkflow {
     public record Next(Action action,String label,String hint,boolean enabled){}
     private BuildWorkflow(){}
     public static Next next(String phase,boolean pending,JsonObject check,boolean current,boolean checking,boolean materialBusy,boolean materialPending,List<String> blockers){
-        if(phase.isEmpty())return new Next(Action.CREATE,"创建建筑","第1步：从已放置的投影中选择建筑并命名。",true);
+        if(phase.isEmpty())return new Next(Action.CREATE,"开始建造 · 选投影","第1步：选择已放置的投影并命名，创建后进入检测清单。",true);
         if(checking)return new Next(Action.SHOW_CHECK,"查看检测进度","检测在后台继续；关闭页面不会取消。",true);
         if(materialBusy||materialPending)return new Next(Action.MATERIALS,"查看原料任务",materialPending?"先核对原合成任务，再继续施工，避免重复下单。":"等待建材合成与库存核对完成。",true);
         if(pending)return new Next(Action.RECONCILE,"核对原单并继续",blockers.isEmpty()?"回原乐魂背顶核对实物和原订单；核对前不移动、不打印。":blockers.getFirst(),blockers.isEmpty());
@@ -19,8 +19,8 @@ public final class BuildWorkflow {
             if(passed&&HubCloudApi.number(check,"remaining",0)>0&&blockers.isEmpty())return new Next(Action.REPAIR,"修补检测到的缺块","检测发现缺块；点击后重新核料、补货并修补。",true);
             return new Next(Action.CHECK,"重新复核建筑","建筑已完成。复核只检测；发现缺块后由你选择是否修补。",true);
         }
-        if(!blockers.isEmpty())return new Next(Action.CHECK,"检测开工条件",blockers.getFirst(),true);
-        if(phase.equals("ready")&&!passed)return new Next(Action.CHECK,"检测开工条件","第2步：核对投影、乐魂、装备、27格空间、云仓与材料。",true);
+        if(!blockers.isEmpty())return new Next(Action.CHECK,phase.equals("ready")?"开始建造 · 先检测":"继续建造 · 先检测","先查看检测清单并处理："+blockers.getFirst(),true);
+        if(phase.equals("ready")&&!passed)return new Next(Action.CHECK,"开始建造 · 先检测","第2步：逐项核对开工条件；检测通过后，再点击开始建造。",true);
         if(phase.equals("ready"))return new Next(Action.START,"开始建造","第3步：开工后自动核料、按需合成、背顶补货，再逐层打印。",true);
         return new Next(Action.RESUME,"继续建造","先核对当前现场和装备；从未完成部分继续，Esc 随时暂停。",true);
     }
