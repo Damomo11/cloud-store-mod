@@ -21,7 +21,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-for mode in ('normal', 'staged-tampered', 'installed-changed'):
+for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced', 'replacement-incomplete'):
     with tempfile.TemporaryDirectory(prefix='hub-updater-fixture-') as folder:
         sandbox = Path(folder)
         mods = sandbox / 'mods'
@@ -30,6 +30,8 @@ for mode in ('normal', 'staged-tampered', 'installed-changed'):
         updates.mkdir()
         old = b'original fixture jar'
         new = b'updated fixture jar'
+        expected = new
+        succeeds = mode not in ('staged-tampered', 'installed-changed')
         target = mods / 'fixture.jar'
         source = updates / 'staged.jar'
         target.write_bytes(old if mode != 'installed-changed' else b'another installed release')
@@ -51,17 +53,26 @@ for mode in ('normal', 'staged-tampered', 'installed-changed'):
             helper = int(marker.read_text())
             time.sleep(.2)
             assert target.read_bytes() != new, 'A running client must keep its current JAR'
+            if mode == 'pending-replaced':
+                expected = b'newer verified update replaces earlier prepared release'
+                replacement = updates / 'newer.jar'
+                replacement.write_bytes(expected)
+                temporary_plan = updates / 'pending-next.properties'
+                temporary_plan.write_text(f'source={replacement}\ntarget={target}\nsha256={digest(expected)}\npreviousSha256={digest(old)}\n')
+                temporary_plan.replace(plan)
+            elif mode == 'replacement-incomplete':
+                (updates / 'download-next.tmp').write_bytes(b'incomplete download')
             parent.kill()  # No client stopping hook or Java shutdown hook can run.
             parent.wait(timeout=5)
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
-                if mode == 'normal' and target.read_bytes() == new:
+                if succeeds and target.read_bytes() == expected:
                     break
-                if mode != 'normal' and (updates / 'install-error.txt').exists():
+                if not succeeds and (updates / 'install-error.txt').exists():
                     break
                 time.sleep(.02)
-            if mode == 'normal':
-                assert target.read_bytes() == new, 'Installer must survive a forced parent exit'
+            if succeeds:
+                assert target.read_bytes() == expected, 'Installer must read the final committed plan after a forced parent exit'
                 assert any(p.read_bytes() == old for p in (updates / 'backups').iterdir()), 'Original JAR must be backed up'
             else:
                 assert target.read_bytes() != new, 'Verification failure must preserve installed bytes'

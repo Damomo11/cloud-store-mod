@@ -279,8 +279,8 @@ public final class SettingsView implements HubView {
     private void updateVersionButtons() {
         HubUpdater updater = app.updater();
         if (checkUpdateButton == null) return;
-        checkUpdateButton.active = !updater.busy() && !updater.hasPendingUpdate();
-        downloadUpdateButton.active = !updater.busy() && !updater.latestVersion().isEmpty() && !updater.hasPendingUpdate();
+        checkUpdateButton.active = !updater.busy();
+        downloadUpdateButton.active = !updater.busy() && !updater.latestVersion().isEmpty();
     }
 
     @Override

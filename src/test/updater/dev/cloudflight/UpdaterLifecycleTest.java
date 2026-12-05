@@ -27,8 +27,8 @@ public class UpdaterLifecycleTest {
   check(Files.exists(p)&&waiting.hasPendingUpdate(),"A newer pending update must stay intact");
   check(HubUpdateInstaller.launches==launches+1,"Newer update installer is armed without joining a server");
   check(waiting.status().contains("完全退出")&&waiting.status().contains("客户端"),"Pending status must explain a full client restart");
-  try{waiting.check();throw new AssertionError("Pending update should remain guarded");}catch(IllegalStateException e){check(e.getMessage().contains("重新进入服务器不会生效"),"Manual check must explain reconnecting is insufficient");}
-  var waitingWork=queue(waiting);waiting.tick();check(waitingWork.submitted==0,"Pending installer must not race a second download");
+  var waitingWork=queue(waiting);waiting.tick();check(waitingWork.submitted==1,"Pending installer still permits scheduled version checks");
+  check(Files.exists(p),"Checking must preserve pending plan");field("busy").setBoolean(waiting,false);waiting.check();check(waitingWork.submitted==2,"Manual checks remain available with a pending update");
   var fresh=new HubUpdater(new FlightClient(),base.resolve("fresh"));var work=queue(fresh);long before=System.currentTimeMillis();fresh.tick();long next=field("nextCheck").getLong(fresh);
   check(work.submitted==1,"First main-menu tick triggers the first check");
   check(next>=before+60_000&&next<=System.currentTimeMillis()+60_000,"Checks are scheduled one minute apart");

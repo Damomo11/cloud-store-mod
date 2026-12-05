@@ -32,7 +32,7 @@ public final class HubUpdater {
     private volatile List<UpdateRecord> history = List.of();
     private volatile boolean busy;
     private volatile String status = "准备检查更新", notes = "";
-    private Release latest;
+    private volatile Release latest;
     private long nextCheck;
     private Process installer;
     private String startupMessage = "";
@@ -96,11 +96,10 @@ public final class HubUpdater {
             MinecraftCompat.chat(Minecraft.getInstance()).addClientSystemMessage(net.minecraft.network.chat.Component.literal(message + (notes.isEmpty() ? "" : " · " + notes)));
             app.notifyUser(message);
         }
-        if (!busy && !Files.exists(plan) && System.currentTimeMillis() >= nextCheck) check();
+        if (!busy && System.currentTimeMillis() >= nextCheck) check();
     }
     public void check() {
         if (busy) throw new IllegalStateException("正在检查或下载更新");
-        if (Files.exists(plan)) throw new IllegalStateException("更新已下载，请完全退出并重启 Minecraft 客户端完成安装；重新进入服务器不会生效");
         URI manifest = secureUri(UPDATE_SOURCE);
         busy = true; status = "正在检查更新…"; nextCheck = System.currentTimeMillis() + CHECK_INTERVAL_MS;
         org.slf4j.LoggerFactory.getLogger("flight_console").info("Checking TSL Hub update (current {})",current);
@@ -111,7 +110,8 @@ public final class HubUpdater {
                 if (json.has("history") && json.get("history").isJsonArray()) history = parseHistory(json.getAsJsonArray("history"));
                 String version = HubCloudApi.text(json,"version","");
                 notes = HubCloudApi.text(json,"notes","");
-                if (Version.parse(version).compareTo(Version.parse(current)) <= 0) { status = "当前已是最新版本 " + current; busy = false; return; }
+                Properties prepared = pending();
+                if (!newer(version,prepared)) { keepPrepared(prepared); busy = false; return; }
                 String digest = HubCloudApi.text(json,"sha256","");
                 long bytes = HubCloudApi.number(json,"bytes",0);
                 if (!digest.matches("[a-fA-F0-9]{64}") || bytes < 1 || bytes > MAX_JAR) throw new IOException("更新清单缺少有效的 SHA-256 或文件大小");
@@ -121,7 +121,7 @@ public final class HubUpdater {
                     try { download(); } catch (RuntimeException error) { status = FlightClient.message(error); }
                 });
             } catch (Exception error) {
-                status = "检查更新失败：" + FlightClient.message(error); busy = false;
+                status = "检查更新失败：" + FlightClient.message(error) + (Files.exists(plan) ? "；待安装更新已保留" : ""); busy = false;
                 org.slf4j.LoggerFactory.getLogger("flight_console").warn(status,error);
             }
         });
@@ -129,35 +129,58 @@ public final class HubUpdater {
     public void download() {
         if (latest == null) throw new IllegalStateException("请先检查新版本");
         if (busy) throw new IllegalStateException("正在处理更新");
-        if (Files.exists(plan)) throw new IllegalStateException("已有待安装更新");
         Release release = latest; busy = true; status = "正在下载 " + release.version() + "…";
         worker.execute(() -> {
             Path temporary = null;
+            boolean committed = false;
             String phase = "准备更新失败：";
             try {
+                Properties prepared = pending();
+                if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
                 Path installed = installedJar();
                 phase = "下载更新失败：";
                 byte[] bytes = fetch(release.url(),(int)release.bytes());
                 if (bytes.length != release.bytes() || !sha256(bytes).equals(release.sha256())) throw new IOException("更新包大小或 SHA-256 校验失败");
                 Files.createDirectories(directory); temporary = Files.createTempFile(directory,"download-",".tmp"); Files.write(temporary,bytes);
                 validateJar(temporary,release.version());
+                prepared = pending();
+                if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
+                String previousSha256 = sha256(Files.readAllBytes(installed));
+                if (prepared != null && (!installed.equals(Path.of(prepared.getProperty("target","")).toRealPath()) ||
+                        !previousSha256.equals(prepared.getProperty("previousSha256",""))))
+                    throw new IOException("已安装插件与原待安装记录不一致，请完全退出客户端后核对");
                 Path staged = directory.resolve("muyu-hub-" + release.sha256() + ".jar");
                 Files.move(temporary,staged,StandardCopyOption.REPLACE_EXISTING); temporary = null;
                 Properties pending = new Properties();
                 pending.setProperty("version",release.version()); pending.setProperty("sha256",release.sha256()); pending.setProperty("notes",release.notes());
                 pending.setProperty("target",installed.toString()); pending.setProperty("source",staged.toString());
-                pending.setProperty("previousSha256",sha256(Files.readAllBytes(installed)));
+                pending.setProperty("previousSha256",previousSha256);
                 StringWriter text = new StringWriter(); pending.store(text,"Muyu Hub update"); HubCloudSettings.write(plan,text.toString());
+                committed = true; latest = null;
                 armInstaller();
                 status = "已下载并校验 " + release.version() + "，请完全退出并重启 Minecraft 客户端后生效";
                 org.slf4j.LoggerFactory.getLogger("flight_console").info("TSL Hub {} downloaded and verified; installer waits for client process exit",release.version());
                 Minecraft.getInstance().execute(() -> app.notifyUser(status));
             } catch (Exception error) {
-                status = (Files.exists(plan) ? "更新包已下载，安装程序启动失败：" : phase) + FlightClient.message(error);
+                status = (committed ? "更新包已下载，安装程序启动失败：" : phase) + FlightClient.message(error) +
+                    (!committed && Files.exists(plan) ? "；原待安装更新已保留" : "");
                 org.slf4j.LoggerFactory.getLogger("flight_console").warn(status,error);
             }
             finally { if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { } busy = false; }
         });
+    }
+    private Properties pending() throws IOException { return Files.exists(plan) ? readProperties(plan) : null; }
+    private boolean newer(String version,Properties prepared) throws Exception {
+        Version candidate = Version.parse(version);
+        return candidate.compareTo(Version.parse(current)) > 0 &&
+            (prepared == null || candidate.compareTo(Version.parse(prepared.getProperty("version",""))) > 0);
+    }
+    private void keepPrepared(Properties prepared) throws Exception {
+        latest = null;
+        if (prepared == null) { status = "当前已是最新版本 " + current; return; }
+        notes = prepared.getProperty("notes","");
+        armInstaller();
+        status = "已下载 " + prepared.getProperty("version","") + "，未发现更高版本；请完全退出并重启 Minecraft 客户端后生效";
     }
     void stopping() {
         try { armInstaller(); } catch (Exception error) {

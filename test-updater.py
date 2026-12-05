@@ -17,3 +17,4 @@ sources += [root / 'src/test/login/dev/cloudflight/FlightClient.java']
 subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
 with tempfile.TemporaryDirectory(prefix='hub-update-lifecycle-') as directory:
     subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.UpdaterLifecycleTest', directory], check=True)
+    subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.UpdaterReplacementTest', str(Path(directory)/'replacement')], check=True)
