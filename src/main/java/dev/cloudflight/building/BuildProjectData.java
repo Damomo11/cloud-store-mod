@@ -10,6 +10,12 @@ import java.util.*;
 
 /** Small project index; detailed orders, inventory and events remain in each construction journal. */
 public final class BuildProjectData {
+    public enum BuildingState {
+        UNSTARTED("未开始"),BUILDING("建造中"),COMPLETE("建造完成"),SHELVED("搁置中");
+        private final String label;
+        BuildingState(String label){this.label=label;}
+        public String label(){return label;}
+    }
     public record Project(String id, String name, String scope, String dimension, String fingerprint,
                           JsonObject placement, String sourceSha256, String mount, List<String> journals,
                           String phase, String status, long confirmed, long remaining, int layer, boolean unresolvedOrder,
@@ -26,6 +32,8 @@ public final class BuildProjectData {
             Objects.requireNonNull(phase);Objects.requireNonNull(status);Instant.parse(createdAt);Instant.parse(updatedAt);
         }
         public String journal() {return journals.isEmpty()?"":journals.getLast();}
+        public BuildingState buildingState(){return switch(phase){case "ready"->BuildingState.UNSTARTED;case "complete"->BuildingState.COMPLETE;case "paused","shelved"->BuildingState.SHELVED;default->BuildingState.BUILDING;};}
+        private Project withPhase(String phase,String status,String at){return new Project(id,name,scope,dimension,fingerprint,placement,sourceSha256,mount,journals,phase,status,confirmed,remaining,layer,unresolvedOrder,createdAt,at);}
     }
     private static final class State {
         int version=1;
@@ -66,6 +74,8 @@ public final class BuildProjectData {
             if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
             state=loaded;
+            // A saved worker phase describes the last run, never an automatically resumed controller.
+            state.projects.replaceAll((id,p)->p.buildingState()==BuildingState.BUILDING?p.withPhase("paused","上次施工已中断 · "+p.status(),p.updatedAt()):p);
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
     }
     public String warning(){return warning;}
@@ -112,6 +122,11 @@ public final class BuildProjectData {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");String previous=state.selected.put(p.scope(),id);
         try{save();}catch(IOException error){if(previous==null)state.selected.remove(p.scope());else state.selected.put(p.scope(),previous);throw error;}
     }
+    public void shelve(String id)throws IOException {
+        var p=Objects.requireNonNull(get(id),"建筑工程不存在");if(p.buildingState()==BuildingState.COMPLETE)throw new IllegalStateException("建筑已完成，无需搁置");
+        state.projects.put(id,p.withPhase("shelved","玩家主动搁置，可继续建造",Instant.now().toString()));
+        try{save();}catch(IOException error){state.projects.put(id,p);throw error;}
+    }
     public void bindMount(String id,String mount)throws IOException {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");
         if(p.unresolvedOrder())throw new IllegalStateException("当前建筑有未结清订单，不能更换乐魂");
@@ -123,8 +138,9 @@ public final class BuildProjectData {
     }
     public void update(String id,String phase,String status,long confirmed,long remaining,int layer,boolean unresolved,String mount,String journal) {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");var logs=new ArrayList<>(p.journals());
+        if(p.phase().equals("shelved")&&phase.equals("paused"))phase="shelved";
         if(!journal.isEmpty() && (logs.isEmpty() || !logs.getLast().equals(journal)))logs.add(journal);
-        if(!phase.equals("paused"))state.interruptions.remove(id);
+        if(!Set.of("paused","shelved").contains(phase))state.interruptions.remove(id);
         state.projects.put(id,new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),p.sourceSha256(),
             mount.isEmpty()?p.mount():mount,logs,phase,status,confirmed,remaining,layer,unresolved,p.createdAt(),Instant.now().toString()));
     }

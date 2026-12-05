@@ -16,6 +16,8 @@ public final class BuildWorkflowTest {
         check(BuildWorkflow.next("ready",false,pass,false,false,false,false,List.of()).action()==Action.CHECK,"old owner/projection check reused");
         check(BuildWorkflow.next("ready",false,pass,true,false,false,false,List.of()).action()==Action.START,"passed detection had no start action");
         check(BuildWorkflow.next("paused",false,pass,true,true,false,false,List.of()).action()==Action.SHOW_CHECK,"checking could start construction");
+        check(BuildWorkflow.next("shelved",false,empty,false,false,false,false,List.of()).action()==Action.CHECK,"shelved first-use project skipped detection");
+        check(BuildWorkflow.next("shelved",false,pass,true,false,false,false,List.of()).action()==Action.RESUME,"shelved project cannot explicitly resume");
         check(BuildWorkflow.next("paused",false,pass,true,false,false,true,List.of()).action()==Action.MATERIALS,"unresolved craft task hidden");
         check(BuildWorkflow.next("paused",true,pass,true,false,false,false,List.of()).action()==Action.RECONCILE,"delivery was not reconciled first");
         check(!BuildWorkflow.next("paused",true,pass,true,false,false,false,List.of("原乐魂不在场")).enabled(),"pending order could move to another mount");

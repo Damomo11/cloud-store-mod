@@ -246,15 +246,26 @@ public final class BuildProjects {
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
         return p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean() || p.id().equals(runningId) && GhastBuilder.pendingOrder();
     }
-    public static void delete(String id)throws Exception {
+    public static String deleteBlocker(String id){try{requireDeletable(id);return "";}catch(Exception e){return FlightClient.message(e);}}
+    private static void requireDeletable(String id)throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再删除工程");var p=data().get(id);
         if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))throw new IllegalStateException("工程正在检测，请先等待结果或在检测页点击取消检测");
         if(materialBusy()&&materialWork.projectId().equals(id)||materialPending(id))throw new IllegalStateException("请先结束并核对该建筑的合成任务");
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(pending(p))throw new IllegalStateException("原取货单尚未结清，请先核对，不能删除建筑");
         if(!warning().isEmpty())throw new IllegalStateException(warning());
+    }
+    public static void delete(String id)throws Exception {
+        requireDeletable(id);var p=Objects.requireNonNull(data().get(id));
         data().delete(id);log(p,"project_deleted","工程已从列表移除；建筑、投影和历史日志保留",Map.of());
         if(checkJob!=null && checkJob.projectId().equals(id))checkJob=null;
+    }
+    public static void shelve(String id)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("请先按 Esc 暂停施工，再搁置建筑");
+        var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(materialBusy())throw new IllegalStateException("请先停止并核对当前合成任务，再搁置建筑");
+        if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))checkJob.cancel();
+        data().shelve(id);log(data().get(id),"project_shelved","玩家主动搁置建筑，进度与原订单保留",Map.of("previousPhase",p.phase(),"buildingState",data().get(id).buildingState().label()));releaseInactiveProjection(data().get(id));
     }
     public static void resume(String id)throws Exception {
         try{
@@ -295,14 +306,36 @@ public final class BuildProjects {
         }
         GhastBuilder.start();
     }
-    public static void restoreBoundProjection()throws Exception {restore(Objects.requireNonNull(running()==null?selected():running()));}
+    public static void restoreBoundProjection()throws Exception {
+        if(!GhastBuilder.active())throw new IllegalStateException("只有施工中的建筑才自动恢复投影");restore(Objects.requireNonNull(running()));
+    }
+    private static boolean bound(BuildProjectData.Project p,SchematicPlacement candidate){
+        String fingerprint=GhastProjectionPlan.fingerprint(candidate);if(p.fingerprint().equals(fingerprint))return true;
+        int at=fingerprint.indexOf('|'),wanted=p.fingerprint().indexOf('|');var json=candidate.toJson();return at>=0&&wanted>=0&&json.has("hash_code")&&p.placement().has("hash_code")&&json.get("hash_code").equals(p.placement().get("hash_code"))&&fingerprint.substring(at).equals(p.fingerprint().substring(wanted));
+    }
+    public static boolean projectionLoaded(String id){var p=data().get(id);return p!=null&&placements().stream().anyMatch(c->bound(p,c));}
+    private static void unloadProjection(BuildProjectData.Project p){var manager=DataManager.getSchematicPlacementManager();for(var candidate:placements())if(bound(p,candidate))manager.removeSchematicPlacement(candidate);}
+    public static void toggleProjection(String id)throws Exception {
+        var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(GhastBuilder.active()||checkJob!=null&&!checkJob.done())throw new IllegalStateException("请先暂停施工或结束检测，再操作投影");
+        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+        boolean loaded=projectionLoaded(id);if(loaded)unloadProjection(p);else restore(p);
+        log(p,"project_projection_changed",loaded?"玩家卸载工程投影":"玩家载入工程投影",Map.of("loaded",!loaded,"buildingState",p.buildingState().label()));
+    }
+    private static void releaseInactiveProjection(BuildProjectData.Project p){
+        var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null||!p.scope().equals(scope())||!p.dimension().equals(FlightClient.instance().dimension()))return;
+        try{unloadProjection(p);log(p,"project_projection_released","建筑已搁置或完成，释放投影；需要查看时可手动载入",Map.of("buildingState",p.buildingState().label()));}
+        catch(RuntimeException e){log(p,"project_projection_release_failed",FlightClient.message(e),Map.of());GhastBuilder.report("工程状态已保存，投影未能卸载 · "+FlightClient.message(e));}
+    }
     private static JsonObject enabledPlacement(JsonObject value){
         var json=value.deepCopy();json.addProperty("enabled",true);json.addProperty("enable_render",true);
         for(var row:HubCloudApi.array(json,"placements")){var sub=row.getAsJsonObject().getAsJsonObject("placement");if(sub!=null&&sub.has("enabled")&&sub.get("enabled").getAsBoolean())sub.addProperty("rendering_enabled",true);}
         return json;
     }
-    private static void restore(BuildProjectData.Project project)throws Exception {
+    private static SchematicPlacement restore(BuildProjectData.Project project)throws Exception {return restore(project,true);}
+    private static SchematicPlacement restore(BuildProjectData.Project project,boolean show)throws Exception {
         var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();var json=enabledPlacement(project.placement());
+        if(!show)json.addProperty("enable_render",false);
         Path file=Path.of(json.get("schematic").getAsString());
         if(!Files.isRegularFile(file)){
             for(var old:project.journals()){
@@ -319,17 +352,22 @@ public final class BuildProjects {
         if(added && json.has("hash_code"))for(var candidate:manager.getAllSchematicsPlacements())if(candidate.toJson().has("hash_code") && candidate.toJson().get("hash_code").equals(json.get("hash_code"))){replaced=candidate;break;}
         if(replaced!=null)manager.removeSchematicPlacement(replaced);
         try{
-            if(added)manager.addSchematicPlacement(placement,false);placement.setEnabled(true);placement.setRenderSchematic(true);manager.setSelectedSchematicPlacement(placement);
+            if(added)manager.addSchematicPlacement(placement,false);placement.setEnabled(true);placement.setRenderSchematic(show);manager.setSelectedSchematicPlacement(placement);
             if(!project.fingerprint().equals(GhastProjectionPlan.fingerprint(placement)))throw new IllegalStateException("工程投影的位置或变换无法还原");
             manager.markAllPlacementsOfSchematicForRebuild(placement.getSchematic());
-            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_RENDERING.setBooleanValue(true);
-            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.setBooleanValue(true);
-            fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.setBooleanValue(true);
+            if(show){fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_RENDERING.setBooleanValue(true);
+                fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.setBooleanValue(true);
+                fi.dy.masa.litematica.config.Configs.Visuals.ENABLE_SCHEMATIC_BLOCKS.setBooleanValue(true);}
         }catch(RuntimeException error){if(added)manager.removeSchematicPlacement(placement);if(replaced!=null)manager.addSchematicPlacement(replaced,false);manager.setSelectedSchematicPlacement(previous);throw error;}
+        return placement;
     }
-    public static void restoreForCheck(String id)throws Exception {
+    public static AutoCloseable restoreForCheck(String id)throws Exception {
         var p=data().get(id);if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
-        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());restore(p);
+        if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+        var manager=DataManager.getSchematicPlacementManager();var before=placements();var lease=new BuildProjectionLease();
+        var target=before.stream().filter(c->c.isEnabled()&&p.fingerprint().equals(GhastProjectionPlan.fingerprint(c))).findFirst().orElse(null);
+        if(target==null)target=restore(p,false);else manager.setSelectedSchematicPlacement(target);
+        lease.attached(target);return lease;
     }
     public static void beginCheck()throws Exception {
         if(GhastBuilder.active())throw new IllegalStateException("请先暂停施工再检测");var p=Objects.requireNonNull(selected(),"请先选择建筑");
@@ -344,7 +382,7 @@ public final class BuildProjects {
         var check=data().check(p.id());var cloud=FlightClient.instance().warehouse();
         boolean current=p.sourceSha256().equals(dev.cloudflight.HubCloudApi.text(check,"sourceSha256",""))
             &&cloud.owner().equals(dev.cloudflight.HubCloudApi.text(check,"owner",""))&&scope().equals(dev.cloudflight.HubCloudApi.text(check,"scope",""));
-        if(p.phase().equals("complete"))current&=dev.cloudflight.HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0;
+        if(Set.of("complete","shelved").contains(p.phase()))current&=dev.cloudflight.HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0;
         return BuildWorkflow.next(p.phase(),p.unresolvedOrder(),check,current,checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(p.id()),
             materialBusy(),materialPending(p.id()),blockers());
     }
@@ -441,7 +479,7 @@ public final class BuildProjects {
     }
     public static List<String> details(String id){
         var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
-        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
+        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.buildingState().label());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
         lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("状态转换 · "+metric(metrics,"stateTransitions")+" 次 · 补货停靠 "+metric(metrics,"supplyCycles")+" 次");lines.add("未观测间隔 · "+BuildProjectHistory.duration(metric(metrics,"unobservedMillis"))+"（不计施工时间）");lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
         lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");
         lines.add("历史唯一确认 · "+metric(metrics,"uniqueConfirmed")+" 格 · 含修正确认 "+metric(metrics,"confirmationEvents")+" 次");
@@ -465,6 +503,7 @@ public final class BuildProjects {
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
         FlightClient.instance().records().track(data().get(p.id()),false);
         dirty=true;if(urgent)flush();
+        var updated=data().get(p.id());if(p.buildingState()!=updated.buildingState()&&Set.of(BuildProjectData.BuildingState.SHELVED,BuildProjectData.BuildingState.COMPLETE).contains(updated.buildingState()))releaseInactiveProjection(updated);
     }
     private static void flush(){
         try{data().save();dirty=false;nextSave=System.currentTimeMillis()+2000;problem="";}

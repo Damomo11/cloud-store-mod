@@ -16,6 +16,7 @@ public final class BuildStartCheck {
     private final List<Row> rows=new ArrayList<>();
     private final long began=System.currentTimeMillis();
     private GhastProjectionPlan plan;
+    private AutoCloseable projection;
     private boolean done,requested,needsCraft,cancelled,meRead,materialsComplete;
     private String status="正在检查开工条件";
     private Map<Item,Long> demand=Map.of(),inventory=Map.of();
@@ -49,7 +50,7 @@ public final class BuildStartCheck {
                 row(!FlightClient.instance().flying()&&!FlightClient.instance().repairing(),"其他自动任务","开工前停止自动飞行与自动修装备");row(cloud.craftPending().isEmpty(),"云仓合成回执","原合成任务必须已完成核对；未确认时不能重复下单");
                 for(String blocker:BuildProjects.blockers())rows.add(new Row("未通过","开工条件",blocker));
                 if(!project.dimension().equals(FlightClient.instance().dimension())){finish();return;}
-                BuildProjects.restoreForCheck(project.id());plan=new GhastProjectionPlan();rows.add(new Row("通过","投影绑定","已恢复工程保存的位置、变换和显示状态"));
+                projection=BuildProjects.restoreForCheck(project.id());plan=new GhastProjectionPlan();rows.add(new Row("通过","投影绑定","按工程位置与变换临时核算，检测后恢复原投影状态"));
             }
             if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
             if(requested)return;requested=true;
@@ -87,10 +88,11 @@ public final class BuildStartCheck {
     private static boolean nonempty(JsonElement value){return value!=null&&!value.isJsonNull()&&(value.isJsonArray()? !value.getAsJsonArray().isEmpty():value.isJsonObject()?!value.getAsJsonObject().isEmpty():true);}
     private void fail(Exception e){row(false,"检测中断",FlightClient.message(e));finish();}
     private void finish(){
+        if(projection!=null){try{projection.close();}catch(Exception e){row(false,"投影状态恢复",FlightClient.message(e));}finally{projection=null;}}
         for(String blocker:BuildProjects.blockers())if(rows.stream().noneMatch(r->r.detail().equals(blocker)))rows.add(new Row("未通过","结束前复核",blocker));
         done=true;boolean failed=rows.stream().anyMatch(r->r.state().equals("未通过"));status=cancelled?"检测已取消，结果未完成":failed?"检测未通过，请处理未通过项目":project.unresolvedOrder()?"基础条件已核对，原取货单需先对账":needsCraft?"基础条件通过，材料需合成确认":"开工条件检测通过";
         var result=new JsonObject();result.addProperty("at",Instant.now().toString());result.addProperty("materialsQueriedAt",Instant.now().toString());result.addProperty("materialsComplete",materialsComplete&&!cancelled);result.addProperty("summary",status);result.addProperty("canPrepare",!failed&&!cancelled);result.addProperty("cancelled",cancelled);result.addProperty("materialsNeedCraft",needsCraft);result.addProperty("withdrawalsSubmitted",0);result.addProperty("craftsSubmitted",0);result.add("rows",new Gson().toJsonTree(rows));result.add("warehouseQuote",quote);result.add("serverTask",serverTask);result.addProperty("sourceSha256",project.sourceSha256());result.addProperty("owner",owner);result.addProperty("scope",scope);result.add("inventoryBaseline",new Gson().toJsonTree(GhastSupply.ids(inventory)));
         if(plan!=null&&plan.done()){result.addProperty("totalTargets",plan.totalTargets());result.addProperty("remaining",plan.targets().values().stream().mapToLong(Map::size).sum());result.addProperty("unknown",plan.unknown());result.addProperty("unknownCost",plan.unknownCost());result.add("materials",new Gson().toJsonTree(GhastSupply.ids(demand)));}
-        BuildProjects.checked(project,result);if(!GhastBuilder.active())FlightClient.instance().warehouse().buildingStopped();
+        try{BuildProjects.checked(project,result);if(!GhastBuilder.active())FlightClient.instance().warehouse().buildingStopped();}finally{plan=null;}
     }
 }

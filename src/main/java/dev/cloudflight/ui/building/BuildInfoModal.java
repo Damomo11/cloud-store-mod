@@ -45,7 +45,7 @@ public final class BuildInfoModal implements ModalDialog {
             proceed.active=next.enabled()&&Set.of(BuildWorkflow.Action.START,BuildWorkflow.Action.RESUME,BuildWorkflow.Action.RECONCILE,BuildWorkflow.Action.REPAIR,BuildWorkflow.Action.MATERIALS).contains(next.action());proceed.tooltip(next.hint());
         }else if(mode==Mode.DETAILS){
             var remove=shell.button("删除工程",x+104,y+h-28,76,20,HubButton.Variant.DANGER,()->{var p=BuildProjects.data().get(id);if(p!=null)BuildView.confirmDelete(shell,p);});
-            var p=BuildProjects.data().get(id);remove.active=p!=null&&!p.unresolvedOrder()&&!BuildProjects.materialPending(id)&&!BuildProjects.materialBusy();remove.tooltip("删除前再次确认；已建建筑与历史档案保留");
+            String reason=BuildProjects.deleteBlocker(id);remove.active=reason.isEmpty();remove.tooltip(reason.isEmpty()?"删除前再次确认；已建建筑与历史档案保留":reason);
         }
         rows=Math.max(1,(h-98)/12);
         previous=shell.button("上一页",x+w-110,y+h-28,46,20,HubButton.Variant.GHOST,()->page=Math.max(0,page-1));

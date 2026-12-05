@@ -21,6 +21,7 @@ public final class BuildWorkflow {
         }
         if(!blockers.isEmpty())return new Next(Action.CHECK,phase.equals("ready")?"开始建造 · 先检测":"继续建造 · 先检测","先查看检测清单并处理："+blockers.getFirst(),true);
         if(phase.equals("ready")&&!passed)return new Next(Action.CHECK,"开始建造 · 先检测","第2步：逐项核对开工条件；检测通过后，再点击开始建造。",true);
+        if(phase.equals("shelved")&&!passed)return new Next(Action.CHECK,"继续建造 · 先检测","建筑已搁置；先重新检测，再确认继续建造。",true);
         if(phase.equals("ready"))return new Next(Action.START,"开始建造","第3步：开工后自动核料、按需合成、背顶补货，再逐层打印。",true);
         return new Next(Action.RESUME,"继续建造","先核对当前现场和装备；从未完成部分继续，Esc 随时暂停。",true);
     }
