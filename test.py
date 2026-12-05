@@ -22,6 +22,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     subprocess.run(['python3', str(root / 'test-building-material-work.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-delivery.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-building-ui.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
+    subprocess.run(['python3', str(root / 'test-freecam.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     classes = root / 'build/test-classes' / target
     classes.mkdir(parents=True, exist_ok=True)
     compiled = root / ('build' if target == '26.3' else 'build/26.1.2')

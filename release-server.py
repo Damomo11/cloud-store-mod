@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Publish one universal package; keep the two original channels as one-time migration bridges."""
-import argparse,hashlib,json,shutil,subprocess,tarfile
+import argparse,hashlib,json,shutil,subprocess,tarfile,time
 from datetime import datetime,timezone
 from concurrent.futures import ThreadPoolExecutor
 from build_universal_support import ROOT,WORK,TARGETS,_module
-parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--publish',action='store_true');parser.add_argument('--reuse-validation',action='store_true');args=parser.parse_args()
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--publish',action='store_true');parser.add_argument('--reuse-validation',action='store_true');parser.add_argument('--migrate-github',action='store_true',help='Update the old GitHub manifest once, after the self-hosted channel is verified');args=parser.parse_args()
 if not args.reuse_validation:
  subprocess.run(['python3','build-universal.py'],cwd=ROOT,check=True)
  # Existing isolated behavioral fixtures consume the exact native module output.
@@ -26,7 +26,7 @@ if notes[0]['version']!=version:raise RuntimeError('Missing release notes')
 (stage/'notes.txt').write_text(notes[0]['notes']+'\n');shutil.copy2(history,site/'history.json')
 for channel in ('universal','26.1.2','26.3'):
  binary=jar if channel=='universal' else ROOT/f'dist/muyu-hub-0.10.0-compat+mc{channel}.jar'
- published_name=f'muyu-hub-{version}.jar' if channel=='universal' else binary.name
+ published_name=jar.name if channel=='universal' else binary.name
  shutil.copy2(binary,site/published_name)
  channel_history=history;channel_notes=stage/'notes.txt'
  if channel!='universal':
@@ -44,6 +44,12 @@ with tarfile.open(archive,'w:gz') as z:
   if p.is_file():z.add(p,arcname=p.relative_to(site))
 print('Staged universal release: '+str(stage),flush=True)
 if not args.publish:raise SystemExit(0)
+if subprocess.run(['git','status','--porcelain'],cwd=ROOT,capture_output=True,text=True,check=True).stdout.strip():raise RuntimeError('Commit all current source changes before publishing')
+branch=subprocess.run(['git','branch','--show-current'],cwd=ROOT,capture_output=True,text=True,check=True).stdout.strip()
+if branch!='tslhub-universal':raise RuntimeError('Publish from the tslhub-universal branch')
+commit=subprocess.run(['git','rev-parse','HEAD'],cwd=ROOT,capture_output=True,text=True,check=True).stdout.strip()
+remote_head=subprocess.run(['git','ls-remote','origin','refs/heads/'+branch],cwd=ROOT,capture_output=True,text=True,check=True).stdout.split()
+if not remote_head or remote_head[0]!=commit:raise RuntimeError('Push the validated commit before releasing')
 ssh=['ssh','-T','-o','BatchMode=yes','-o','ConnectTimeout=10','qiye-server']
 expected=subprocess.run([*ssh,'sha256sum /opt/tsl-hub-updates/current/SHA256SUMS'],capture_output=True,text=True,check=True).stdout.split()[0]
 remote=subprocess.run([*ssh,'mktemp -d /tmp/tsl-hub-universal.XXXXXX'],capture_output=True,text=True,check=True).stdout.strip()
@@ -62,3 +68,18 @@ def verify(channel):
  return {'channel':channel,'version':manifest['version'],'url':manifest['url'],'sha256':manifest['sha256'],'bytes':len(binary)}
 with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(verify,('universal','26.1.2','26.3')))
 (stage/'public-verification.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps({'publishedAndVerified':results}),flush=True)
+# Verify both files using the exact transport used by Minecraft, including ordinary TLS trust.
+subprocess.run(['python3','test-published-update.py','https://101.42.109.219/tsl-hub/universal/latest.json','64000',checksums['universal/latest.json']],cwd=ROOT,check=True)
+subprocess.run(['python3','test-published-update.py','https://101.42.109.219/tsl-hub/'+jar.name,str(receipt['bytes']),receipt['sha256']],cwd=ROOT,check=True)
+if args.migrate_github:
+ # Existing clients check the old fixed URL. It points at this verified self-hosted binary once.
+ backup=stage/'github-before';backup.mkdir()
+ subprocess.run(['gh','release','download','tslhub-updates','--repo','Damomo11/cloud-store-mod','--pattern','latest.json','--dir',str(backup)],cwd=ROOT,check=True)
+ subprocess.run(['gh','release','upload','tslhub-updates','--repo','Damomo11/cloud-store-mod',str(site/'universal/latest.json'),'--clobber'],cwd=ROOT,check=True)
+ command=['python3','test-published-update.py','https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json','64000',checksums['universal/latest.json']]
+ for attempt in range(3):
+  result=subprocess.run(command,cwd=ROOT)
+  if result.returncode==0:break
+  if attempt==2:raise RuntimeError('Old GitHub migration manifest has not matched the self-hosted release; verify before retrying migration')
+  print('Waiting for GitHub migration manifest propagation…',flush=True);time.sleep(5)
+ (stage/'github-migration.json').write_text(json.dumps({'source':'https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json','target':'https://101.42.109.219/tsl-hub/universal/latest.json','version':version,'sha256':checksums['universal/latest.json']},indent=2)+'\n')

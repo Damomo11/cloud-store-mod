@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify public GitHub downloads through the exact production Java transport and system TLS trust."""
+"""Verify published downloads through the exact production Java transport and system TLS trust."""
 from pathlib import Path
 import subprocess,sys
 root=Path(__file__).resolve().parent;java=Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin';out=root/'build/update-http-test/published-classes';out.mkdir(parents=True,exist_ok=True)

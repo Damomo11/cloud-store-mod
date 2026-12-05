@@ -114,6 +114,8 @@ public final class GhastBuilder {
     public static void start() throws Exception {
         install();
         if(running)throw new IllegalStateException("已有自动建造任务");
+        dev.cloudflight.freecam.HubFreecam.returnBody();
+        if(dev.cloudflight.freecam.HubFreecam.active())throw new IllegalStateException("请先回魂，再开始自动建造");
         BuildProjects.prepare();
         var project=BuildProjects.selected();var initialGear=GhastEquipment.read(MC.player);
         if(project!=null && !project.mount().isEmpty() && !project.mount().equals(String.valueOf(initialGear.mount())))

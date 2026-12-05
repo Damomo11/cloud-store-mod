@@ -6,5 +6,6 @@
   "key.flight_console.accept_travel": "切换同意请求我过去",
   "key.flight_console.repair": "开始或停止修装备",
   "key.category.flight_console.building": "TSL Hub · 自动建造",
-  "key.flight_console.build_resume": "恢复所选建筑"
+  "key.flight_console.build_resume": "恢复所选建筑",
+  "key.flight_console.freecam": "灵魂出窍 / 回魂"
 }

@@ -14,7 +14,14 @@
     "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",
     "BuildKeyboardMixin",
-    "BuildMouseMixin"
+    "BuildMouseMixin",
+    "FreecamMinecraftMixin",
+    "FreecamMinecraftPickMixin",
+    "FreecamRendererPickMixin",
+    "FreecamEntityMixin",
+    "FreecamPlayerMixin",
+    "TweakerooFreecamInputMixin",
+    "FreecamGameModeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

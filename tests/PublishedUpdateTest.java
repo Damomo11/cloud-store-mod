@@ -7,6 +7,6 @@ public final class PublishedUpdateTest {
   byte[] bytes=HubUpdateTransport.fetch(http,URI.create(args[0]),Integer.parseInt(args[1]));
   String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
   if(!hash.equals(args[2]))throw new AssertionError("Published update bytes differ from validated build");
-  System.out.println("PUBLISHED_GITHUB_TRANSPORT_OK bytes="+bytes.length+" sha256="+hash);
+  System.out.println("PUBLISHED_UPDATE_TRANSPORT_OK bytes="+bytes.length+" sha256="+hash);
  }
 }

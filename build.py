@@ -66,6 +66,10 @@ def dependencies(target):
     jars = [p for p in sorted((args.prism / 'libraries').rglob('*.jar'))
             if '/com/mojang/minecraft/' not in str(p) or '/26.3/' in str(p)]
     jars += sorted(deps.glob('*.jar'))
+    spec = importlib.util.spec_from_file_location('hub_build_dependencies', root / 'build-dependencies.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    jars.append(module.mixin_extras(jars, deps))
     for pattern in ('litematica-fabric-*.jar', 'malilib-fabric-*.jar'):
         matches = sorted(mods.glob(pattern))
         if len(matches) != 1:
@@ -96,7 +100,7 @@ def build(target):
     generated.parent.mkdir(parents=True, exist_ok=True)
     generated.write_text('package dev.cloudflight;\npublic final class BuildTarget {\n'
                          f' public static final String MINECRAFT = "{target}";\n'
-                         ' public static final String UPDATE_SOURCE = "https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json";\n'
+                         ' public static final String UPDATE_SOURCE = "https://101.42.109.219/tsl-hub/universal/latest.json";\n'
                          ' private BuildTarget() {}\n}\n')
     sources.append(generated)
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath,

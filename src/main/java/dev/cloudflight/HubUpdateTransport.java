@@ -8,7 +8,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.*;
 
-/** GitHub release downloads redirect to its asset CDN; never follow arbitrary update redirects. */
+/** Self-hosted updates use HTTPS directly; legacy GitHub migration only follows its official asset CDN. */
 final class HubUpdateTransport {
     private static final Set<String> GITHUB_HOSTS=Set.of("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com");
     private HubUpdateTransport() {}

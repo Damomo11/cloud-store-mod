@@ -8,6 +8,18 @@ import subprocess
 import zipfile
 
 
+def mixin_extras(jars, destination):
+    """Compile against the same MixinExtras already provided by the pinned Fabric Loader."""
+    loader = max((p for p in jars if p.name.startswith('fabric-loader-')), key=lambda p: p.name)
+    with zipfile.ZipFile(loader) as archive:
+        names = [n for n in archive.namelist() if n.startswith('META-INF/jars/mixinextras-fabric-') and n.endswith('.jar')]
+        if len(names) != 1:
+            raise RuntimeError('Fabric Loader must provide one MixinExtras library')
+        output = destination / Path(names[0]).name
+        output.write_bytes(archive.read(names[0]))
+        return output
+
+
 def prepare(root, prism, target):
     import json
     lock = json.loads((root / 'build-targets' / (target + '.json')).read_text())
@@ -54,4 +66,5 @@ def prepare(root, prism, target):
         for name in archive.namelist():
             if name.startswith('META-INF/jars/') and name.endswith('.jar'):
                 (nested / Path(name).name).write_bytes(archive.read(name))
+    mixin_extras(jars, nested)
     return jars + sorted(nested.glob('*.jar'))

@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parent
 WORK=ROOT/'build/universal'
 CONFIG=json.loads((ROOT/'build-targets/universal.json').read_text())
 TARGETS=list(CONFIG['targets'])
-CHANNEL='https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json'
+CHANNEL='https://101.42.109.219/tsl-hub/universal/latest.json'
 PRISM=Path.home()/'Library/Application Support/PrismLauncher'
 JAVA=PRISM/'java/java-runtime-epsilon/bin'
 
@@ -25,7 +25,7 @@ JAVA=PRISM/'java/java-runtime-epsilon/bin'
 def fingerprint():
     digest=hashlib.sha256()
     paths=sorted(p for p in (ROOT/'src').rglob('*') if p.is_file())
-    paths += [ROOT/'compat_source.py',ROOT/'compat_symbols.py',ROOT/'build-universal.py',*sorted((ROOT/'build-targets').glob('*.json'))]
+    paths += [ROOT/'compat_source.py',ROOT/'compat_symbols.py',ROOT/'build-universal.py',ROOT/'build-dependencies.py',ROOT/'build.py',*sorted((ROOT/'build-targets').glob('*.json'))]
     for path in paths:digest.update(path.relative_to(ROOT).as_posix().encode()+b'\0'+path.read_bytes()+b'\0')
     return digest.hexdigest()
 

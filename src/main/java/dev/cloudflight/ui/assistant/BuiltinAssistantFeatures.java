@@ -15,6 +15,7 @@ public final class BuiltinAssistantFeatures {
     public static AssistantRegistry createDefault() {
         AssistantRegistry registry = new AssistantRegistry();
         registry.register(new AutoReconnectFeature());
+        registry.register(new FreecamFeature());
 
         registry.register(new TeleportFeature(
             "tpa-come",

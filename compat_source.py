@@ -75,10 +75,11 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     button_render = 'renderContents' if symbols.method('net.minecraft.client.gui.components.AbstractButton','renderContents') else 'renderWidget'
     for path in (source_root/'src/main/java').rglob('*.java'):
         rel = path.relative_to(source_root/'src/main/java')
-        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java') or rel.name.startswith(('Legacy','NativePrinter')):
+        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java','FreecamMinecraftPickMixin.java') or rel.name.startswith(('Legacy','NativePrinter')):
             continue
         s = path.read_text()
         s = s.replace('GuiGraphicsExtractor','GuiGraphics').replace('extractWidgetRenderState','renderWidget').replace('extractRenderState','render').replace('extractBackground','renderBackground').replace('extractContents',button_render).replace('extractImage','renderImage')
+        if not symbols.has('net.minecraft.client.player.ClientInput'):s=s.replace('ClientInput','Input')
         s = s.replace('g.text(', 'g.drawString(').replace('graphics.text(', 'graphics.drawString(').replace('g.item(', 'g.renderItem(').replace('g.itemDecorations(', 'g.renderItemDecorations(')
         s = s.replace('addClientSystemMessage(', 'addMessage(').replace('handleContainerInput','handleInventoryMouseClick').replace('ContainerInput','ClickType')
         s = s.replace('net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper','net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper').replace('KeyMappingHelper.','KeyBindingHelper.').replace('registerKeyMapping(', 'registerKeyBinding(')
@@ -87,7 +88,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
         if old_identifier:
             s = re.sub(r'\bIdentifier\b','ResourceLocation',s).replace('.identifier()', '.location()')
         if not symbols.has('net.minecraft.util.Util'): s=s.replace('net.minecraft.util.Util','net.minecraft.Util')
-        if '/mixin/' in '/'+str(rel): s=s.replace('remap=false','remap=true')
+        if '/mixin/' in '/'+str(rel) and path.name!='TweakerooFreecamInputMixin.java': s=s.replace('remap=false','remap=true')
         if old_pose:
             s=s.replace('.pushMatrix()','.pushPose()').replace('.popMatrix()','.popPose()')
             s=calls(s,'g.pose().translate(',lambda a:'g.pose().translate('+','.join(a+['0'] if len(a)==2 else a)+')')
@@ -190,9 +191,9 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     s=s.replace('client.keymapping.v1.KeyMappingHelper','client.keybinding.v1.KeyBindingHelper').replace('KeyMappingHelper.','KeyBindingHelper.')
     (java/'dev/cloudflight/compat/MinecraftCompat.java').parent.mkdir(parents=True,exist_ok=True)
     (java/'dev/cloudflight/compat/MinecraftCompat.java').write_text(s)
-    (java/'dev/cloudflight/BuildTarget.java').write_text('package dev.cloudflight;public final class BuildTarget {public static final String MINECRAFT="'+game+'";public static final String UPDATE_SOURCE="https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json";}')
+    (java/'dev/cloudflight/BuildTarget.java').write_text('package dev.cloudflight;public final class BuildTarget {public static final String MINECRAFT="'+game+'";public static final String UPDATE_SOURCE="https://101.42.109.219/tsl-hub/universal/latest.json";}')
     shutil.copytree(source_root/'src/main/resources',resources,dirs_exist_ok=True)
-    mixins=json.loads((resources/'muyu-flight.mixins.json').read_text());mixins['compatibilityLevel']='JAVA_21';mixins['client']=['FlightPacketMixin','ReconnectTargetMixin'];mixins['refmap']='tsl-hub-legacy-refmap.json';(resources/'muyu-flight.mixins.json').write_text(json.dumps(mixins,indent=2)+'\n')
+    mixins=json.loads((resources/'muyu-flight.mixins.json').read_text());mixins['compatibilityLevel']='JAVA_21';mixins['client']=['FlightPacketMixin','ReconnectTargetMixin','FreecamMinecraftMixin','FreecamRendererPickMixin','FreecamEntityMixin','FreecamPlayerMixin','TweakerooFreecamInputMixin','FreecamGameModeMixin'];mixins['refmap']='tsl-hub-legacy-refmap.json';(resources/'muyu-flight.mixins.json').write_text(json.dumps(mixins,indent=2)+'\n')
     meta=json.loads((resources/'fabric.mod.json').read_text());meta['version']=release_version;meta['depends']['minecraft']=game;meta['depends']['java']='>=21';meta.pop('jars',None);(resources/'fabric.mod.json').write_text(json.dumps(meta,indent=2)+'\n')
     all_sources='\n'.join(p.read_text() for p in java.rglob('*.java'))
     aliases=reflection_map(mapping,all_sources)

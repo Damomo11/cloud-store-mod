@@ -38,7 +38,7 @@ public class UpdaterLifecycleTest {
   check(method.invoke(fresh).equals(FabricLoader.origin.toRealPath()),"Existing mod origins remain valid update targets");
   Files.delete(FabricLoader.origin);
   try{method.invoke(fresh);throw new AssertionError("Missing origin must be rejected");}catch(InvocationTargetException e){check(e.getCause().getMessage().contains("运行中的插件文件已被移动或替换"),"Moved origins must report the actual cause");}
-  check(HubUpdater.UPDATE_SOURCE.equals("https://github.com/Damomo11/cloud-store-mod/releases/download/tslhub-updates/latest.json"),"All supported game versions use the GitHub release update channel");
+  check(HubUpdater.UPDATE_SOURCE.equals("https://101.42.109.219/tsl-hub/universal/latest.json"),"All supported game versions use the owner-hosted update channel");
   var validate=HubUpdater.class.getDeclaredMethod("validateJar",Path.class,String.class);validate.setAccessible(true);
   for(String game:List.of("26.1.2","26.3")) {
    var jar=base.resolve("target-"+game+".jar");

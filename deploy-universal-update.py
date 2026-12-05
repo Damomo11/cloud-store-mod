@@ -21,11 +21,11 @@ m=json.loads(payload['universal/latest.json']);version=m['version']
 if not version or any(c not in '0123456789.' for c in version):raise RuntimeError('Invalid release version')
 games=m['minecraft']
 if not isinstance(games,list) or len(games)!=17 or len(set(games))!=17:raise RuntimeError('Incomplete support matrix')
-allowed={'latest.json','history.json','universal/latest.json','release-checksums.json',f'muyu-hub-{version}.jar'}
+allowed={'latest.json','history.json','universal/latest.json','release-checksums.json',f'TSLHub-{version}-MC1.21.x-26.3-Universal.jar'}
 for game in ('26.1.2','26.3'):allowed|={game+'/latest.json',f'muyu-hub-0.10.0-compat+mc{game}.jar'}
 if set(payload)!=allowed or payload['latest.json']!=payload['26.3/latest.json']:raise RuntimeError('Missing universal or migration channel')
 for channel in ('universal','26.1.2','26.3'):
- manifest=json.loads(payload[channel+'/latest.json']);name=f'muyu-hub-{version}.jar' if channel=='universal' else f'muyu-hub-0.10.0-compat+mc{channel}.jar'
+ manifest=json.loads(payload[channel+'/latest.json']);name=f'TSLHub-{version}-MC1.21.x-26.3-Universal.jar' if channel=='universal' else f'muyu-hub-0.10.0-compat+mc{channel}.jar'
  if manifest['modId']!='flight_console' or manifest['bytes']!=len(payload[name]) or manifest['sha256']!=checksums[name] or manifest['url']!='https://101.42.109.219/tsl-hub/'+name:raise RuntimeError('Manifest mismatch')
  with zipfile.ZipFile(io.BytesIO(payload[name])) as jar:
   meta=json.loads(jar.read('fabric.mod.json'))

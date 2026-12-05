@@ -8,6 +8,8 @@ public final class UniversalLinkSmoke {
   var runtime=fabric.getModContainer("flight_console_runtime").orElseThrow();
   String selected=(String)Class.forName("dev.cloudflight.BuildTarget",true,loader).getField("MINECRAFT").get(null);
   if(!game.equals(selected))throw new AssertionError("Wrong runtime: "+selected+" in "+game);
+  String source=(String)Class.forName("dev.cloudflight.BuildTarget",true,loader).getField("UPDATE_SOURCE").get(null);
+  if(!source.equals("https://101.42.109.219/tsl-hub/universal/latest.json"))throw new AssertionError("Runtime uses another update server: "+game);
   int count=0;
   for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight"))) {
    for(Path file:paths.filter(p->p.toString().endsWith(".class")).toList()) {
@@ -30,6 +32,21 @@ public final class UniversalLinkSmoke {
   if(Arrays.stream(listener.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightTime")))throw new AssertionError("Flight packet mixin did not apply");
   Class<?> connect=nativeClass.apply("net.minecraft.client.gui.screens.ConnectScreen");
   if(Arrays.stream(connect.getDeclaredMethods()).noneMatch(m->m.getName().contains("rememberTarget")))throw new AssertionError("Reconnect mixin did not apply");
+  for(var entry:Map.of("net.minecraft.client.Minecraft",List.of("freecamUse","freecamAttack","freecamContinue"),
+      "net.minecraft.world.entity.Entity",List.of("freecamTurn"),"net.minecraft.client.player.LocalPlayer",List.of("keepBodyTicking"),
+      "net.minecraft.client.multiplayer.MultiPlayerGameMode",List.of("freecamPlace","freecamBreak","freecamContinue")).entrySet()) {
+   var methods=nativeClass.apply(entry.getKey()).getDeclaredMethods();
+   for(String hook:entry.getValue())if(Arrays.stream(methods).noneMatch(m->m.getName().contains(hook)))throw new AssertionError("Freecam guard missing: "+entry.getKey()+"/"+hook);
+  }
+  var pick=nativeClass.apply(game.startsWith("1.")?"net.minecraft.client.renderer.GameRenderer":"net.minecraft.client.Minecraft");
+  if(Arrays.stream(pick.getDeclaredMethods()).noneMatch(m->m.getName().contains("freecamPick")))throw new AssertionError("Freecam ray mixin missing");
+  if(fabric.isModLoaded("tweakeroo")) {
+   var camera=Class.forName("fi.dy.masa.tweakeroo.util.CameraUtils",false,loader);
+   if(Arrays.stream(camera.getDeclaredMethods()).noneMatch(m->m.getName().contains("allowReachableBlockInput")))throw new AssertionError("Tweakeroo input bridge missing");
+   var feature=Class.forName("fi.dy.masa.tweakeroo.config.FeatureToggle",false,loader);
+   feature.getField("TWEAK_FREE_CAMERA");feature.getMethod("getBooleanValue");feature.getMethod("setBooleanValue",boolean.class);
+   Class.forName("fi.dy.masa.tweakeroo.util.CameraEntity",false,loader).getMethod("getCamera");
+  }
   if(game.startsWith("1.")) {
    Class<?> access=Class.forName("dev.cloudflight.ClientAccess",true,loader);
    Method field=access.getDeclaredMethod("findField",Class.class,String.class);field.setAccessible(true);

@@ -758,6 +758,12 @@
       "url": "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar",
       "sha512": "3a9ac4c7ff484c0cd962d54f685dd5384f4120b5acb9c377b92d20c08242ad0480a1fa7ddfa7d2a1ba2b4c2d297465e954a900bee8ace57caadc55a17a5657e0",
       "size": 1988880
+    },
+    {
+      "path": "mods/tweakeroo-fabric-26.3-0.30.1.jar",
+      "local": "/Users/kaijimima1234/Library/Application Support/PrismLauncher/instances/Minecraft 26.3(1)/.minecraft/mods/tweakeroo-fabric-26.3-0.30.1.jar",
+      "size": 709011,
+      "sha512": "190304ffcbee51ef7e6606fbb1060032fdebe78d3bcc2c60e84876f434b696c27fb2f8302c1179467f4622312bdfc609d31209e91b098fe5a61fc0148f0bdeb5"
     }
   ]
 }

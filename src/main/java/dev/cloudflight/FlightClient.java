@@ -35,7 +35,7 @@ public final class FlightClient implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("flight_console");
     private static FlightClient instance;
     private KeyMapping openKey, stopKey;
-    private KeyMapping comeKey, travelKey, repairKey;
+    private KeyMapping comeKey, travelKey, repairKey, freecamKey;
     private FlightData data;
     private GeneralData general;
     private HubWarehouse warehouse;
@@ -70,8 +70,10 @@ public final class FlightClient implements ClientModInitializer {
         comeKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_come", MinecraftCompat.keyboard(), -1, category));
         travelKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_travel", MinecraftCompat.keyboard(), -1, category));
         repairKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.repair", MinecraftCompat.keyboard(), -1, category));
+        if(!dev.cloudflight.freecam.HubFreecam.externalInstalled())freecamKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.freecam",MinecraftCompat.keyboard(),InputConstants.KEY_C,category));
         repair = new RepairController(new MinecraftRepairDriver(this));
         instance = this;
+        dev.cloudflight.freecam.HubFreecam.install();
         dev.cloudflight.reconnect.AutoReconnect.install();
         if(dev.cloudflight.compat.PrinterCapabilities.supported()) {
             dev.cloudflight.building.GhastBuilder.install();
@@ -81,9 +83,9 @@ public final class FlightClient implements ClientModInitializer {
             data instanceof dev.cloudflight.ui.warehouse.WarehouseContainerTooltip.Data container
                 ? new dev.cloudflight.ui.warehouse.WarehouseContainerTooltip(container.item()) : null);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> updater.stopping());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {try{dev.cloudflight.freecam.HubFreecam.returnBody();}finally{updater.stopping();}});
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","speed_diagnostics"),(graphics,delta)->{
-            if(MinecraftCompat.screen(Minecraft.getInstance())==null)FlightHud.render(this,graphics,8);
+            if(MinecraftCompat.screen(Minecraft.getInstance())==null){FlightHud.render(this,graphics,8);dev.cloudflight.freecam.FreecamHud.render(graphics);}
         });
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!overlay) {repair.message(message.getString(), monotonicMillis());warehouse.message(message.getString());handleTeleport(message);}
@@ -93,6 +95,7 @@ public final class FlightClient implements ClientModInitializer {
 
     private void tick(Minecraft client) {
         while (stopKey.consumeClick()) stop();
+        while(freecamKey!=null&&freecamKey.consumeClick())if(client.player!=null&&MinecraftCompat.screen(client)==null){try{dev.cloudflight.freecam.HubFreecam.toggle();}catch(RuntimeException error){notifyUser(message(error));}}
         if (controller != null) controller.tick();
         repair.tick(monotonicMillis());
         while (comeKey.consumeClick()) if (client.player != null && client.level != null && MinecraftCompat.screen(client) == null) toggleFromKey(TeleportRequests.Direction.COME);
@@ -122,6 +125,7 @@ public final class FlightClient implements ClientModInitializer {
     public KeyMapping comeKey() {return comeKey;}
     public KeyMapping travelKey() {return travelKey;}
     public KeyMapping repairKey() {return repairKey;}
+    public KeyMapping freecamKey(){return freecamKey;}
     public boolean repairing() {return repair != null && repair.running();}
     public String repairStatus() {return repair == null ? "" : repair.status();}
     static long monotonicMillis() {return System.nanoTime() / 1_000_000;}
@@ -138,6 +142,8 @@ public final class FlightClient implements ClientModInitializer {
         if (flying()) throw new IllegalStateException("请先停止飞行并安全落地");
         if (!general.warning().isEmpty()) throw new IllegalStateException(general.warning());
         var settings = general.settings(serverScope());
+        dev.cloudflight.freecam.HubFreecam.returnBody();
+        if(dev.cloudflight.freecam.HubFreecam.active())throw new IllegalStateException("请先回魂，再开始修装备");
         repair.start(settings.repair(), monotonicMillis());
     }
     public void bind(KeyMapping mapping, InputConstants.Key key) {
@@ -262,6 +268,8 @@ public final class FlightClient implements ClientModInitializer {
     public void start(FlightData.Point target, String name, boolean automaticHeight, FlightOptions flightOptions) throws Exception {
         if (repairing()) throw new IllegalStateException("请先停止修装备");
         if (flying()) throw new IllegalStateException("已有飞行任务，请先停止");
+        dev.cloudflight.freecam.HubFreecam.returnBody();
+        if(dev.cloudflight.freecam.HubFreecam.active())throw new IllegalStateException("请先回魂，再开始自动飞行");
         String scope = scope();
         FlightData.Visit visit = data.visit(scope, name, target, "准备起飞", automaticHeight);
         FlightController next = new FlightController();
@@ -281,6 +289,7 @@ public final class FlightClient implements ClientModInitializer {
         }
     }
     public void stop() {
+        dev.cloudflight.freecam.HubFreecam.returnBody();
         dev.cloudflight.reconnect.AutoReconnect.stop();
         if(dev.cloudflight.compat.PrinterCapabilities.supported())
             dev.cloudflight.building.GhastBuilder.pause("玩家按下停止");

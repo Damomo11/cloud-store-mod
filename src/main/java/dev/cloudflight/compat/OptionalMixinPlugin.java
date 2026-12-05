@@ -9,6 +9,9 @@ public final class OptionalMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {}
     public String getRefMapperConfig(){return null;}
     public boolean shouldApplyMixin(String targetClassName,String mixinClassName){
+        if(mixinClassName.endsWith("TweakerooFreecamInputMixin"))return net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("tweakeroo");
+        if(mixinClassName.endsWith("FreecamMinecraftPickMixin"))return dev.cloudflight.BuildTarget.MINECRAFT.startsWith("26.");
+        if(mixinClassName.endsWith("FreecamRendererPickMixin"))return !dev.cloudflight.BuildTarget.MINECRAFT.startsWith("26.");
         if(mixinClassName.contains("NativePrinter")||mixinClassName.endsWith("LegacyProjectionSaveMixin")||mixinClassName.endsWith("GhastMiningGuardMixin")||mixinClassName.endsWith("GhastProjectionWorldMixin"))return PrinterCapabilities.supported();
         return true;
     }
