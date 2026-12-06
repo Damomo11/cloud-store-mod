@@ -21,6 +21,8 @@ public final class GhastFlightTest {
         check(GhastFlight.passed(Vec3.ZERO,new Vec3(2,0,0),new Vec3(1,.1,0),.2),"a traversed waypoint must not require stopping exactly on it");
         check(!GhastFlight.passed(Vec3.ZERO,new Vec3(2,0,0),new Vec3(1,.3,0),.2),"a route point outside the swept radius must remain pending");
         check(GhastFlight.steering(new Vec3(1,0,0),new Vec3(.2,0,0),false).equals(Vec3.ZERO),"stationary braking must coast rather than turn the camera backwards");
+        check(GhastFlight.settled(new Vec3(.15,0,0),new Vec3(.03,0,0)),"safe coasting endpoint must not oscillate waiting for an arbitrary velocity threshold");
+        check(!GhastFlight.settled(new Vec3(.15,0,0),new Vec3(-.03,0,0)),"arrival accepted inertia carrying the mount outside the checked margin");
         check(GhastFlight.steeringInput(new Vec3(1,0,0),0,false,false,false).left(),"world east must use vanilla left strafe at yaw zero");
         check(GhastFlight.steeringInput(new Vec3(0,0,-1),0,false,false,false).backward(),"world north must use backward input without rotating the player");
         check(GhastFlight.steeringInput(new Vec3(5,0,0),31,false,false,true).equals(Input.EMPTY),"speed limiting must coast without movement input");
@@ -62,6 +64,22 @@ public final class GhastFlightTest {
             }
             check(next==points.length,"continuous route failed to converge at fixed yaw "+yaw+" after "+ticks+" ticks, pos="+pos);
             check(movingArrivals==points.length,"normal route points introduced full stops at yaw "+yaw);
+        }
+        for(float yaw:new float[]{9.234f,22.5f,37,-122.120026f,179})for(var target:new Vec3[]{new Vec3(0,0,-24),new Vec3(20,0,20)})for(double initial:new double[]{0,.18,-.18}){
+            var from=Vec3.ZERO;var pos=new Vec3(initial,0,0);var velocity=Vec3.ZERO;boolean stopped=false;
+            var direction=target.normalize();double widest=0;
+            for(int tick=0;tick<2000;tick++){
+                var steer=GhastFlight.routeSteering(pos,from,target,velocity);
+                var input=GhastFlight.steeringInput(steer,yaw,false,false,false);
+                velocity=velocity.add(acceleration(input,yaw)).scale(.91);pos=pos.add(velocity);
+                var across=pos.subtract(direction.scale(pos.dot(direction)));widest=Math.max(widest,across.length());
+                check(pos.dot(direction)>-.25 && pos.dot(direction)<target.length()+.25,"repair braking escaped the checked segment at yaw "+yaw);
+                if(GhastFlight.settled(target.subtract(pos),velocity)){stopped=true;break;}
+            }
+            check(stopped,"checked repair corridor did not settle at yaw "+yaw+", position="+pos);
+            check(widest<.25,"quantized riding drift escaped the checked corridor at yaw "+yaw+": "+widest);
+            for(int coast=0;coast<30;coast++){velocity=velocity.scale(.91);pos=pos.add(velocity);}
+            check(pos.distanceTo(target)<.25,"released riding inertia drifted outside the checked arrival margin");
         }
         System.out.println("Passed swept waypoint, coasting, fixed-camera WASD and measured-inertia continuous cornering checks");
     }

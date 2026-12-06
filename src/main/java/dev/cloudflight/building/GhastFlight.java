@@ -14,6 +14,7 @@ public final class GhastFlight {
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age;
     private Vec3 goal;
+    private Vec3 routeStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
     private int still;
@@ -38,16 +39,19 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=0;last=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void route(List<Vec3> points){
         if(points.isEmpty())throw new IllegalArgumentException("补修路线为空");
+        if(mc.player==null || !(mc.player.getVehicle() instanceof HappyGhast mount))throw new IllegalStateException("路线移动需要乐魂驾驶位");
         target(points.getFirst());routeSteps.addAll(points.subList(1,points.size()));
+        routeStart=mount.position();
     }
     private boolean nextWaypoint(){
         if(routeSteps.isEmpty())return false;
-        release();waypoint(routeSteps.removeFirst());return true;
+        var previous=goal;boolean following=routeStart!=null;
+        release();waypoint(routeSteps.removeFirst());if(following)routeStart=previous;return true;
     }
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
@@ -69,12 +73,28 @@ public final class GhastFlight {
         return point.distanceToSqr(from.add(step.scale(t)))<=radius*radius;
     }
     public static Vec3 steering(Vec3 delta,Vec3 velocity,boolean through) {
+        if(!through && settled(delta,velocity))return Vec3.ZERO;
         if(through) {
             var direction=delta.normalize();var lateral=velocity.subtract(direction.scale(velocity.dot(direction)));
             return delta.subtract(lateral.scale(10));
         }
         var steer=delta.subtract(velocity.scale(10));
         return delta.dot(velocity)>0 && steer.dot(delta)<0?Vec3.ZERO:steer;
+    }
+    public static boolean settled(Vec3 delta,Vec3 velocity){
+        return delta.length()<ARRIVAL_RADIUS
+            && delta.subtract(velocity.scale(10)).length()<ARRIVAL_RADIUS;
+    }
+    public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity){
+        var delta=to.subtract(pos);if(settled(delta,velocity))return Vec3.ZERO;
+        var line=to.subtract(from).multiply(1,0,1);double length=line.length();
+        if(length<1e-6)return steering(delta,velocity,false);
+        if(delta.lengthSqr()<.25)return delta.subtract(velocity.scale(10));
+        var direction=line.scale(1/length);var offset=pos.subtract(from).multiply(1,0,1);
+        double along=Math.clamp(offset.dot(direction),0,length);
+        var across=pos.subtract(from.add(direction.scale(along))).multiply(1,0,1);
+        var aim=direction.scale(Math.min(2,length-along)).subtract(across.scale(4));
+        return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
     }
     private boolean move(HappyGhast mount,boolean through,double speedLimit) {
         if(goal==null)return true;
@@ -93,27 +113,31 @@ public final class GhastFlight {
         }
         if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
         last=pos;
-        if(!through && goal.distanceTo(pos)<ARRIVAL_RADIUS && velocity.length()<.005) {
+        if(!through && settled(goal.subtract(pos),velocity)) {
             coast();
             if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
         if(age>1200 || still>120)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
-        Vec3 steer=steering(delta,velocity,through);
+        Vec3 steer=!through && routeStart!=null && Double.isNaN(clearanceY)
+            ?routeSteering(pos,routeStart,goal,velocity):steering(delta,velocity,through);
         if(steer.length()<.1){coast();return false;}
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));
         Vec3 direction=steer.normalize();
-        AABB next=mount.getBoundingBox().move(direction.scale(Math.min(.7,delta.length()))).inflate(.06);
+        var step=direction.scale(Math.min(.7,delta.length()));
+        // Braking must not probe past the requested landing plane into its supporting floor.
+        step=new Vec3(step.x,Math.clamp(step.y,Math.min(0,delta.y),Math.max(0,delta.y)),step.z);
+        AABB next=mount.getBoundingBox().move(step).inflate(.06,0,.06);
         if(!mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(next.minX,next.minY,next.minZ),net.minecraft.core.BlockPos.containing(next.maxX,next.maxY,next.maxZ)))
             {release();return false;}
-        var riderNext=mc.player.getBoundingBox().move(direction.scale(Math.min(.7,delta.length()))).inflate(.04);
+        var riderNext=mc.player.getBoundingBox().move(step).inflate(.04,0,.04);
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
             release();
             // Clear a blocked horizontal passage by moving above the nearby roof, then re-approach.
             if(Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
-                var up=mount.getBoundingBox().move(0,.8,0).inflate(.06);
-                var riderUp=mc.player.getBoundingBox().move(0,.8,0).inflate(.04);
+                var up=mount.getBoundingBox().move(0,.8,0).inflate(.06,0,.06);
+                var riderUp=mc.player.getBoundingBox().move(0,.8,0).inflate(.04,0,.04);
                 if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)
                         && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
                         && mc.level.noCollision(mc.player,mc.player.getBoundingBox().expandTowards(0,.8,0))){
