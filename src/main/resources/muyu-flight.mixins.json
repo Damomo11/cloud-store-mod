@@ -13,6 +13,7 @@
     "NativePrinterProtocolMixin",
     "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",
+    "BackgroundWindowMixin",
     "BuildKeyboardMixin",
     "BuildMouseMixin"
   ],

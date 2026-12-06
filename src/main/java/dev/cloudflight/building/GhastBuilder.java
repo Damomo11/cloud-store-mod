@@ -762,7 +762,7 @@ public final class GhastBuilder {
         // before planning receipt capacity, even when they belong to this layer.
         var needed=allDemand();var loose=GhastInventory.counts(false);
         for(int keep:new int[]{64,0}) {
-            if(keep==0 && GhastInventory.emptySlots()>=(supplyWindow.isEmpty()?6:18))break;
+            if(keep==0 && GhastInventory.emptySlots()>=18)break;
             for(var e:loose.entrySet()) {
                 if(!needed.containsKey(e.getKey()) || !inventory.pack(e.getKey(),keep,needed.keySet()))continue;
                 afterPacking="supply";

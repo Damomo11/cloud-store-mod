@@ -26,7 +26,7 @@ public final class GhastFlight {
     public void coast(){command(Input.EMPTY,false);}
     private void command(Input input,boolean force) {
         if(mc.player==null)return;
-        boolean changed=force || !input.equals(lastCommand) || mc.player.isShiftKeyDown()!=input.shift();
+        boolean changed=force || !input.equals(lastCommand) || !input.equals(mc.player.input.keyPresses) || mc.player.isShiftKeyDown()!=input.shift();
         mc.options.keyUp.setDown(input.forward());mc.options.keyDown.setDown(input.backward());
         mc.options.keyLeft.setDown(input.left());mc.options.keyRight.setDown(input.right());
         mc.options.keyJump.setDown(input.jump());mc.options.keyShift.setDown(input.shift());

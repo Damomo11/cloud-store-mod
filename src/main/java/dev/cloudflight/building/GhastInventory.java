@@ -54,6 +54,16 @@ public final class GhastInventory {
         for(int i=0;i<36;i++)if(p.getInventory().getItem(i).isEmpty())count++;
         return count;
     }
+    /** Only ordinary loose stacks can receive the plain warehouse rows used by the builder. */
+    public static int mergeRoom(Item item) {
+        int room=0;var player=Minecraft.getInstance().player;if(player==null)return 0;
+        for(int i=0;i<36;i++) {
+            var stack=player.getInventory().getItem(i);
+            if(!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()))
+                room+=Math.max(0,stack.getMaxStackSize()-stack.getCount());
+        }
+        return room;
+    }
     /** Existing plain project material and boxes containing only project material can be reused on resume. */
     public static int constructionSlots(Set<Item> materials,boolean firstStart){
         int slots=0;var player=Minecraft.getInstance().player;if(player==null)return 0;

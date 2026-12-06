@@ -4,6 +4,15 @@ public final class GhastSupplyDeliveryTest {
     static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
     static void set(Object o,String field,Object value)throws Exception{var f=o.getClass().getDeclaredField(field);f.setAccessible(true);f.set(o,value);}
     static Object get(Object o,String field)throws Exception{var f=o.getClass().getDeclaredField(field);f.setAccessible(true);return f.get(o);}
+    static GhastSupply allocation(Item item,long needed,long held,int empty,int room,long...stock)throws Exception{
+        GhastInventory.have=Map.of(item,held);GhastInventory.empty=empty;GhastInventory.room=Map.of(item,room);
+        var inventory=new com.google.gson.JsonObject();var rows=new com.google.gson.JsonArray();inventory.add("items",rows);
+        String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString();
+        for(int i=0;i<stock.length;i++){
+            var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("itemKey",id+"|"+String.format("%040d",i));row.addProperty("available",stock[i]);row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
+        }
+        var s=new GhastSupply(Map.of(item,needed),false);set(s,"stock",inventory);var method=GhastSupply.class.getDeclaredMethod("allocate");method.setAccessible(true);method.invoke(s);return s;
+    }
     static GhastSupply start()throws Exception{
         var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=Map.of();GhastBuilder.events.clear();
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
@@ -11,6 +20,18 @@ public final class GhastSupplyDeliveryTest {
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();var cloud=FlightClient.instance().cloud;
+        // Supply allocation reads vanilla item metadata. Supply a client shell without a constructor,
+        // renderer, world, connection or window; the transport below remains entirely offline.
+        var unsafeField=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafeField.setAccessible(true);
+        var clientField=net.minecraft.client.Minecraft.class.getDeclaredField("instance");clientField.setAccessible(true);
+        clientField.set(null,((sun.misc.Unsafe)unsafeField.get(null)).allocateInstance(net.minecraft.client.Minecraft.class));
+        // 26.3 loads item components from datapacks; this offline fixture needs only vanilla stack limits.
+        for(var item:List.of(Items.STONE,Items.OAK_SIGN,Items.SHULKER_BOX)){
+            var holder=item.builtInRegistryHolder();try{
+                var bound=holder.getClass().getMethod("areComponentsBound");
+                if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX?1:64).build());
+            }catch(NoSuchMethodException olderRuntime){}
+        }
         var delayed=start();delayed.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");delayed.tick();check(delayed.pending()&&!delayed.ready(),"completion message acknowledged items before pickup");
         var window=get(delayed,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-2000);set(window,"noticeAt",System.currentTimeMillis()-2000);set(window,"changeAt",System.currentTimeMillis()-2000);GhastInventory.have=Map.of(Items.STONE,64L);delayed.tick();check(delayed.pending(),"new pickup did not observe stability");stableFull(delayed);check(delayed.ready()&&!delayed.pending()&&cloud.posts==0,"actual full pickup did not wake the 15-second wait safely");
         var noReceipt=start();noReceipt.tick();window=get(noReceipt,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(noReceipt,"next",0L);noReceipt.tick();check(noReceipt.pending(),"idle alone closed an old order");
@@ -29,6 +50,15 @@ public final class GhastSupplyDeliveryTest {
         GhastInventory.have=Map.of(Items.SHULKER_BOX,2L);boxes.tick();stableFull(boxes);check(boxes.ready()&&!boxes.pending(),"empty-box pickup was not reconciled");
         cloud.quoteShortage=true;var changed=GhastSupply.emptyBoxes(2);changed.tick();changed.tick();check(changed.ready()&&!changed.pending()&&cloud.mutations==1,"optional empty-box shortage submitted or broke construction fallback");
         cloud.quoteShortage=false;cloud.offlineInventory=new com.google.gson.JsonObject();var unavailable=GhastSupply.emptyBoxes(2);unavailable.tick();check(unavailable.ready()&&!unavailable.pending()&&cloud.mutations==1,"unavailable empty box did not fall back safely");
-        System.out.println("Passed actual GhastSupply with offline transport: completion-before-pickup, 15s timer wakeup, busy HTTP, partial pickup grace, unknown delivery retention reconnect and empty-box receipt; original receipt tests submit no orders, empty-box tests use an explicit offline intent");
+        var merged=allocation(Items.STONE,128,54,4,10,40,60);
+        check(((Map<Item,Long>)get(merged,"expected")).get(Items.STONE)==74L&&((Map<String,Long>)get(merged,"order")).size()==2,"compatible rows or carried partial stack were charged twice");
+        var bounded=allocation(Items.STONE,1000,0,5,0,40,60,200);
+        check(((Map<Item,Long>)get(bounded,"expected")).get(Items.STONE)==128L,"bulk receipt exceeded two real pickup slots or stopped before filling them");
+        var signs=allocation(Items.OAK_SIGN,32,12,4,4,10,20);
+        check(((Map<Item,Long>)get(signs,"expected")).get(Items.OAK_SIGN)==20L,"non64 stack receipt failed to fill partial and new stacks safely");
+        var noEmpty=allocation(Items.STONE,64,56,0,8,100);
+        check(((Map<Item,Long>)get(noEmpty,"expected")).get(Items.STONE)==8L,"partial stack receipt required a nonexistent new slot or overflowed");
+        GhastInventory.empty=36;GhastInventory.room=Map.of();GhastInventory.have=Map.of();
+        System.out.println("Passed actual GhastSupply with offline transport: completion-before-pickup, 15s timer wakeup, busy HTTP, partial pickup grace, unknown delivery retention, reconnect, empty-box receipt, merged stock rows, partial carried stacks, bounded bulk and non64-stack pickup");
     }
 }

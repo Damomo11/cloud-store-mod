@@ -34,8 +34,11 @@ public abstract class BuildMouseMixin {
     private void flightConsole$buildPointer(CallbackInfo ci){if(BuildInput.locked()){flightConsole$clearMouse();ci.cancel();}}
     @Inject(method="releaseMouse",at=@At("HEAD"),cancellable=true,remap=false)
     private void flightConsole$keepCapture(CallbackInfo ci) {
-        if(BuildInput.locked() && Minecraft.getInstance().isWindowActive()){flightConsole$clearMouse();ci.cancel();}
+        var mc=Minecraft.getInstance();
+        if(BuildInput.locked() && !BuildInput.background() && mc.isWindowActive() && !mc.getWindow().isIconified()){flightConsole$clearMouse();ci.cancel();}
     }
+    @Inject(method="grabMouse",at=@At("HEAD"),cancellable=true,remap=false)
+    private void flightConsole$backgroundCapture(CallbackInfo ci){if(BuildInput.background()){flightConsole$clearMouse();ci.cancel();}}
     @Group(name="buildCaptureScreen",min=1,max=1)
     @Redirect(method="grabMouse",at=@At(value="INVOKE",target="Lnet/minecraft/client/gui/Gui;setScreen(Lnet/minecraft/client/gui/screens/Screen;)V"),require=0,remap=false)
     private void flightConsole$keepGuiScreen(@Coerce Object gui,Screen screen){flightConsole$setScreen(screen);}

@@ -15,29 +15,49 @@ import net.minecraft.resources.Identifier;
 
 /** Blocks physical game input while leaving the builder's ordinary API input intact. */
 public final class BuildInput {
-    private static KeyMapping resumeKey;
+    private static KeyMapping resumeKey,backgroundKey;
     private static boolean installed,wasLocked;
+    private static boolean background=Boolean.getBoolean("flight_console.backgroundLaunch");
+    private static Boolean savedFocusPause;
     private BuildInput() {}
     public static void install(){
         if(installed || !BuildProjects.supported())return;installed=true;BuildProjects.install();
         var category=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flight_console","building"));
         resumeKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_resume",MinecraftCompat.keyboard(),InputConstants.KEY_F7,category));
+        backgroundKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_background",MinecraftCompat.keyboard(),InputConstants.KEY_F9,category));
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             boolean active=locked();
-            if(active && !wasLocked){KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel()));}
-            if(active && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.mouseHandler.isMouseGrabbed()) {
+            if(active || background){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;}
+            else if(savedFocusPause!=null){mc.options.pauseOnLostFocus=savedFocusPause;savedFocusPause=null;}
+            if(active && !wasLocked){
+                KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel(),"background",backgroundLabel()));
+                GhastBuilder.report(background?"后台建造中，鼠标已释放。返回游戏后按 "+backgroundLabel()+" 恢复鼠标控制，Esc 暂停。":"按 "+backgroundLabel()+" 释放鼠标，切换到其他应用后继续后台建造；Esc 暂停，"+resumeLabel()+" 恢复。");
+            }
+            if(background && mc.mouseHandler.isMouseGrabbed())mc.mouseHandler.releaseMouse();
+            if(active && !background && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.getWindow().isIconified() && !mc.mouseHandler.isMouseGrabbed()) {
                 mc.mouseHandler.grabMouse();KeyMapping.releaseAll();
             }
             if(!active && wasLocked && MinecraftCompat.screen(mc)!=null)mc.mouseHandler.releaseMouse();
             wasLocked=active;
             while(resumeKey.consumeClick())if(!active && MinecraftCompat.screen(mc)==null)resume();
+            while(backgroundKey.consumeClick())if(active || background)toggleBackground();
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","build_controls"),(graphics,delta)->render(graphics));
     }
     public static boolean locked(){return dev.cloudflight.compat.PrinterCapabilities.supported() && Minecraft.getInstance().player!=null && GhastBuilder.active();}
     public static KeyMapping resumeKey(){return resumeKey;}
     public static String resumeLabel(){return resumeKey==null?"F7":resumeKey.getTranslatedKeyMessage().getString();}
+    public static boolean background(){return background;}
+    public static String backgroundLabel(){return backgroundKey==null?"F9":backgroundKey.getTranslatedKeyMessage().getString();}
+    private static void toggleBackground(){
+        background=!background;var mc=Minecraft.getInstance();
+        if(background){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;mc.mouseHandler.releaseMouse();}
+        else if(MinecraftCompat.screen(mc)==null && mc.isWindowActive() && !mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
+        GhastBuilder.record("background_control",java.util.Map.of("enabled",background,"key",backgroundLabel()));
+        GhastBuilder.report(background?"鼠标已释放，可切换到其他应用，自动建造会继续。返回后按 "+backgroundLabel()+" 恢复鼠标，Esc 暂停。":"已返回游戏控制，Esc 暂停自动建造。");
+    }
     public static boolean key(int action,KeyEvent event){
+        if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && (locked() || background)){toggleBackground();return true;}
         if(!locked()) {
             if(action==InputConstants.PRESS && resumeKey!=null && resumeKey.matches(event)
                     && MinecraftCompat.screen(Minecraft.getInstance())==null && Minecraft.getInstance().player!=null) {
@@ -61,7 +81,7 @@ public final class BuildInput {
         var project=BuildProjects.running();
         if(project==null || !project.scope().equals(BuildProjects.scope()))return;
         String title="自动搭建 · "+project.name();
-        String hint="Esc 退出自动搭建  ·  "+resumeLabel()+" 恢复所选建筑";
+        String hint=backgroundLabel()+(background?" 返回游戏":" 后台运行")+"  ·  Esc 暂停  ·  "+resumeLabel()+" 恢复";
         var content=new java.util.ArrayList<String>();content.add(title);
         if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());

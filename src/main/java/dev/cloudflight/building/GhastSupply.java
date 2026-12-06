@@ -323,7 +323,7 @@ public final class GhastSupply {
         demand.forEach((type,n)->{long gap=n-have.getOrDefault(type,0L);if(gap>0)need.put(type,gap);});
         if(need.isEmpty()){ready=true;return;}
         int free=GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
-        if(free<=0)throw new IllegalStateException("背包没有可接收物品的空格，随身盒中也未能腾出可用的建材栏位");
+        if(free<=0 && need.keySet().stream().noneMatch(i->GhastInventory.mergeRoom(i)>0))throw new IllegalStateException("背包没有可接收物品的空格，随身盒中也未能腾出可用的建材栏位");
         expected.clear();order.clear();serial++;
         // Exact whole-box fingerprints make packaging deterministic and avoid loose pickup overflow.
         var rows=HubCloudApi.array(stock,"items");
@@ -353,21 +353,22 @@ public final class GhastSupply {
         // Small finishing items are allocated before the remaining bulk loose stacks.
         var sorted=new ArrayList<>(need.entrySet());sorted.sort(Map.Entry.comparingByValue());
         for(var e:sorted) {
-            if(e.getValue()<=0 || free<=0)continue;
+            if(e.getValue()<=0)continue;
             var candidates=new ArrayList<JsonObject>();
             for(var el:rows) {
                 var row=el.getAsJsonObject();
                 if(item(HubCloudApi.text(row,"itemId","minecraft:air"))==e.getKey() && plain(row))candidates.add(row);
             }
-            long gap=e.getValue();
+            long gap=e.getValue(),room=GhastInventory.mergeRoom(e.getKey());
+            int max=new ItemStack(e.getKey()).getMaxStackSize();
             for(var row:candidates) {
                 long available=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
-                int max=new ItemStack(e.getKey()).getMaxStackSize();
-                long take=Math.min(gap,Math.min(available,(long)free*max));
+                long take=Math.min(gap,Math.min(available,room+(long)free*max));
                 if(take<=0)continue;
                 order.merge(HubCloudApi.text(row,"itemKey",""),take,Long::sum);expected.merge(e.getKey(),take,Long::sum);
-                free-=(int)Math.ceilDiv(take,(long)max);gap-=take;
-                if(gap==0 || free==0)break;
+                int used=(int)Math.ceilDiv(Math.max(0,take-room),(long)max);
+                room+=((long)used*max)-take;free-=used;gap-=take;
+                if(gap==0 || free==0 && room==0)break;
             }
         }
         if(order.isEmpty())throw new IllegalStateException("本批建材无法从散料或可用原盒分配 "+ids(need));
