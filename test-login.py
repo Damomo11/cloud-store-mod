@@ -124,7 +124,17 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == '/api/logout':
             cls.sessions[sid] = None
             self.reply({'ok': True}, sid, 401 if cls.mode == 'logout-expired' else 200)
+        elif self.path == '/api/inventory/query' and cls.mode == 'compact':
+            self.reply({'ok': True, 'stockOnly': True, 'requests': [{'itemId': r['item'], 'amount': r['amount']} for r in body['items']], 'allocated': [], 'shortages': [], 'craft': []}, sid)
+        elif self.path == '/api/inventory/details' and cls.mode == 'compact':
+            self.reply({'ok': True, 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone', 'metaJson': '{"components":[]}', 'detailsVersion': 'v1', 'shulkerContents': []}]}, sid)
         elif self.path.startswith('/api/inventory?'):
+            if cls.mode == 'compact':
+                if 'since=r1' in self.path:
+                    self.reply({'ok': True, 'unchanged': True, 'revision': 'r1'}, sid, compressed=True)
+                else:
+                    self.reply({'ok': True, 'format': 2, 'revision': 'r1', 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone', 'displayName': 'Stone', 'loose': 32, 'boxed': 128, 'detailsVersion': 'v1', 'detailsPending': True}]}, sid, compressed=True)
+                return
             if cls.mode == 'slow-inventory':
                 time.sleep(2)
             self.reply({'ok': True, 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone',

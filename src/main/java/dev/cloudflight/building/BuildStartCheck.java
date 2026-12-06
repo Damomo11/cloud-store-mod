@@ -69,7 +69,7 @@ public final class BuildStartCheck {
             JsonObject body=GhastStock.request(demand,cloud);
             if(body.getAsJsonArray("items").isEmpty()){materialsComplete=true;row(true,"云仓材料","现有随身材料已覆盖剩余需求，或建筑已完成");finish();return;}
             status="正在只读查询云仓材料缺口";
-            cloud.buildingRequest("/api/action/withdraw/plan",body,result->{
+            cloud.buildingRequest("/api/inventory/query",body,result->{
                 if(done)return;
                 try{
                     if(!scope.equals(BuildProjects.scope()) || !owner.equals(cloud.owner()))throw new IllegalStateException("检测期间服务器或仓库发生变化，请重新检测");
@@ -80,7 +80,7 @@ public final class BuildStartCheck {
                     needsCraft=materials.stream().anyMatch(r->r.missing()>0&&r.craftable(owner));
                     materialsComplete=true;
                     boolean unavailable=materials.stream().anyMatch(r->r.missing()>0&&!r.craftable(owner));
-                    rows.add(new Row(unavailable?"未通过":needsCraft?"提示":"通过","云仓材料",unavailable?"部分缺口暂不能合成，请到原料查询页查看并提醒补货":needsCraft?"缺口存在可执行合成预览；可在原料页一键合成，检测本身不提交任务":"云仓预览可覆盖当前缺口；取货前仍会再次核对"));finish();
+                    rows.add(new Row(unavailable?"未通过":needsCraft?"提示":"通过","云仓材料",unavailable?"还有缺少的材料；可在材料栏单独查询合成或提醒补货":needsCraft?"缺口存在可执行合成预览；可在原料页一键合成，检测本身不提交任务":"云仓预览可覆盖当前缺口；取货前仍会再次核对"));finish();
                 }catch(Exception e){fail(e);}
             },reason->{if(!done){row(false,"云仓材料",reason);finish();}});
         }catch(Exception e){fail(e);}

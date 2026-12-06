@@ -21,7 +21,10 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 /** Read-only presentation of server item components. The original itemKey is retained. */
 public final class WarehouseItemInfo {
     public record Info(ItemStack icon, List<Component> lines, String searchText, Map<String,String> enchantments, WarehouseContainerContents.Preview contents) {}
-    private static final Map<String, Info> CACHE = new LinkedHashMap<>(128, .75f, true);
+    private record Cached(JsonObject source,String name,Info info) {}
+    private record Search(JsonObject source,String text,Map<String,String> enchantments) {}
+    private static final Map<String, Cached> CACHE = new LinkedHashMap<>(128, .75f, true);
+    private static final Map<String, Search> SEARCH = new LinkedHashMap<>(128, .75f, true);
     private static Object connection;
     private static final Map<String,String> LABELS = Map.ofEntries(
         Map.entry("custom_name","自定义名称"), Map.entry("item_name","物品名称"), Map.entry("lore","描述"),
@@ -37,17 +40,44 @@ public final class WarehouseItemInfo {
     );
     private WarehouseItemInfo() {}
 
-    public static Info get(HubWarehouse.Item item) {
+    private static void checkConnection(){
         Object current = Minecraft.getInstance().getConnection();
-        if (current != connection) { connection = current; CACHE.clear(); }
-        String key = item.key() + "|" + (item.source() == null ? "" : item.source().toString());
-        Info cached = CACHE.get(key);
-        if (cached != null) return cached;
+        if (current != connection) { connection = current; CACHE.clear(); SEARCH.clear(); }
+    }
+    public static Info get(HubWarehouse.Item item) {
+        checkConnection();String key=item.key();
+        Cached cached = CACHE.get(key);
+        if (cached != null && cached.source()==item.source() && cached.name().equals(item.name())) return cached.info();
         Info value = build(item);
         if (CACHE.size() >= 8192) CACHE.remove(CACHE.keySet().iterator().next());
-        CACHE.put(key, value);
+        CACHE.put(key, new Cached(item.source(),item.name(),value));
         return value;
     }
+    /** Search/filter never constructs a native tooltip or a 27-slot container preview. */
+    private static Search search(HubWarehouse.Item item){
+        checkConnection();Search cached=SEARCH.get(item.key());if(cached!=null&&cached.source()==item.source())return cached;
+        var components=new LinkedHashMap<String,JsonElement>();var names=new LinkedHashMap<String,String>();var lines=new ArrayList<Component>();
+        var text=new StringBuilder();
+        if(item.source()!=null){collectComponents(parse(item.source().get("metaJson")),components);collectComponents(item.source(),components);}
+        for(var entry:components.entrySet()){
+            String type=entry.getKey();if(Set.of("container","bundle_contents","custom_data","profile","written_book_content","writable_book_content").contains(type))continue;
+            if(type.equals("enchantments")||type.equals("stored_enchantments"))readEnchantments(entry.getValue(),lines,new ItemEnchantments.Mutable(ItemEnchantments.EMPTY),names);
+            String value=entry.getValue().toString();text.append(' ').append(type).append(' ').append(value,0,Math.min(value.length(),8192));
+        }
+        if(item.source()!=null){
+            var roots=new ArrayList<JsonElement>();roots.add(parse(item.source().get("nbtJson")));var meta=parse(item.source().get("metaJson"));if(meta.isJsonObject()&&meta.getAsJsonObject().has("metadata"))roots.add(meta.getAsJsonObject().get("metadata"));
+            for(var root:roots){JsonElement legacy=WarehouseComponentData.normalize(root);if(legacy.isJsonObject()){
+                var object=legacy.getAsJsonObject();if(object.has("tag")&&object.get("tag").isJsonObject())object=object.getAsJsonObject("tag");
+                for(var entry:object.entrySet())if(Set.of("Enchantments","StoredEnchantments","ench").contains(entry.getKey()))readEnchantments(entry.getValue(),lines,new ItemEnchantments.Mutable(ItemEnchantments.EMPTY),names);
+            }}
+            text.append(' ').append(dev.cloudflight.HubCloudApi.text(item.source(),"contentsText",""));
+            for(var value:dev.cloudflight.HubCloudApi.array(item.source(),"shulkerContents"))if(value.isJsonObject())text.append(' ').append(dev.cloudflight.HubCloudApi.text(value.getAsJsonObject(),"displayName","")).append(' ').append(dev.cloudflight.HubCloudApi.text(value.getAsJsonObject(),"itemId",""));
+        }
+        for(var line:lines)text.append(' ').append(line.getString());
+        var result=new Search(item.source(),text.toString(),Map.copyOf(names));if(SEARCH.size()>=8192)SEARCH.remove(SEARCH.keySet().iterator().next());SEARCH.put(item.key(),result);return result;
+    }
+    public static String searchText(HubWarehouse.Item item){return search(item).text();}
+    public static Map<String,String> enchantments(HubWarehouse.Item item){return search(item).enchantments();}
     private static Info build(HubWarehouse.Item item) {
         ItemStack stack = WarehouseCatalog.icon(item.id());
         List<Component> extra = new ArrayList<>();
@@ -105,6 +135,7 @@ public final class WarehouseItemInfo {
         Info info = get(item);
         List<Component> lines = nativeTooltip(item,info.icon());
         lines.addAll(info.lines());
+        if(pending(item))lines.add(Component.literal(dev.cloudflight.HubCloudApi.text(item.source(),"detailsError","详细信息按需加载中…")));
         if (info.icon().getMaxDamage() > 0) {
             int max = info.icon().getMaxDamage(), remaining = Math.max(0,max-info.icon().getDamageValue());
             Component durability = Component.translatable("item.durability",remaining,max);
@@ -113,9 +144,11 @@ public final class WarehouseItemInfo {
         return lines;
     }
     public static Optional<net.minecraft.world.inventory.tooltip.TooltipComponent> tooltipImage(HubWarehouse.Item item) {
+        if(pending(item))return Optional.empty();
         Info info = get(item);
         return info.contents().container() ? Optional.of(new WarehouseContainerTooltip.Data(item)) : info.icon().getTooltipImage();
     }
+    private static boolean pending(HubWarehouse.Item item){return item.source()!=null&&item.source().has("detailsPending")&&item.source().get("detailsPending").getAsBoolean();}
     private static List<Component> nativeTooltip(HubWarehouse.Item item,ItemStack stack) {
         Identifier id = Identifier.tryParse(item.id());
         if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) return new ArrayList<>(List.of(Component.literal(item.name()),Component.literal(item.id())));

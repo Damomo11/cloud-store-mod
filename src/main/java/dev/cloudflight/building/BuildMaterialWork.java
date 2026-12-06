@@ -11,6 +11,8 @@ public final class BuildMaterialWork {
     private final String owner,scope,onlyItem;
     private final Map<String,Long> demand,baseline;
     private final Set<String> completedItems=new HashSet<>();
+    private final BuildCraftDependencies dependencies=new BuildCraftDependencies();
+    private Map<String,Long> plannedInputs=Map.of(),missingBefore=Map.of();
     private boolean done,requested,stopRequested;
     private long nextPoll,deadline,receiptSequence,observedReceipt;
     private String status="正在重新核对材料",stage="me",item="";
@@ -68,6 +70,9 @@ public final class BuildMaterialWork {
         if(!scope.equals(BuildProjects.scope())||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("查询期间连接或默认仓库变化");
         if(!GhastQuote.current(HubCloudApi.array(quote,"requests"),demand,baseline))throw new IllegalStateException("材料预览与工程需求不一致");
         var rows=BuildMaterialPlan.parse(demand,baseline,quote);
+        dependencies.observe(quote,demand.keySet());
+        // A fresh read remains visible even when this queue must stop after verification.
+        var saved=BuildProjects.data().check(project.id());saved.add("warehouseQuote",quote.deepCopy());saved.add("inventoryBaseline",new Gson().toJsonTree(baseline));saved.add("serverTask",serverTask);saved.addProperty("materialsFresh",true);saved.remove("refreshError");saved.addProperty("materialsQueriedAt",Instant.now().toString());BuildProjects.materialQuote(project,saved);
         if(intent!=null){
             var target=rows.stream().filter(r->r.itemId().equals(item)).findFirst().orElseThrow();
             boolean receipt=cloud.craftReceiptSequence()>receiptSequence;
@@ -75,18 +80,27 @@ public final class BuildMaterialWork {
             resolve(target.missing()==0?"covered":"completed_with_shortage",receipt?cloud.lastCraftReceipt():"云仓需求已覆盖，未推断实际合成数量");
             completedItems.add(item);
             if(target.missing()>0){end("合成已结束但库存仍不足，请重新查询；未重复提交");return;}
+            for(var row:rows)if(row.missing()>0&&completedItems.contains(row.itemId())){
+                long increase=row.missing()-missingBefore.getOrDefault(row.itemId(),0L),budget=plannedInputs.getOrDefault(row.itemId(),0L);
+                if(increase>0&&increase<=budget){
+                    completedItems.remove(row.itemId());BuildProjects.log(project,"material_recipe_consumed","后续配方正常消耗建材，重新计入缺口",Map.of("consumer",item,"itemId",row.itemId(),"missingIncrease",increase,"plannedInputLimit",budget));
+                }
+            }
             if(stopRequested||!onlyItem.isEmpty()||!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true)))){end("当前任务已核对，队列停止");return;}
         }
-        // Preserve the freshest quantities for the material page, including unavailable rows.
-        var saved=BuildProjects.data().check(project.id());saved.add("warehouseQuote",quote.deepCopy());saved.add("inventoryBaseline",new Gson().toJsonTree(baseline));saved.add("serverTask",serverTask);saved.addProperty("materialsFresh",true);saved.remove("refreshError");saved.addProperty("materialsQueriedAt",Instant.now().toString());BuildProjects.materialQuote(project,saved);
-        if(rows.stream().anyMatch(r->r.missing()>0&&completedItems.contains(r.itemId()))){end("此前核对足够的材料再次缺少，可能有其他库存消耗；请重新查询，未循环合成");return;}
+        for(var row:rows)if(row.missing()>0&&completedItems.contains(row.itemId())){
+            long limit=plannedInputs.getOrDefault(row.itemId(),0L);String reason="建材缺口超出配方范围 · "+row.name()+" 缺 "+row.missing()+"（本次配方消耗上限 "+limit+"）；请刷新材料核对，未循环合成";
+            BuildProjects.log(project,"material_queue_failed",reason,Map.of("failureCode","unexplained_material_loss","consumer",item,"itemId",row.itemId(),"missing",row.missing(),"plannedInputLimit",limit));end(reason);return;
+        }
         if(stopRequested){end("合成队列已停止");return;}
-        var next=rows.stream().filter(r->r.craftable(owner)&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))).findFirst().orElse(null);
+        var next=dependencies.next(rows,owner,onlyItem);
         if(next==null){end(rows.stream().anyMatch(r->r.missing()>0)?"能合成的项目已处理；仍有材料需补货，请查看缺口或发送 QQ 提醒":"材料需求已覆盖");return;}
         if(!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true))))throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
         item=next.itemId();long amount=Math.min(next.missing(),1_000_000);
+        plannedInputs=BuildCraftDependencies.inputs(quote,item);var deficits=new HashMap<String,Long>();for(var row:rows)deficits.put(row.itemId(),row.missing());missingBefore=Map.copyOf(deficits);
         var nextIntent=BuildMaterialReply.intent(project,owner,item,amount,"material-page");
         nextIntent.add("preview",new Gson().toJsonTree(next));
+        nextIntent.add("plannedInputs",new Gson().toJsonTree(plannedInputs));nextIntent.add("shortagesBefore",new Gson().toJsonTree(missingBefore));
         BuildProjects.data().action(project.id(),nextIntent);intent=nextIntent; // Durable before command dispatch, including a crash inside craft().
         BuildProjects.log(project,"material_craft_intent","提交云仓合成",Map.of("intent",intent.deepCopy()));
         observedReceipt=receiptSequence=cloud.craftReceiptSequence();cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;

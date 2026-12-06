@@ -29,7 +29,7 @@ public final class WarehouseLoginTest {
         throw new AssertionError("Timeout: " + warehouse.status());
     }
     private static void awaitReady(HubWarehouse warehouse) throws Exception {
-        await(warehouse, () -> warehouse.loggedIn() && !warehouse.busy() && warehouse.liveStock());
+        await(warehouse, () -> warehouse.loggedIn() && !warehouse.busy() && !warehouse.refreshingInventory() && warehouse.liveStock());
     }
     private static void mode(String mode) throws Exception { new HubCloudApi(endpoint).request("/api/control/" + mode, null); }
     private static String requests() throws Exception { return new HubCloudApi(endpoint).request("/api/requests", null).toString(); }
@@ -51,6 +51,7 @@ public final class WarehouseLoginTest {
         awaitReady(warehouse);
         check(MC.connection.commands.size() == 1, "Joining without a session automatically sends one login challenge");
         check(!warehouse.preferences().sessionCookie.isEmpty(), "Only a verified session is saved");
+        compactQueries(warehouse);
         cacheSwitching(warehouse);
         check(!new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Session survives a settings reload");
         var stored = new HubCloudSettings(directory.resolve("warehouse.json"));
@@ -174,10 +175,30 @@ public final class WarehouseLoginTest {
     private static String requestsUnchecked() {
         try { return requests(); } catch (Exception error) { throw new RuntimeException(error); }
     }
+    private static void compactQueries(HubWarehouse warehouse)throws Exception {
+        mode("compact");warehouse.refresh();awaitReady(warehouse);
+        check(warehouse.items().getFirst().loose()==32&&warehouse.items().getFirst().boxed()==128,"Compact stock lost loose/boxed quantities: "+warehouse.items()+" status="+warehouse.status()+" requests="+requests());
+        warehouse.ensureDetails(warehouse.items().getFirst());warehouse.ensureDetails(warehouse.items().getFirst());
+        await(warehouse,()->!warehouse.items().getFirst().source().get("detailsPending").getAsBoolean());
+        check(requests().split("POST /api/inventory/details",-1).length==2,"Hover did not coalesce duplicate detail requests");
+        warehouse.refresh();awaitReady(warehouse);
+        check(requests().contains("since=r1")&&warehouse.items().getFirst().amount()==160,"Unchanged revision lost existing stock");
+        check(!warehouse.items().getFirst().source().get("detailsPending").getAsBoolean(),"Quantity refresh discarded verified details");
+        var api=(HubCloudApi)get(warehouse,"api");var body=new com.google.gson.JsonObject();body.addProperty("ownerUuid","fixture-owner");var items=new com.google.gson.JsonArray();var row=new com.google.gson.JsonObject();row.addProperty("item","minecraft:stone");row.addProperty("amount",12);items.add(row);body.add("items",items);
+        check(api.request("/api/inventory/query",body).get("stockOnly").getAsBoolean(),"Targeted material query was not used");
+        var old=com.google.gson.JsonParser.parseString("{\"format\":2,\"ownerUuid\":\"owner\",\"revision\":\"r1\",\"items\":[{\"itemKey\":\"a\"},{\"itemKey\":\"b\"}]}").getAsJsonObject();
+        var delta=com.google.gson.JsonParser.parseString("{\"ownerUuid\":\"owner\",\"revision\":\"r2\",\"baseRevision\":\"r1\",\"delta\":true,\"items\":[{\"itemKey\":\"c\"}],\"removed\":[\"b\"]}").getAsJsonObject();
+        var merged=HubWarehouse.mergeStockDelta(old,delta);
+        check(merged.getAsJsonArray("items").size()==2&&merged.getAsJsonArray("items").get(0)==old.getAsJsonArray("items").get(0),"Incremental update lost stable rows or retained removed items");
+        check(merged.get("revision").getAsString().equals("r2")&&!merged.has("delta"),"Incremental response was not materialized for persistent cache");
+        try{HubWarehouse.mergeStockDelta(merged,delta);throw new AssertionError("Wrong-base delta was accepted");}catch(java.io.IOException expected){}
+        mode("normal");check(api.request("/api/inventory/query",body).get("ok").getAsBoolean(),"Old server route did not fall back safely");
+        warehouse.refresh();awaitReady(warehouse);
+    }
     @SuppressWarnings("unchecked")
     private static void cacheSwitching(HubWarehouse warehouse)throws Exception {
-        var cache=(java.util.Map<String,com.google.gson.JsonObject>)get(warehouse,"cache");
-        var other=com.google.gson.JsonParser.parseString("{\"items\":[{\"itemKey\":\"other-item\",\"itemId\":\"minecraft:dirt\",\"available\":11}],\"tslHubSnapshotAt\":1234567890000}").getAsJsonObject();cache.put("fixture-other",other);
+        var cache=(java.util.Map<String,Object>)get(warehouse,"cache");
+        var other=com.google.gson.JsonParser.parseString("{\"items\":[{\"itemKey\":\"other-item\",\"itemId\":\"minecraft:dirt\",\"available\":11}],\"tslHubSnapshotAt\":1234567890000}").getAsJsonObject();var stockType=Class.forName("dev.cloudflight.HubWarehouse$Stock");var stockConstructor=stockType.getDeclaredConstructors()[0];stockConstructor.setAccessible(true);cache.put("fixture-other",stockConstructor.newInstance(other,HubWarehouse.flatten(other)));
         String before=requests();warehouse.selectOwner("fixture-other");MC.drain();
         check(warehouse.items().size()==1&&warehouse.items().getFirst().id().equals("minecraft:dirt")&&!warehouse.liveStock(),"Warm owner switch did not use the correct cached inventory");
         check(requests().equals(before)&&!warehouse.refreshingInventory(),"Warm owner switch sent an unnecessary HTTP request");

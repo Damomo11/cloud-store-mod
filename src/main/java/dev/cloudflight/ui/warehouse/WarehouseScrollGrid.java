@@ -30,7 +30,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
 
     private final HubWarehouse cloud;
     private final HubSessionState state;
-    private final List<HubWarehouse.Item> items;
+    private List<HubWarehouse.Item> items;
     private final Supplier<HubWarehouse.Item> selectedSupplier;
     private final Consumer<HubWarehouse.Item> onSelect;
     private int tileSize;
@@ -82,6 +82,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
     public int maxScroll() {
         return Math.max(0, contentHeight - height);
     }
+    public void items(List<HubWarehouse.Item> value){items=value;setTileSize(tileSize);}
 
     public void clampScroll() {
         state.warehouseScrollY = Math.max(0, Math.min(state.warehouseScrollY, maxScroll()));
@@ -165,6 +166,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
         }
 
         if (hoveredItem != null) {
+            cloud.ensureDetails(hoveredItem);
             g.setTooltipForNextFrame(font,buildTooltip(hoveredItem),WarehouseItemInfo.tooltipImage(hoveredItem),mx,my);
         }
     }

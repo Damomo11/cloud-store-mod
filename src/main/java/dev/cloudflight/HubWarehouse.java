@@ -48,7 +48,12 @@ public final class HubWarehouse {
     private JsonObject me = new JsonObject();
     private JsonObject lastPlan, lastInfoJson;
     private List<Item> items = List.of();
-    private final Map<String, JsonObject> cache = new HashMap<>();
+    private final Map<String, Stock> cache = new HashMap<>();
+    private final ExecutorService detailWorker = Executors.newSingleThreadExecutor(r -> { var t=new Thread(r,"tsl-item-details");t.setDaemon(true);return t; });
+    private final Set<String> loadingDetails = new HashSet<>();
+    private final Map<String,Long> detailRetry = new HashMap<>();
+    private final Map<String,JsonObject> itemDetails = new LinkedHashMap<>();
+    private Future<?> detailTask;
     private final LinkedHashMap<String, Long> cart = new LinkedHashMap<>();
     private final ArrayDeque<String> replies = new ArrayDeque<>();
     HubWarehouse(FlightClient app, Path directory) {
@@ -59,6 +64,7 @@ public final class HubWarehouse {
         Object current = mc.getConnection();
         if (current != connection) {
             if (requestTask != null) requestTask.cancel(true);
+            if(detailTask!=null)detailTask.cancel(true);loadingDetails.clear();detailRetry.clear();
             connection = current; generation++; busy = inventoryRequest = false; loggedIn = admin = challenge = watch = false;
             buildOwnedRequests=false;
             inventoryDirty = false; nextPoll = lastInventoryRequest = stockAt = 0;
@@ -308,7 +314,7 @@ public final class HubWarehouse {
         cancelInventoryRequest();
         owner = ownerUuid; cart.clear(); detail = ""; lastPlan = null; liveStock = false;
         quotaUsed = -1; quotaTotal = -1;
-        if(cache.containsKey(owner)){applyStock(new Stock(cache.get(owner),flatten(cache.get(owner))),false);status="已复用仓库缓存；刷新可更新库存";revision++;}
+        if(cache.containsKey(owner)){applyStock(cache.get(owner),false);status="已复用仓库缓存；刷新可更新库存";revision++;}
         else{items=List.of();stockAt=0;revision++;loadCachedStock(owner,snapshotPath(owner),true);}
     }
     public void nextOwner() {
@@ -325,22 +331,34 @@ public final class HubWarehouse {
         if (owner.isEmpty()) { status = "当前账户没有可访问的仓库"; return; }
         lastInventoryRequest = System.currentTimeMillis(); inventoryDirty = false;
         String selected = owner; Path snapshot = snapshotPath(selected);
+        Stock previous = cache.get(selected);
         if (!liveStock) loadCachedStock(selected, snapshot);
         call(client -> {
             JsonObject response;
-            try { response = client.request("/api/inventory?owner=" + HubCloudApi.query(selected), null); }
+            try {
+                String since=previous==null?"":HubCloudApi.text(previous.json(),"revision","");
+                response = client.request("/api/inventory?owner=" + HubCloudApi.query(selected)+"&view=summary"+(since.isEmpty()?"":"&since="+HubCloudApi.query(since)), null);
+                if(response.has("delta")&&response.get("delta").getAsBoolean())response=mergeStockDelta(previous==null?null:previous.json(),response);
+                if(response.has("unchanged")&&response.get("unchanged").getAsBoolean()){
+                    if(previous==null)throw new IOException("库存增量缺少本地快照");
+                    JsonObject unchanged=previous.json().deepCopy();unchanged.addProperty("tslHubSnapshotAt",System.currentTimeMillis());
+                    unchanged.remove("muyuCached");
+                    try{HubCloudSettings.write(snapshot,unchanged.toString());}catch(IOException ignored){}
+                    return new Stock(unchanged,previous.items());
+                }
+            }
             catch (IOException error) {
                 if (error instanceof HubCloudApi.Rejected) throw error;
                 JsonObject stored = readSnapshot(snapshot);
                 if (stored == null) throw error;
                 stored.addProperty("muyuCached", true); return new Stock(stored, flatten(stored));
             }
-            response.addProperty("tslHubSnapshotAt",System.currentTimeMillis());
+            response.remove("muyuCached");response.addProperty("tslHubSnapshotAt",System.currentTimeMillis());
             try { HubCloudSettings.write(snapshot, response.toString()); }
             catch (IOException error) { response.addProperty("muyuCacheWarning", "库存已刷新，缓存保存失败"); }
             return new Stock(response, flatten(response));
         }, stock -> {
-            cache.put(selected, stock.json()); if (!owner.equals(selected)) return;
+            cache.put(selected, stock); if (!owner.equals(selected)) return;
             boolean cached = stock.json().has("muyuCached") && stock.json().get("muyuCached").getAsBoolean();
             applyStock(stock, !cached);
             status = cached ? "正在显示历史库存，取货时由云仓核对实际库存" : "库存已刷新 · " + items.size() + " 种物品";
@@ -349,7 +367,7 @@ public final class HubWarehouse {
         inventoryRequest = true;
     }
     private void applyStock(Stock stock, boolean live) {
-        items = stock.items(); liveStock = live;
+        items = stock.items().stream().map(this::withDetails).toList(); liveStock = live;
         JsonObject result = stock.json();
         stockAt=HubCloudApi.number(result,"tslHubSnapshotAt",0);
         if (result.has("quota") && result.get("quota").isJsonObject()) {
@@ -357,6 +375,49 @@ public final class HubWarehouse {
             quotaTotal = HubCloudApi.number(result.getAsJsonObject("quota"), "quotaSlots", -1);
             detail = "仓库容量 " + quotaUsed + "/" + quotaTotal + " 格";
         } else { quotaUsed = -1; quotaTotal = -1; }
+    }
+    private String detailKey(Item item){return scope+"|"+preferences().endpoint+"|"+owner+"|"+item.key()+"|"+HubCloudApi.text(item.source(),"detailsVersion","");}
+    private Item withDetails(Item item){
+        if(item.source()==null||!item.source().has("detailsPending")||!item.source().get("detailsPending").getAsBoolean())return item;
+        JsonObject full=itemDetails.get(detailKey(item));
+        if(full==null||item.source()==null)return item;
+        var source=item.source().deepCopy();
+        for(String field:List.of("metaJson","nbtJson","shulkerContents","detailsVersion"))if(full.has(field))source.add(field,full.get(field));
+        source.addProperty("detailsPending",false);
+        source.remove("detailsError");
+        return new Item(item.key(),item.id(),item.name(),item.detail(),item.loose(),item.boxed(),source);
+    }
+    /** Hover/details are independent of the player's cart and foreground requests. */
+    public void ensureDetails(Item item){
+        if(!loggedIn||api==null||item==null||item.source()==null||!item.source().has("detailsPending")||!item.source().get("detailsPending").getAsBoolean())return;
+        String key=detailKey(item);long now=System.currentTimeMillis();
+        if(!loadingDetails.isEmpty()||detailRetry.getOrDefault(key,0L)>now)return;
+        if(itemDetails.containsKey(key))return;
+        int token=generation;String requestKey=token+"|"+key;loadingDetails.add(requestKey);String selected=owner;HubCloudApi client=api;
+        String version=HubCloudApi.text(item.source(),"detailsVersion","");Path file=snapshotPath("detail:"+selected+":"+item.key()+":"+version);
+        detailTask=detailWorker.submit(()->{
+            JsonObject full=readSnapshot(file);String failure=null;
+            try{
+                if(full==null){
+                    var body=new JsonObject();body.addProperty("ownerUuid",selected);var keys=new JsonArray();keys.add(item.key());body.add("itemKeys",keys);
+                    JsonObject response=client.request("/api/inventory/details",body);
+                    for(var value:HubCloudApi.array(response,"items"))if(value.isJsonObject()&&item.key().equals(HubCloudApi.text(value.getAsJsonObject(),"itemKey","")))full=value.getAsJsonObject();
+                    if(full!=null&&version.equals(HubCloudApi.text(full,"detailsVersion","")))try{HubCloudSettings.write(file,full.toString());}catch(IOException ignored){}
+                }
+                if(full==null||!item.key().equals(HubCloudApi.text(full,"itemKey",""))||!version.equals(HubCloudApi.text(full,"detailsVersion","")))throw new IOException("物品详情已变化，请刷新库存");
+            }catch(Exception e){failure=FlightClient.message(e);}
+            JsonObject reply=full;String error=failure;
+            Minecraft.getInstance().execute(()->{
+                loadingDetails.remove(requestKey);
+                if(token!=generation||!selected.equals(owner)||Minecraft.getInstance().getConnection()!=connection)return;
+                if(error!=null){
+                    if(detailRetry.size()>4096)detailRetry.clear();detailRetry.put(key,System.currentTimeMillis()+60000);
+                    items=items.stream().map(current->{if(!current.key().equals(item.key()))return current;var source=current.source().deepCopy();source.addProperty("detailsError","详情加载失败，稍后重试 · "+error);return new Item(current.key(),current.id(),current.name(),current.detail(),current.loose(),current.boxed(),source);}).toList();revision++;return;
+                }
+                if(itemDetails.size()>=4096)itemDetails.remove(itemDetails.keySet().iterator().next());itemDetails.put(key,reply);
+                items=items.stream().map(this::withDetails).toList();revision++;
+            });
+        });
     }
     private static JsonObject readSnapshot(Path path) {
         try {
@@ -375,7 +436,7 @@ public final class HubWarehouse {
             try { stock = new Stock(stored, flatten(stored)); } catch (RuntimeException error) { if(fetchMissing)fetchMissingStock(selected,token);return; }
             Minecraft.getInstance().execute(() -> {
                 if (token != generation || Minecraft.getInstance().getConnection() != connection || !owner.equals(selected) || liveStock) return;
-                cache.put(selected, stored); applyStock(stock, false); revision++;
+                cache.put(selected, stock); applyStock(stock, false); revision++;
                 status = fetchMissing?"已复用历史库存；刷新可更新库存":"已显示历史库存，正在后台刷新…";
             });
         });
@@ -404,7 +465,7 @@ public final class HubWarehouse {
                 if (token != generation || Minecraft.getInstance().getConnection() != connection || loggedIn || !owner.isEmpty()) return;
                 // This is a local history preview, never proof of authentication or permission.
                 me = saved; owner = selectedOwner; defaultOwner = HubCloudApi.text(saved, "defaultOwnerUuid", "");
-                cache.put(owner, data); applyStock(stock, false); revision++;
+                cache.put(owner, stock); applyStock(stock, false); revision++;
                 status = "已显示历史库存，正在验证云仓登录…";
             });
         });
@@ -422,6 +483,9 @@ public final class HubWarehouse {
         Map<String, Item> result = new LinkedHashMap<>();
         for (JsonElement value : HubCloudApi.array(response, "items")) {
             JsonObject row = value.getAsJsonObject();
+            if(HubCloudApi.number(response,"format",1)==2){
+                addItem(result,row,Math.max(0,HubCloudApi.number(row,"loose",0)),Math.max(0,HubCloudApi.number(row,"boxed",0)));continue;
+            }
             long count = Math.max(0, HubCloudApi.number(row, "available", HubCloudApi.number(row, "amount", 0)));
             addItem(result, row, count, 0);
             for (JsonElement contained : HubCloudApi.array(row, "shulkerContents")) {
@@ -431,6 +495,16 @@ public final class HubWarehouse {
         }
         return List.copyOf(result.values());
     }
+    static JsonObject mergeStockDelta(JsonObject previous,JsonObject delta)throws IOException {
+        if(previous==null||!HubCloudApi.text(previous,"revision","").equals(HubCloudApi.text(delta,"baseRevision","")))throw new IOException("库存增量与本地版本不一致，请刷新库存");
+        if(!HubCloudApi.text(previous,"ownerUuid","").equals(HubCloudApi.text(delta,"ownerUuid","")))throw new IOException("库存增量仓库不一致");
+        var rows=new LinkedHashMap<String,JsonElement>();for(var value:HubCloudApi.array(previous,"items")){var row=value.getAsJsonObject();rows.put(HubCloudApi.text(row,"itemKey",""),row);}
+        for(var value:HubCloudApi.array(delta,"removed"))rows.remove(value.getAsString());
+        for(var value:HubCloudApi.array(delta,"items")){var row=value.getAsJsonObject();rows.put(HubCloudApi.text(row,"itemKey",""),row);}
+        var result=new JsonObject();for(var entry:previous.entrySet())result.add(entry.getKey(),entry.getValue());
+        for(var entry:delta.entrySet())if(!Set.of("items","removed","delta","baseRevision").contains(entry.getKey()))result.add(entry.getKey(),entry.getValue());
+        var items=new JsonArray();rows.values().forEach(items::add);result.add("items",items);return result;
+    }
     private static void addItem(Map<String, Item> result, JsonObject row, long loose, long boxed) {
         String key = HubCloudApi.text(row, "itemKey", ""), id = HubCloudApi.text(row, "itemId", "");
         if (key.isEmpty() || id.isEmpty() || loose + boxed == 0) return;
@@ -438,7 +512,7 @@ public final class HubWarehouse {
         String name = HubCloudApi.text(row, "displayName", id);
         String detail = HubCloudApi.text(row, "baseDisplayName", "") + " " + HubCloudApi.text(row, "shortCode", "") + " " + HubCloudApi.array(row, "personalAliases") + " " + HubCloudApi.array(row, "globalAliases");
         result.put(key, new Item(key, id, name, detail, Math.addExact(loose, old == null ? 0 : old.loose()),
-            Math.addExact(boxed, old == null ? 0 : old.boxed()), row.deepCopy()));
+            Math.addExact(boxed, old == null ? 0 : old.boxed()), row));
     }
     public boolean favorite(Item item) { return !scope.isEmpty() && (preferences().favorites.contains(item.key()) || preferences().favorites.contains(item.id())); }
     public void favoriteToggle(Item item) throws Exception {
@@ -697,7 +771,7 @@ public final class HubWarehouse {
     public void buildingRequest(String route, JsonObject body, Consumer<JsonObject> success, Consumer<String> failure) {
         requireLogin();
         buildOwnedRequests=true;
-        if (!Set.of("/api/me","/api/action/withdraw/plan","/api/action/withdraw").contains(route)
+        if (!Set.of("/api/me","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw").contains(route)
                 && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner)))
             throw new IllegalArgumentException("不支持的建造云仓操作");
         String selected=owner;

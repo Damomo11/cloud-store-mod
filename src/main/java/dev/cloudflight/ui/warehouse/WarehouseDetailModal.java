@@ -19,7 +19,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
  */
 public final class WarehouseDetailModal implements ModalDialog {
     private final HubWarehouse cloud;
-    private final HubWarehouse.Item item; // null means Bot Receipts mode
+    private HubWarehouse.Item item; // null means Bot Receipts mode
     private String aliasInput = "";
     private int page = 0;
     private int rowsPerPage = 10;
@@ -62,6 +62,7 @@ public final class WarehouseDetailModal implements ModalDialog {
 
     @Override
     public void init(HubShellScreen shell, int x, int y, int w, int h) {
+        if(item!=null){var latest=cloud.itemByKey(item.key());if(latest!=null)item=latest;cloud.ensureDetails(item);}
         this.shell=shell;lastRevision=cloud.revision();lastReceipt=cloud.craftReceiptSequence();
         int contentTop = y + 8;
         if (item != null && !item.virtual()) {
@@ -126,7 +127,7 @@ public final class WarehouseDetailModal implements ModalDialog {
         return String.join("\n", out);
     }
     @Override public void tick(){
-        if(item==null&&lastRevision!=cloud.revision()){
+        if(lastRevision!=cloud.revision()){
             if(lastReceipt!=cloud.craftReceiptSequence()&&!cloud.craftProblem().isEmpty())page=0;
             shell.rebuildPreservingFocus();
         }

@@ -13,13 +13,14 @@ import java.util.zip.GZIPInputStream;
 public final class HubCloudApi {
     public static final class Rejected extends IOException {
         final boolean unauthorized;
+        int status;
         Rejected(String message) { this(message, false); }
         Rejected(String message, boolean unauthorized) { super(message); this.unauthorized = unauthorized; }
     }
     private final URI base;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NEVER).build();
-    private String session = "";
+    private volatile String session = "";
     private final Duration timeout;
     private final URI restockEndpoint;
     HubCloudApi(String endpoint) { this(endpoint, Duration.ofSeconds(30)); }
@@ -43,7 +44,13 @@ public final class HubCloudApi {
     JsonObject request(String route, JsonObject body) throws IOException, InterruptedException {
         if (!route.startsWith("/api/")) throw new IllegalArgumentException("无效的云仓接口");
         URI target = URI.create(base.toString().replaceAll("/+$", "") + route);
-        return exchange(target, body, true);
+        try { return exchange(target, body, true); }
+        catch (Rejected error) {
+            // A server can be upgraded independently of the universal client.
+            if (route.equals("/api/inventory/query") && error.status == 404)
+                return request("/api/action/withdraw/plan", body);
+            throw error;
+        }
     }
     JsonObject remindRestock(JsonObject body) throws IOException, InterruptedException {
         return exchange(restockEndpoint, body, false);
@@ -75,6 +82,7 @@ public final class HubCloudApi {
                 if (first.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) session = first;
             }
             if (warehouse && response.statusCode() == 401) { session = ""; throw new Rejected("登录已过期，请重新登录云仓", true); }
+            if (response.statusCode() == 404) { var error = new Rejected("云仓尚未提供此接口"); error.status = 404; throw error; }
             JsonObject json;
             try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
             catch (RuntimeException error) { throw new IOException("云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）"); }
