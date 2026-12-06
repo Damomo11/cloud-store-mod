@@ -29,7 +29,7 @@ public final class HubWarehouse {
     private Object connection;
     private String scope = "", self = "", owner = "", defaultOwner = "", bot = "";
     private int generation, revision;
-    private long nextPoll, challengeDeadline, lastInventoryRequest, nextLoginAttempt;
+    private long nextPoll, challengeDeadline, lastInventoryRequest, nextLoginAttempt,stockAt;
     private boolean autoLoginPending, signingIn;
     private int loginFailures;
     private String sessionWarning = "";
@@ -61,7 +61,7 @@ public final class HubWarehouse {
             if (requestTask != null) requestTask.cancel(true);
             connection = current; generation++; busy = inventoryRequest = false; loggedIn = admin = challenge = watch = false;
             buildOwnedRequests=false;
-            inventoryDirty = false; nextPoll = lastInventoryRequest = 0;
+            inventoryDirty = false; nextPoll = lastInventoryRequest = stockAt = 0;
             items = List.of(); cache.clear(); cart.clear(); me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
             owner = defaultOwner = bot = craftPending = craftBot = ""; deliveryUntil = 0; quotaUsed = -1; quotaTotal = -1; liveStock = false;
             craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");
@@ -140,6 +140,8 @@ public final class HubWarehouse {
     public boolean canBrowse() { return loggedIn || !items.isEmpty(); }
     public boolean challengePending() { return challenge; }
     public boolean liveStock() { return liveStock; }
+    public boolean refreshingInventory(){return inventoryRequest;}
+    public String stockStatus(){return (liveStock?"上次同步 ":"缓存 ")+(stockAt<=0?"时间未知":java.time.Instant.ofEpochMilli(stockAt).atZone(java.time.ZoneId.of("Asia/Shanghai")).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")))+(inventoryRequest?" · 后台更新中":"");}
     public boolean admin() { return admin; }
     public String owner() { return owner; }
     public String defaultOwner() { return defaultOwner; }
@@ -306,7 +308,8 @@ public final class HubWarehouse {
         cancelInventoryRequest();
         owner = ownerUuid; cart.clear(); detail = ""; lastPlan = null; liveStock = false;
         quotaUsed = -1; quotaTotal = -1;
-        items = cache.containsKey(owner) ? flatten(cache.get(owner)) : List.of(); revision++; inventory();
+        if(cache.containsKey(owner)){applyStock(new Stock(cache.get(owner),flatten(cache.get(owner))),false);status="已复用仓库缓存；刷新可更新库存";revision++;}
+        else{items=List.of();stockAt=0;revision++;loadCachedStock(owner,snapshotPath(owner),true);}
     }
     public void nextOwner() {
         if (busy() || owners().isEmpty()) return;
@@ -332,6 +335,7 @@ public final class HubWarehouse {
                 if (stored == null) throw error;
                 stored.addProperty("muyuCached", true); return new Stock(stored, flatten(stored));
             }
+            response.addProperty("tslHubSnapshotAt",System.currentTimeMillis());
             try { HubCloudSettings.write(snapshot, response.toString()); }
             catch (IOException error) { response.addProperty("muyuCacheWarning", "库存已刷新，缓存保存失败"); }
             return new Stock(response, flatten(response));
@@ -347,6 +351,7 @@ public final class HubWarehouse {
     private void applyStock(Stock stock, boolean live) {
         items = stock.items(); liveStock = live;
         JsonObject result = stock.json();
+        stockAt=HubCloudApi.number(result,"tslHubSnapshotAt",0);
         if (result.has("quota") && result.get("quota").isJsonObject()) {
             quotaUsed = HubCloudApi.number(result.getAsJsonObject("quota"), "usedSlots", -1);
             quotaTotal = HubCloudApi.number(result.getAsJsonObject("quota"), "quotaSlots", -1);
@@ -359,19 +364,23 @@ public final class HubWarehouse {
             return JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         } catch (IOException | RuntimeException error) { return null; }
     }
-    private void loadCachedStock(String selected, Path snapshot) {
+    private void loadCachedStock(String selected, Path snapshot) {loadCachedStock(selected,snapshot,false);}
+    private void loadCachedStock(String selected, Path snapshot,boolean fetchMissing) {
         int token = generation;
         worker.execute(() -> {
-            JsonObject stored = readSnapshot(snapshot); if (stored == null) return;
+            JsonObject stored = readSnapshot(snapshot);
+            if(stored==null){if(fetchMissing)fetchMissingStock(selected,token);return;}
+            if(!stored.has("tslHubSnapshotAt"))try{stored.addProperty("tslHubSnapshotAt",Files.getLastModifiedTime(snapshot).toMillis());}catch(IOException ignored){}
             Stock stock;
-            try { stock = new Stock(stored, flatten(stored)); } catch (RuntimeException error) { return; }
+            try { stock = new Stock(stored, flatten(stored)); } catch (RuntimeException error) { if(fetchMissing)fetchMissingStock(selected,token);return; }
             Minecraft.getInstance().execute(() -> {
                 if (token != generation || Minecraft.getInstance().getConnection() != connection || !owner.equals(selected) || liveStock) return;
                 cache.put(selected, stored); applyStock(stock, false); revision++;
-                status = "已显示历史库存，正在后台刷新…";
+                status = fetchMissing?"已复用历史库存；刷新可更新库存":"已显示历史库存，正在后台刷新…";
             });
         });
     }
+    private void fetchMissingStock(String selected,int token){Minecraft.getInstance().execute(()->{if(token==generation&&Minecraft.getInstance().getConnection()==connection&&owner.equals(selected)&&!busy)inventory();});}
     private void loadPreview() {
         Path profile = profilePath(); String expectedSelf = self;
         String cacheScope = scope, endpoint = preferences().endpoint;

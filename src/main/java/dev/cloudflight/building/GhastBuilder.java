@@ -114,8 +114,7 @@ public final class GhastBuilder {
     public static void start() throws Exception {
         install();
         if(running)throw new IllegalStateException("已有自动建造任务");
-        dev.cloudflight.freecam.HubFreecam.returnBody();
-        if(dev.cloudflight.freecam.HubFreecam.active())throw new IllegalStateException("请先回魂，再开始自动建造");
+        dev.cloudflight.compat.AutomationCameraGuard.requireBody();
         BuildProjects.prepare();
         var project=BuildProjects.selected();var initialGear=GhastEquipment.read(MC.player);
         if(project!=null && !project.mount().isEmpty() && !project.mount().equals(String.valueOf(initialGear.mount())))
@@ -418,6 +417,7 @@ public final class GhastBuilder {
     private void tick() {
         try {
             ticks++;age++;
+            dev.cloudflight.compat.AutomationCameraGuard.requireBody();
             if(MC.player==null || MC.level==null || MC.getConnection()!=connection)throw new IllegalStateException("客户端连接变化");
             if(!journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+journal.failure());
             var equipment=GhastEquipment.read(MC.player);

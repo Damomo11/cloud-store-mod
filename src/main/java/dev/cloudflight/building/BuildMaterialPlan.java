@@ -18,9 +18,10 @@ public final class BuildMaterialPlan {
         var result=new ArrayList<Material>();
         for(var e:demand.entrySet()){
             String id=e.getKey();if(!id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || e.getValue()<0)throw new IllegalArgumentException("无效的建筑材料需求");
-            long held=Math.min(e.getValue(),Math.max(0,carried.getOrDefault(id,0L))),net=Math.max(0,e.getValue()-held);var shortage=shortages.get(id);long missing=shortage==null?Math.max(0,net-allocated.getOrDefault(id,0L)):count(shortage,"missing");
-            if(missing>net)throw new IllegalArgumentException("材料预览缺口超过当前需求："+id);
-            long stock=Math.max(0,net-missing);var craft=crafts.get(id);var ingredients=new LinkedHashMap<String,Long>();
+            long held=Math.min(e.getValue(),Math.max(0,carried.getOrDefault(id,0L))),net=Math.max(0,e.getValue()-held);var shortage=shortages.get(id);
+            if(shortage!=null&&count(shortage,"missing")>e.getValue())throw new IllegalArgumentException("材料预览缺口超过工程需求："+id);
+            long known=allocated.getOrDefault(id,0L);if(!allocated.containsKey(id)&&shortage!=null&&shortage.has("allocated"))known=count(shortage,"allocated");
+            long stock=Math.min(net,known),missing=Math.max(0,net-stock);var craft=crafts.get(id);var ingredients=new LinkedHashMap<String,Long>();
             if(craft!=null&&craft.has("plan")&&craft.get("plan").isJsonObject())for(var use:HubCloudApi.array(craft.getAsJsonObject("plan"),"inventoryUses")){
                 var row=use.getAsJsonObject();String name=HubCloudApi.text(row,"itemId",HubCloudApi.text(row,"name",""));if(!name.contains(":"))name="minecraft:"+name;long n=HubCloudApi.number(row,"quantity",HubCloudApi.number(row,"amount",0));if(n>0)ingredients.merge(name,n,Math::addExact);
             }

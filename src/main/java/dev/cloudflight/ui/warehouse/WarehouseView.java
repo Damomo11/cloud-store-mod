@@ -1042,7 +1042,7 @@ public final class WarehouseView implements HubView {
         String active = cloud.activeTaskMessage();
         if (!active.isEmpty()) return "机器人任务：" + active;
         if (!cloud.craftPending().isEmpty()) return "等待合成回执：" + cloud.craftPending();
-        String base = (cloud.busy() ? "正在请求云仓… " : "") + cloud.status();
+        String base = (cloud.busy() ? "正在请求云仓… " : "") + cloud.stockStatus()+" · "+cloud.status();
         if (state.warehouseTab == HubSessionState.WarehouseSubTab.STOCK && !shown.isEmpty()) {
             return base + " · 显示 " + shown.size() + " 种（滚轮上下滑动）";
         }

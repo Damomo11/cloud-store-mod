@@ -12,7 +12,8 @@ public final class BuildWorkflowTest {
         check(BuildWorkflow.next("",false,empty,false,false,false,false,List.of()).action()==Action.CREATE,"first use missing create action");
         check(BuildWorkflow.next("",false,empty,false,false,false,false,List.of()).label().startsWith("开始建造"),"start entry absent before project creation");
         check(BuildWorkflow.next("ready",false,empty,false,false,false,false,List.of()).action()==Action.CHECK,"new user could skip full check");
-        check(BuildWorkflow.next("ready",false,empty,false,false,false,false,List.of("背包不足")).label().equals("开始建造 · 先检测"),"blocked project hid start entry");
+        check(BuildWorkflow.next("ready",false,empty,false,false,false,false,List.of("背包不足")).label().equals("开始建造"),"blocked project changed the fixed start entry");
+        for(boolean busy:new boolean[]{false,true}){var waiting=BuildWorkflow.next("paused",false,pass,true,false,busy,!busy,List.of());check(waiting.label().equals("继续建造")&&!waiting.enabled(),"task waiting changed controls or enabled duplicate work");}
         check(BuildWorkflow.next("ready",false,pass,false,false,false,false,List.of()).action()==Action.CHECK,"old owner/projection check reused");
         check(BuildWorkflow.next("ready",false,pass,true,false,false,false,List.of()).action()==Action.START,"passed detection had no start action");
         check(BuildWorkflow.next("paused",false,pass,true,true,false,false,List.of()).action()==Action.SHOW_CHECK,"checking could start construction");

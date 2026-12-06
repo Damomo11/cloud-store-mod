@@ -22,6 +22,10 @@ public final class HubSessionState {
     public String warehouseRecipient = "";
     public String warehouseInfoKind = "流水";
 
+    public int buildingTab,buildingScroll,buildingListPage;
+    public boolean buildingOnlyMissing;
+    public String buildingViewedProject="";
+
     public String assistantSearch = "";
     public int assistantPage = 0;
 

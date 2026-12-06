@@ -14,6 +14,7 @@ public final class UniversalLinkSmoke {
   for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight"))) {
    for(Path file:paths.filter(p->p.toString().endsWith(".class")).toList()) {
     String name=root.relativize(file).toString().replace('/','.');name=name.substring(0,name.length()-6);
+    if(name.contains(".freecam.")||name.contains("FreecamFeature")||name.contains("Freecam")&&name.contains(".mixin."))throw new AssertionError("Removed freecam class packaged: "+name);
     if(name.contains(".mixin.")||name.contains(".building."))continue;
     Class<?> type=Class.forName(name,false,loader);type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();count++;
    }
@@ -21,8 +22,8 @@ public final class UniversalLinkSmoke {
   if(count<100)throw new AssertionError("Incomplete runtime: "+count);
   java.util.function.Function<String,Class<?>> nativeClass=name->{try {
    if(game.startsWith("1.")) {
-    try(var input=loader.getResourceAsStream("assets/flight_console/reflection-map.json")) {
-     var aliases=JsonParser.parseString(new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonObject("classes");
+    {
+     var aliases=JsonParser.parseString(Files.readString(Path.of(System.getProperty("tslhub.smokeClassMap")))).getAsJsonObject().getAsJsonObject("classes");
      if(aliases.has(name))name=fabric.getMappingResolver().mapClassName("intermediary",aliases.get(name).getAsString());
     }
    }
@@ -32,26 +33,18 @@ public final class UniversalLinkSmoke {
   if(Arrays.stream(listener.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightTime")))throw new AssertionError("Flight packet mixin did not apply");
   Class<?> connect=nativeClass.apply("net.minecraft.client.gui.screens.ConnectScreen");
   if(Arrays.stream(connect.getDeclaredMethods()).noneMatch(m->m.getName().contains("rememberTarget")))throw new AssertionError("Reconnect mixin did not apply");
-  for(var entry:Map.of("net.minecraft.client.Minecraft",List.of("freecamUse","freecamAttack","freecamContinue"),
-      "net.minecraft.world.entity.Entity",List.of("freecamTurn"),"net.minecraft.client.player.LocalPlayer",List.of("keepBodyTicking"),
-      "net.minecraft.client.multiplayer.MultiPlayerGameMode",List.of("freecamPlace","freecamBreak","freecamContinue")).entrySet()) {
-   var methods=nativeClass.apply(entry.getKey()).getDeclaredMethods();
-   for(String hook:entry.getValue())if(Arrays.stream(methods).noneMatch(m->m.getName().contains(hook)))throw new AssertionError("Freecam guard missing: "+entry.getKey()+"/"+hook);
+  for(String owner:List.of("net.minecraft.client.Minecraft","net.minecraft.client.renderer.GameRenderer","net.minecraft.world.entity.Entity","net.minecraft.client.player.LocalPlayer","net.minecraft.client.multiplayer.MultiPlayerGameMode")) {
+   if(Arrays.stream(nativeClass.apply(owner).getDeclaredMethods()).anyMatch(m->m.getName().contains("flightConsole$freecam")||m.getName().contains("flightConsole$keepBodyTicking")))throw new AssertionError("Removed freecam hook still installed: "+owner);
   }
-  var pick=nativeClass.apply(game.startsWith("1.")?"net.minecraft.client.renderer.GameRenderer":"net.minecraft.client.Minecraft");
-  if(Arrays.stream(pick.getDeclaredMethods()).noneMatch(m->m.getName().contains("freecamPick")))throw new AssertionError("Freecam ray mixin missing");
   if(fabric.isModLoaded("tweakeroo")) {
    var camera=Class.forName("fi.dy.masa.tweakeroo.util.CameraUtils",false,loader);
-   if(Arrays.stream(camera.getDeclaredMethods()).noneMatch(m->m.getName().contains("allowReachableBlockInput")))throw new AssertionError("Tweakeroo input bridge missing");
-   var feature=Class.forName("fi.dy.masa.tweakeroo.config.FeatureToggle",false,loader);
-   feature.getField("TWEAK_FREE_CAMERA");feature.getMethod("getBooleanValue");feature.getMethod("setBooleanValue",boolean.class);
-   Class.forName("fi.dy.masa.tweakeroo.util.CameraEntity",false,loader).getMethod("getCamera");
+   if(Arrays.stream(camera.getDeclaredMethods()).anyMatch(m->m.getName().contains("flightConsole$allowReachableBlockInput")))throw new AssertionError("Removed Tweakeroo input override still installed");
   }
   if(game.startsWith("1.")) {
    Class<?> access=Class.forName("dev.cloudflight.ClientAccess",true,loader);
    Method field=access.getDeclaredMethod("findField",Class.class,String.class);field.setAccessible(true);
    Class<?> mc=nativeClass.apply("net.minecraft.client.Minecraft");
-   for(String name:List.of("player","level","gui","rightClickDelay"))field.invoke(null,mc,name);
+   for(String name:List.of("player","level","gui"))field.invoke(null,mc,name);
    Method named=access.getDeclaredMethod("named",Method.class,String.class);named.setAccessible(true);
    if(Arrays.stream(((Field)field.invoke(null,mc,"player")).getType().getMethods()).noneMatch(m->{try{return (boolean)named.invoke(null,m,"getX");}catch(Exception e){throw new RuntimeException(e);}}))throw new AssertionError("Mapped controller method not found");
   }

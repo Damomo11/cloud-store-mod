@@ -1,0 +1,38 @@
+package dev.cloudflight;
+
+import com.google.gson.*;
+import dev.cloudflight.building.*;
+import java.nio.file.*;
+
+public final class BuildCheckCacheTest {
+    static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
+    static JsonObject json(String value){return JsonParser.parseString(value).getAsJsonObject();}
+    public static void main(String[] args)throws Exception {
+        var data=new BuildProjectData(Files.createTempDirectory("build-cache").resolve("projects.json"));
+        String scope="a".repeat(24)+"/11111111-1111-4111-8111-111111111111";
+        var p=data.create("Fixture",scope,"minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");
+        var saved=json("{\"materialsComplete\":true,\"scanComplete\":true,\"unknown\":0,\"unknownCost\":0,\"materials\":{\"minecraft:dirt\":56},\"inventoryBaseline\":{},\"warehouseQuote\":{\"allocated\":[{\"itemId\":\"minecraft:dirt\",\"amount\":45}]},\"owner\":\"owner-a\",\"materialsQueriedAt\":\"2026-12-05T16:40:00Z\",\"totalTargets\":56,\"remaining\":56}");
+        saved.addProperty("scope",scope);saved.addProperty("sourceSha256",p.sourceSha256());saved.addProperty("sceneKey",BuildCheckCache.sceneKey(p));
+        check(BuildCheckCache.geometry(p,saved,scope)&&BuildCheckCache.fresh(saved),"valid saved scene was not reusable");
+        check(BuildCheckCache.stock(saved,scope,"owner-a")&&!BuildCheckCache.stock(saved,scope,"owner-b")&&!BuildCheckCache.stock(saved,"another-server","owner-a"),"cloud stock crossed warehouse or server boundaries");
+        check(!BuildCheckCache.geometry(p,saved,"other"),"another server reused this scene");
+        var changed=saved.deepCopy();changed.addProperty("sourceSha256","c".repeat(64));check(!BuildCheckCache.geometry(p,changed,scope),"another source reused geometry");
+        changed=saved.deepCopy();changed.addProperty("unknown",1);check(!BuildCheckCache.geometry(p,changed,scope),"unloaded world was treated as complete");
+        data.update(p.id(),"paused","placed",3,53,64,false,"","");check(!BuildCheckCache.geometry(data.get(p.id()),saved,scope),"construction progress reused an older material demand");
+        var failed=json("{\"materialsComplete\":false,\"materials\":{\"minecraft:dirt\":5},\"warehouseQuote\":{},\"owner\":\"owner-a\",\"summary\":\"cloud timeout\"}");failed.addProperty("scope",scope);failed.addProperty("sourceSha256",p.sourceSha256());
+        var preserved=BuildCheckCache.preserve(saved,failed);
+        check(preserved.getAsJsonObject("materials").equals(saved.getAsJsonObject("materials"))&&preserved.getAsJsonObject("warehouseQuote").equals(saved.getAsJsonObject("warehouseQuote")),"failed refresh mixed old stock with new demand");
+        check(!BuildCheckCache.fresh(preserved)&&preserved.get("materialsQueriedAt").equals(saved.get("materialsQueriedAt"))&&preserved.get("refreshError").getAsString().equals("cloud timeout"),"failed refresh lost freshness or timestamp");
+        check(!BuildCheckCache.geometry(p,preserved,scope),"failed or changed scene was made reusable by the old snapshot");
+        var cloudFailure=saved.deepCopy();cloudFailure.addProperty("materialsComplete",false);cloudFailure.addProperty("summary","cloud timeout");var retry=BuildCheckCache.preserve(saved,cloudFailure);
+        check(BuildCheckCache.geometry(p,retry,scope)&&!BuildCheckCache.fresh(retry),"cloud-only failure needlessly invalidated unchanged scene geometry");
+        var scanFailure=saved.deepCopy();scanFailure.addProperty("materialsComplete",false);scanFailure.addProperty("unknown",4);scanFailure.add("rows",json("{\"rows\":[{\"name\":\"完整现场核算\",\"state\":\"未通过\"}]}").get("rows"));
+        check(!BuildCheckCache.geometry(p,BuildCheckCache.preserve(saved,scanFailure),scope),"unknown scan was laundered into a usable scene by cached complete data");
+        failed=failed.deepCopy();failed.addProperty("materialsComplete",false);failed.addProperty("owner","owner-b");failed.remove("materials");check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another warehouse inherited cached stock");
+        failed.addProperty("owner","owner-a");failed.addProperty("sourceSha256","d".repeat(64));check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another projection inherited cached demand");
+        changed=saved.deepCopy();changed.addProperty("cancelled",true);check(BuildCheckCache.fatal(changed),"cancelled check could authorize start");
+        changed.add("rows",json("{\"rows\":[{\"name\":\"检测中断\",\"state\":\"未通过\"}]}").get("rows"));changed.addProperty("cancelled",false);check(BuildCheckCache.fatal(changed),"failed scan could authorize start");
+        changed=saved.deepCopy();changed.addProperty("materialsFresh",true);check(BuildCheckCache.preserve(saved,changed).equals(changed),"successful refresh was replaced with old results");
+        System.out.println("Passed scene reuse, progress/source/server isolation, coherent failed-refresh preservation and stale/cancel safety");
+    }
+}

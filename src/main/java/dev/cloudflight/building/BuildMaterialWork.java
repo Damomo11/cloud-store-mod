@@ -18,7 +18,7 @@ public final class BuildMaterialWork {
     private JsonElement serverTask=JsonNull.INSTANCE;
     public BuildMaterialWork(BuildProjectData.Project project,JsonObject check,String onlyItem){
         this.project=project;this.onlyItem=onlyItem;owner=HubCloudApi.text(check,"owner","");scope=project.scope();
-        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=BuildMaterialPlan.counts(check.getAsJsonObject("inventoryBaseline"));
+        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=Map.copyOf(GhastSupply.ids(GhastInventory.counts(true)));
         deadline=System.currentTimeMillis()+300000;
     }
     public String projectId(){return project.id();}
@@ -78,7 +78,7 @@ public final class BuildMaterialWork {
             if(stopRequested||!onlyItem.isEmpty()||!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true)))){end("当前任务已核对，队列停止");return;}
         }
         // Preserve the freshest quantities for the material page, including unavailable rows.
-        var saved=BuildProjects.data().check(project.id());saved.add("warehouseQuote",quote.deepCopy());saved.add("serverTask",serverTask);saved.addProperty("materialsQueriedAt",Instant.now().toString());BuildProjects.materialQuote(project,saved);
+        var saved=BuildProjects.data().check(project.id());saved.add("warehouseQuote",quote.deepCopy());saved.add("inventoryBaseline",new Gson().toJsonTree(baseline));saved.add("serverTask",serverTask);saved.addProperty("materialsFresh",true);saved.remove("refreshError");saved.addProperty("materialsQueriedAt",Instant.now().toString());BuildProjects.materialQuote(project,saved);
         if(rows.stream().anyMatch(r->r.missing()>0&&completedItems.contains(r.itemId()))){end("此前核对足够的材料再次缺少，可能有其他库存消耗；请重新查询，未循环合成");return;}
         if(stopRequested){end("合成队列已停止");return;}
         var next=rows.stream().filter(r->r.craftable(owner)&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))).findFirst().orElse(null);

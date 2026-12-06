@@ -1,0 +1,36 @@
+package dev.cloudflight.building;
+
+import com.google.gson.*;
+import dev.cloudflight.HubCloudApi;
+import java.util.*;
+
+/** Reusable observation data is separate from current equipment and a new order's authoritative preview. */
+public final class BuildCheckCache {
+    private BuildCheckCache(){}
+    public static String sceneKey(BuildProjectData.Project p){return p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
+    public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
+        return p!=null&&!flag(check,"sceneInvalid")&&!sceneFailure(check)&&p.scope().equals(scope)&&p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))
+            &&scope.equals(HubCloudApi.text(check,"scope",""))&&check.has("materials")&&check.get("materials").isJsonObject()
+            &&(flag(check,"scanComplete")||flag(check,"materialsComplete"))&&HubCloudApi.number(check,"unknown",1)==0&&HubCloudApi.number(check,"unknownCost",1)==0
+            &&(check.has("sceneKey")?sceneKey(p).equals(HubCloudApi.text(check,"sceneKey","")):p.journals().isEmpty()||HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0);
+    }
+    public static boolean fresh(JsonObject check){return !check.has("materialsFresh")||flag(check,"materialsFresh");}
+    public static boolean stock(JsonObject check,String scope,String owner){return flag(check,"materialsComplete")&&fresh(check)&&scope.equals(HubCloudApi.text(check,"scope",""))&&owner.equals(HubCloudApi.text(check,"owner",""));}
+    private static boolean flag(JsonObject value,String key){return value.has(key)&&value.get(key).isJsonPrimitive()&&value.get(key).getAsBoolean();}
+    private static boolean sceneFailure(JsonObject check){
+        for(var item:HubCloudApi.array(check,"rows")){var row=item.getAsJsonObject();if(HubCloudApi.text(row,"state","").equals("未通过")&&Set.of("投影绑定","完整现场核算","投影状态恢复").contains(HubCloudApi.text(row,"name","")))return true;}return false;
+    }
+    public static boolean fatal(JsonObject check){
+        if(flag(check,"cancelled"))return true;
+        for(var item:HubCloudApi.array(check,"rows")){var row=item.getAsJsonObject();if(HubCloudApi.text(row,"state","").equals("未通过")&&Set.of("投影绑定","完整现场核算","投影状态恢复","检测中断").contains(HubCloudApi.text(row,"name","")))return true;}
+        return false;
+    }
+    public static JsonObject preserve(JsonObject previous,JsonObject result){
+        if(flag(result,"materialsComplete")||!flag(previous,"materialsComplete")||!HubCloudApi.text(previous,"sourceSha256","").equals(HubCloudApi.text(result,"sourceSha256",""))||!HubCloudApi.text(previous,"scope","").equals(HubCloudApi.text(result,"scope",""))||!HubCloudApi.text(previous,"owner","").equals(HubCloudApi.text(result,"owner","")))return result;
+        boolean invalidScene=!flag(result,"scanComplete")||sceneFailure(result)||HubCloudApi.number(result,"unknown",0)>0||HubCloudApi.number(result,"unknownCost",0)>0||!Objects.equals(result.get("materials"),previous.get("materials"));
+        for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost")){
+            if(previous.has(key))result.add(key,previous.get(key).deepCopy());else result.remove(key);
+        }
+        result.addProperty("sceneInvalid",invalidScene);result.addProperty("materialsComplete",true);result.addProperty("materialsFresh",false);result.addProperty("refreshError",HubCloudApi.text(result,"summary","材料刷新未完成"));return result;
+    }
+}

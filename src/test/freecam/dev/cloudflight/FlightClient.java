@@ -1,2 +1,0 @@
-package dev.cloudflight;import java.util.*;
-public class FlightClient {private static final FlightClient INSTANCE=new FlightClient();public final List<String> notices=new ArrayList<>();public boolean flight,repair;public static FlightClient instance(){return INSTANCE;}public boolean flying(){return flight;}public boolean repairing(){return repair;}public void notifyUser(String v){notices.add(v);}public static String message(Throwable t){return t.getMessage();}}

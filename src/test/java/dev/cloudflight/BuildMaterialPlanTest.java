@@ -17,6 +17,10 @@ public final class BuildMaterialPlanTest {
         var unknown=BuildMaterialPlan.parse(Map.of(stone,64L),Map.of(),new JsonObject()).getFirst();check(unknown.missing()==64&&!unknown.craftable("owner-a"),"absent server allocation cannot imply available stock");
         quote.getAsJsonArray("craft").get(0).getAsJsonObject().remove("plan");check(!BuildMaterialPlan.parse(Map.of(wood,2000L),Map.of(wood,28L),quote).getFirst().craftable("owner-a"),"missing executable plan must not be craftable");
         check(BuildMaterialPlan.parse(Map.of(stone,10L),Map.of(stone,12L),new JsonObject()).getFirst().missing()==0,"carried excess must not create a negative deficit");
+        String dirt="minecraft:dirt";var dirtQuote=json("{\"allocated\":[{\"itemId\":\"minecraft:dirt\",\"amount\":45}],\"shortages\":[{\"itemId\":\"minecraft:dirt\",\"missing\":11}]}");
+        check(BuildMaterialPlan.parse(Map.of(dirt,56L),Map.of(),dirtQuote).getFirst().missing()==11,"dirt fixture did not reproduce shortage");
+        check(BuildMaterialPlan.parse(Map.of(dirt,56L),Map.of(dirt,11L),dirtQuote).getFirst().missing()==0,"collecting 11 dirt did not clear the deficit locally");
+        check(BuildMaterialPlan.parse(Map.of(dirt,56L),Map.of(dirt,5L),dirtQuote).getFirst().missing()==6,"consuming carried dirt did not update deficit");
         var unavailable=json("{\"shortage\":[{\"itemId\":\"minecraft:stone\",\"missing\":64}],\"craft\":[{\"itemId\":\"minecraft:stone\",\"status\":\"unavailable\",\"reason\":\"needs_collection\"}]}");
         check(BuildMaterialPlan.description(BuildMaterialPlan.parse(Map.of(stone,64L),Map.of(),unavailable).getFirst(),"a").contains("原料不足"),"unavailable stock must be actionable");
         try{BuildMaterialPlan.parse(Map.of(stone,1L),Map.of(),unavailable);throw new AssertionError("impossible shortage accepted");}catch(IllegalArgumentException expected){}

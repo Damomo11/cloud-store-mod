@@ -51,6 +51,7 @@ public final class WarehouseLoginTest {
         awaitReady(warehouse);
         check(MC.connection.commands.size() == 1, "Joining without a session automatically sends one login challenge");
         check(!warehouse.preferences().sessionCookie.isEmpty(), "Only a verified session is saved");
+        cacheSwitching(warehouse);
         check(!new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Session survives a settings reload");
         var stored = new HubCloudSettings(directory.resolve("warehouse.json"));
         check(stored.get("b".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Another game server has no session");
@@ -172,5 +173,22 @@ public final class WarehouseLoginTest {
     }
     private static String requestsUnchecked() {
         try { return requests(); } catch (Exception error) { throw new RuntimeException(error); }
+    }
+    @SuppressWarnings("unchecked")
+    private static void cacheSwitching(HubWarehouse warehouse)throws Exception {
+        var cache=(java.util.Map<String,com.google.gson.JsonObject>)get(warehouse,"cache");
+        var other=com.google.gson.JsonParser.parseString("{\"items\":[{\"itemKey\":\"other-item\",\"itemId\":\"minecraft:dirt\",\"available\":11}],\"tslHubSnapshotAt\":1234567890000}").getAsJsonObject();cache.put("fixture-other",other);
+        String before=requests();warehouse.selectOwner("fixture-other");MC.drain();
+        check(warehouse.items().size()==1&&warehouse.items().getFirst().id().equals("minecraft:dirt")&&!warehouse.liveStock(),"Warm owner switch did not use the correct cached inventory");
+        check(requests().equals(before)&&!warehouse.refreshingInventory(),"Warm owner switch sent an unnecessary HTTP request");
+        check(!warehouse.stockStatus().contains("时间未知"),"Snapshot timestamp is not visible");
+        warehouse.selectOwner("fixture-owner");check(requests().equals(before)&&warehouse.items().getFirst().id().equals("minecraft:stone"),"Switching back lost a warm cache or mixed owners");
+        var pathMethod=HubWarehouse.class.getDeclaredMethod("snapshotPath",String.class);pathMethod.setAccessible(true);
+        Path invalid=(Path)pathMethod.invoke(warehouse,"fixture-invalid");Files.createDirectories(invalid.getParent());Files.writeString(invalid,"invalid JSON");
+        warehouse.selectOwner("fixture-invalid");awaitReady(warehouse);check(requests().contains("owner=fixture-invalid"),"Corrupt cold cache prevented a network fallback");
+        Path legacy=(Path)pathMethod.invoke(warehouse,"fixture-legacy");var old=other.deepCopy();old.remove("tslHubSnapshotAt");Files.writeString(legacy,old.toString());
+        before=requests();warehouse.selectOwner("fixture-legacy");await(warehouse,()->!warehouse.items().isEmpty());
+        check(requests().equals(before)&&!warehouse.stockStatus().contains("时间未知"),"Disk cache was queried again or lost its modification timestamp");
+        warehouse.selectOwner("fixture-owner");warehouse.refresh();awaitReady(warehouse);check(warehouse.liveStock(),"Explicit refresh did not replace cached stock");
     }
 }

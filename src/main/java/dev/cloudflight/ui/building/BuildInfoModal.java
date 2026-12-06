@@ -32,7 +32,7 @@ public final class BuildInfoModal implements ModalDialog {
             try{shell.setClipboard(mode==Mode.LOG?new GsonBuilder().setPrettyPrinting().create().toJson(BuildProjects.recent(id)):BuildProjects.diagnostics());shell.showMessage("已复制当前建筑的排查信息",false);}catch(Exception e){error=FlightClient.message(e);}
         });
         if(mode==Mode.LOG)shell.button(errorsOnly?"仅异常：开":"仅异常：关",x+100,y+30,76,20,HubButton.Variant.GHOST,()->{errorsOnly=!errorsOnly;page=0;shell.rebuildPreservingFocus();});
-        else shell.button("原料查询",x+100,y+30,76,20,HubButton.Variant.SECONDARY,()->{try{if(!BuildProjects.materialBusy()&&(BuildProjects.checking()==null||BuildProjects.checking().done()))BuildProjects.beginCheck();shell.openModal(new BuildMaterialsModal(id));}catch(Exception e){error=FlightClient.message(e);}});
+        else shell.button("查看材料",x+100,y+30,76,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildMaterialsModal(id)));
         shell.button("日志目录",x+w-82,y+30,72,20,HubButton.Variant.GHOST,()->{try{BuildProjects.openLogDirectory();}catch(Exception e){error=FlightClient.message(e);}});
         shell.button(mode==Mode.CHECK&&BuildProjects.checking()!=null&&!BuildProjects.checking().done()?"取消检测":mode==Mode.CHECK?"重新检测":"导出日志包",x+10,y+h-28,88,20,HubButton.Variant.SECONDARY,()->{
             try{if(mode==Mode.CHECK){if(BuildProjects.checking()!=null&&!BuildProjects.checking().done())BuildProjects.cancelCheck();else BuildProjects.beginCheck();shell.rebuildPreservingFocus();}else BuildProjects.exportSelected();error="";page=0;}catch(Exception e){error=FlightClient.message(e);}
@@ -82,14 +82,10 @@ public final class BuildInfoModal implements ModalDialog {
         return List.copyOf(result);
     }
     private List<BuildStartCheck.Row> checkRows(){
-        var job=BuildProjects.checking();
-        if(job!=null&&job.projectId().equals(id))return checklist(job.rows(),job.done(),BuildProjects.blockers());
-        var saved=BuildProjects.data().check(id);var recorded=new ArrayList<BuildStartCheck.Row>();
-        for(var item:dev.cloudflight.HubCloudApi.array(saved,"rows")){var row=item.getAsJsonObject();String name=row.get("name").getAsString();if(Set.of("材料","云仓材料预览","仓库核对").contains(name))name="云仓材料";recorded.add(new BuildStartCheck.Row(row.get("state").getAsString(),name,row.get("detail").getAsString()));}
-        return checklist(recorded,saved.has("summary"),BuildProjects.blockers());
+        var job=BuildProjects.checking();return checklist(BuildProjects.checkRows(id),job!=null&&job.projectId().equals(id)?job.done():BuildProjects.data().check(id).has("summary"),BuildProjects.blockers());
     }
     private static int checkColor(String state){return state.equals("通过")?HubTheme.SUCCESS:state.equals("未通过")?HubTheme.DANGER:HubTheme.WARN;}
-    private static void checkIcon(GuiGraphicsExtractor g,int x,int y,String state,int color){
+    public static void checkIcon(GuiGraphicsExtractor g,int x,int y,String state,int color){
         if(state.equals("通过")){
             g.fill(x,y+3,x+2,y+5,color);g.fill(x+2,y+5,x+4,y+7,color);
             for(int i=0;i<5;i++)g.fill(x+3+i,y+5-i,x+5+i,y+7-i,color);

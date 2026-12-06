@@ -4,6 +4,7 @@ import argparse,hashlib,io,json,shutil,subprocess,zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from build_universal_support import ROOT,WORK,TARGETS,JAVA,CONFIG
+from compat_source import reflection_map
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--minecraft',choices=TARGETS);parser.add_argument('--printer',action='store_true');args=parser.parse_args()
 receipt=json.loads((WORK/'build-receipt.json').read_text());jar=Path(receipt['jar'])
 if hashlib.sha256(jar.read_bytes()).hexdigest()!=receipt['sha256']:raise ValueError('Universal artifact changed')
@@ -27,6 +28,9 @@ def check(game):
   cp=[Path(p) for p in (base/'compile-classpath.txt').read_text().split(':') if 'minecraftMaven' not in p and 'remapped_mods' not in p and 'fabric-api' not in p]
   mapping=work/'intermediary.jar'
   with zipfile.ZipFile(mapping,'w') as z:z.write(cache/'intermediary-v2.tiny','mappings/mappings.tiny')
+  # Tests also inspect removed hooks on classes no longer referenced by production sources.
+  named_mapping=next(cache.glob('loom.mappings.*/mappings.tiny'))
+  (work/'test-class-map.json').write_text(json.dumps(reflection_map(named_mapping,(ROOT/'src/test/compat/UniversalLinkSmoke.java').read_text())))
   mc=cache/'minecraft-client.jar';cp += [mapping,mc]
   api=work/'fabric-api.jar';a=CONFIG['targets'][game]['fabricApi']
   if not api.exists() or hashlib.sha512(api.read_bytes()).hexdigest()!=a['sha512']:
@@ -57,7 +61,7 @@ def check(game):
  r=subprocess.run([str(JAVA/'javac'),'--release','21','-cp',':'.join(map(str,cp)),'-d',str(helper),str(ROOT/'src/test/compat/UniversalLinkSmoke.java')],capture_output=True,text=True)
  if r.returncode:raise RuntimeError(r.stderr[:2000])
  with (work/'result.log').open('w') as output:
-  r=subprocess.run([str(JAVA/'java'),'-Xmx768m','-Djava.awt.headless=true','-Dfabric.development=false','-Dfabric.gameJarPath='+str(mc),'-cp',str(helper)+':'+':'.join(map(str,cp)),'UniversalLinkSmoke','--gameDir',str(work),'--version',game,'--username','UniversalTest','--accessToken','0'],cwd=work,stdout=output,stderr=subprocess.STDOUT,timeout=150)
+  r=subprocess.run([str(JAVA/'java'),'-Xmx768m','-Djava.awt.headless=true','-Dfabric.development=false','-Dfabric.gameJarPath='+str(mc),'-Dtslhub.smokeClassMap='+str(work/'test-class-map.json'),'-cp',str(helper)+':'+':'.join(map(str,cp)),'UniversalLinkSmoke','--gameDir',str(work),'--version',game,'--username','UniversalTest','--accessToken','0'],cwd=work,stdout=output,stderr=subprocess.STDOUT,timeout=150)
  log=(work/'result.log').read_text()
  if r.returncode or 'UNIVERSAL_LINK_OK game='+game not in log:raise RuntimeError(game+' failed:\n'+log[-7000:])
  print(next(line for line in log.splitlines() if 'UNIVERSAL_LINK_OK' in line),flush=True)
