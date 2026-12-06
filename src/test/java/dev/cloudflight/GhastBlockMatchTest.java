@@ -2,11 +2,14 @@ package dev.cloudflight;
 
 import dev.cloudflight.building.GhastProjectionPlan;
 import dev.cloudflight.building.GhastPrinter;
+import dev.cloudflight.building.GhastBuildTools;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.AbstractCandleBlock;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.core.Direction;
@@ -41,6 +44,24 @@ public final class GhastBlockMatchTest {
                 throw new AssertionError("expected double-slab intermediate state triggered fallback");
         if(!GhastPrinter.protocolRejected(slab.setValue(SlabBlock.TYPE,SlabType.BOTTOM),slab.setValue(SlabBlock.TYPE,SlabType.TOP)))
             throw new AssertionError("wrong final slab half did not request fallback");
+        var white=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:white_candle"));
+        var red=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_candle"));
+        for(int count=1;count<=4;count++) {
+            var unlit=white.defaultBlockState().setValue(CandleBlock.CANDLES,count);
+            var lit=unlit.setValue(AbstractCandleBlock.LIT,true);
+            if(GhastProjectionPlan.matches(lit,unlit))throw new AssertionError("unlit candle was marked complete");
+            if(!GhastBuildTools.wantsIgnition(lit) || !GhastBuildTools.ignitionRequired(lit,unlit))
+                throw new AssertionError("correct candle cluster did not request ignition supplies");
+            if(GhastBuildTools.ignitionRequired(lit,lit) || GhastBuildTools.wantsIgnition(unlit))
+                throw new AssertionError("candle requested unnecessary ignition");
+            if(GhastBuildTools.ignitionRequired(lit,unlit.setValue(CandleBlock.CANDLES,count%4+1))
+                    || GhastBuildTools.ignitionRequired(lit,red.defaultBlockState()))
+                throw new AssertionError("wrong candle count or color skipped ordinary placement");
+        }
+        var cake=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:white_candle_cake")).defaultBlockState();
+        if(!GhastBuildTools.ignitionRequired(cake.setValue(AbstractCandleBlock.LIT,true),cake)
+                || GhastBuildTools.wantsIgnition(Blocks.STONE.defaultBlockState()))
+            throw new AssertionError("candle cake or ordinary block ignition policy failed");
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }

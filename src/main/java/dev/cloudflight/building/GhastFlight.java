@@ -14,6 +14,7 @@ public final class GhastFlight {
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age;
     private Vec3 goal;
+    private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
     private int still;
     private double clearanceY=Double.NaN;
@@ -37,8 +38,25 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    public void target(Vec3 point) { release();goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN; }
-    public void continueTo(Vec3 point){goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){goal=point;age=stable=still=0;last=null;clearanceY=Double.NaN;}
+    public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
+    public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
+    public void route(List<Vec3> points){
+        if(points.isEmpty())throw new IllegalArgumentException("补修路线为空");
+        target(points.getFirst());routeSteps.addAll(points.subList(1,points.size()));
+    }
+    private boolean nextWaypoint(){
+        if(routeSteps.isEmpty())return false;
+        release();waypoint(routeSteps.removeFirst());return true;
+    }
+    public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
+        var delta=to.subtract(from);var shift=from.subtract(mount.position());
+        // A supporting floor must not become an obstruction merely through vertical inflation.
+        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(.06,0,.06);
+        var rider=mc.player.getBoundingBox().move(shift).expandTowards(delta).inflate(.04,0,.04);
+        return mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(body.minX,body.minY,body.minZ),net.minecraft.core.BlockPos.containing(body.maxX,body.maxY,body.maxZ))
+            && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
+    }
     public boolean move(HappyGhast mount) {
         return move(mount,false,Double.POSITIVE_INFINITY);
     }
@@ -69,13 +87,14 @@ public final class GhastFlight {
         }
         Vec3 delta=destination.subtract(pos);
         if(through && (goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS))) {
+            if(nextWaypoint())return false;
             goal=null;return true;
         }
         if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
         last=pos;
         if(!through && goal.distanceTo(pos)<.4 && velocity.length()<.035) {
             coast();
-            if(++stable>=5){goal=null;return true;}return false;
+            if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
         if(age>1200 || still>120)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);

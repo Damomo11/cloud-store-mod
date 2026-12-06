@@ -66,6 +66,14 @@ public final class GhastProjectionPlan {
         return DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().stream()
             .filter(p -> p != placement && p.isEnabled()).flatMap(p -> bounds(p).stream()).toList();
     }
+    public net.minecraft.world.phys.AABB enclosingBox(){
+        int minX=Integer.MAX_VALUE,minY=minX,minZ=minX,maxX=Integer.MIN_VALUE,maxY=maxX,maxZ=maxX;
+        for(var box:boxes){
+            minX=Math.min(minX,box.min.getX());minY=Math.min(minY,box.min.getY());minZ=Math.min(minZ,box.min.getZ());
+            maxX=Math.max(maxX,box.max.getX());maxY=Math.max(maxY,box.max.getY());maxZ=Math.max(maxZ,box.max.getZ());
+        }
+        return new net.minecraft.world.phys.AABB(minX,minY,minZ,maxX+1,maxY+1,maxZ+1);
+    }
 
     private String signature() {
         return signature(placement);
@@ -154,6 +162,10 @@ public final class GhastProjectionPlan {
 
     private void addTarget(BlockPos p) {
         targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
+        if(GhastBuildTools.wantsIgnition(projected.getBlockState(p))){
+            var charge=net.minecraft.world.item.Items.FIRE_CHARGE;buildItems.add(charge);
+            layers.computeIfAbsent(p.getY(),ignored->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(new ItemStack(charge)),1L,Long::sum);
+        }
         if(p.getY()<firstY) { firstY=p.getY(); firstTargets.clear(); }
         if(p.getY()==firstY) firstTargets.add(new LayerRoute.Point(p.getX()+.5,p.getZ()+.5));
     }
