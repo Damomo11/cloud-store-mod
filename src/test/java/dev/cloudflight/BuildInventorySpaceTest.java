@@ -42,6 +42,14 @@ public final class BuildInventorySpaceTest {
         data.putString("AxShulkers-UUID","12345678-1234-1234-1234-123456789abc");
         tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
         if(!(boolean)storage.invoke(null,tagged,materials))throw new AssertionError("TSL portable empty box not usable");
+        var sameBox=GhastInventory.class.getDeclaredMethod("sameSourceBox",ItemStack.class,ItemStack.class);sameBox.setAccessible(true);
+        var packed=tagged.copy();packed.set(DataComponents.CONTAINER,ItemContainerContents.fromItems(List.of(new ItemStack(Items.STONE,64))));
+        if(!(boolean)sameBox.invoke(null,tagged,packed) || !(boolean)sameBox.invoke(null,box(List.of()),packed))
+            throw new AssertionError("updated contents or a first server-assigned box identity rejected");
+        var other=packed.copy();var otherTag=data.copy();otherTag.putString("AxShulkers-UUID","87654321-1234-1234-1234-123456789abc");
+        other.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(otherTag));
+        if((boolean)sameBox.invoke(null,tagged,other) || (boolean)sameBox.invoke(null,tagged,box(List.of())))
+            throw new AssertionError("a different or missing portable box identity was accepted");
         data.putString("private","keep");
         tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
         if((boolean)storage.invoke(null,tagged,materials))throw new AssertionError("unknown custom box should remain untouched");

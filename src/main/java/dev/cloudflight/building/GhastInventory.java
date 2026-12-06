@@ -19,7 +19,7 @@ public final class GhastInventory {
     private ItemStack source=ItemStack.EMPTY;
     private String phase="";
     private long beforeAck;
-    private int packKeep;
+    private int packKeep, insideAtOpen;
     private long packStarted;
     private GhastPackBatch packBatch;
     private static final Map<Integer,Long> acknowledgements=new HashMap<>();
@@ -75,15 +75,29 @@ public final class GhastInventory {
         var expected=stack.getItem().getDefaultInstance().copy();
         outer.remove(DataComponents.CONTAINER);
         expected.remove(DataComponents.CONTAINER);
-        var custom=outer.get(DataComponents.CUSTOM_DATA);
-        if(custom!=null) {
-            var tag=custom.copyTag();
-            var id=tag.get("AxShulkers-UUID");
-            if(tag.size()!=1 || id==null || !com.mojang.serialization.Codec.STRING.parse(net.minecraft.nbt.NbtOps.INSTANCE,id)
-                    .result().filter(s->s.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")).isPresent())return false;
+        if(outer.has(DataComponents.CUSTOM_DATA)) {
+            if(!hasPortableIdOnly(outer))return false;
             outer.remove(DataComponents.CUSTOM_DATA);
         }
         return ItemStack.isSameItemSameComponents(outer,expected);
+    }
+    private static boolean hasPortableIdOnly(ItemStack stack) {
+        var custom=stack.get(DataComponents.CUSTOM_DATA);
+        if(custom==null)return false;
+        var tag=custom.copyTag();
+        var id=tag.get("AxShulkers-UUID");
+        return tag.size()==1 && id!=null && com.mojang.serialization.Codec.STRING.parse(net.minecraft.nbt.NbtOps.INSTANCE,id)
+            .result().filter(s->s.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")).isPresent();
+    }
+    static boolean sameSourceBox(ItemStack source,ItemStack actual) {
+        if(actual.isEmpty() || actual.getCount()!=source.getCount() || !actual.is(source.getItem()))return false;
+        var before=source.copy();
+        var after=actual.copy();
+        before.remove(DataComponents.CONTAINER);
+        after.remove(DataComponents.CONTAINER);
+        // The server can assign a new box its first identity when opened.
+        if(!before.has(DataComponents.CUSTOM_DATA) && hasPortableIdOnly(after))after.remove(DataComponents.CUSTOM_DATA);
+        return ItemStack.isSameItemSameComponents(before,after);
     }
     public static int storageSlots(Set<Item> materials){
         int free=0;var player=Minecraft.getInstance().player;if(player==null)return 0;
@@ -162,26 +176,24 @@ public final class GhastInventory {
         if(wait>0){wait--;return;}
         if(phase.equals("packConfirm") || phase.equals("takeConfirm")) {
             var actual=mc.player.getInventory().getItem(box);
-            long originalInside=0,actualInside=0;
-            var oldContents=source.get(DataComponents.CONTAINER);
-            if(oldContents!=null)for(var item:oldContents.nonEmptyItems())
-                if(ItemStack.isSameItemSameComponents(item.create(),wanted.getDefaultInstance()))originalInside+=item.count();
-            var newContents=actual.get(DataComponents.CONTAINER);
-            if(newContents!=null)for(var item:newContents.nonEmptyItems())
-                if(ItemStack.isSameItemSameComponents(item.create(),wanted.getDefaultInstance()))actualInside+=item.count();
+            var contents=actual.get(DataComponents.CONTAINER);
+            long actualInside=contents==null?0:contents.nonEmptyItemCopyStream()
+                .filter(s->ItemStack.isSameItemSameComponents(s,wanted.getDefaultInstance())).mapToLong(ItemStack::getCount).sum();
             long loose=counts(false).getOrDefault(wanted,0L);
-            long moved=phase.equals("packConfirm")?lastCount-loose:loose-lastCount;
-            boolean balanced=transferBalanced(phase.equals("packConfirm"),lastCount,loose,originalInside,actualInside,targetLoose);
-            if(actual.is(source.getItem()) && mc.player.containerMenu==mc.player.inventoryMenu
-                    && mc.player.containerMenu.getCarried().isEmpty() && balanced) {
-                GhastBuilder.record(phase.equals("packConfirm")?"box_packed":"box_transfer_confirmed",Map.of(
-                    "item",wanted.toString(),"moved",moved,"boxSlot",box,"sourceBefore",originalInside,"sourceAfter",actualInside,"looseAfter",loose));
-                if(phase.equals("packConfirm"))GhastBuilder.record("box_pack_batch_v1",Map.of("item",BuiltInRegistries.ITEM.getKey(wanted).toString(),"amount",moved,"count",packBatch.stacks(),"elapsedMs",Math.max(0,System.currentTimeMillis()-packStarted)));
+            boolean packing=phase.equals("packConfirm");
+            long moved=packing?lastCount-loose:loose-lastCount;
+            boolean emptyCursor=mc.player.containerMenu.getCarried().isEmpty();
+            boolean balanced=packing ? packBatch.matchesTransfer(loose,actualInside-insideAtOpen,emptyCursor)
+                : emptyCursor && transferBalanced(false,lastCount,loose,insideAtOpen,actualInside,targetLoose);
+            if(balanced && mc.player.containerMenu==mc.player.inventoryMenu && sameSourceBox(source,actual)) {
+                GhastBuilder.record(packing?"box_packed":"box_transfer_confirmed",Map.of(
+                    "item",wanted.toString(),"moved",moved,"boxSlot",box,"sourceBefore",insideAtOpen,"sourceAfter",actualInside,"looseAfter",loose));
+                if(packing)GhastBuilder.record("box_pack_batch_v1",Map.of("item",BuiltInRegistries.ITEM.getKey(wanted).toString(),"amount",moved,"count",packBatch.stacks(),"elapsedMs",Math.max(0,System.currentTimeMillis()-packStarted)));
                 box=-1;wanted=null;packFrom=-1;source=ItemStack.EMPTY;return;
             }
             if(age>160) {
                 GhastBuilder.record("box_reconciliation_failed",Map.of("phase",phase,"item",wanted.toString(),"boxSlot",box,
-                    "looseBefore",lastCount,"looseAfter",loose,"sourceBefore",originalInside,"sourceAfter",actualInside,"moved",moved));
+                    "looseBefore",lastCount,"looseAfter",loose,"sourceBefore",insideAtOpen,"sourceAfter",actualInside,"moved",moved));
                 throw new IllegalStateException("关盒后源盒与背包数量尚未对账");
             }
             return;
@@ -193,6 +205,7 @@ public final class GhastInventory {
                     wait=2;return;
                 }
                 menuId=menu.containerId;phase=packFrom<0?"take":"put";
+                insideAtOpen=insideCount(menu);
                 if(packFrom<0) {
                     // The printer may have exhausted a predicted stack before
                     // the server restores its real remainder. Opening the
@@ -209,22 +222,25 @@ public final class GhastInventory {
             // TSL's inventory shulker sends packing acknowledgements to player window 0,
             // while the visible box has its own window id. Both are authoritative updates.
             if(menu.containerId!=mc.player.inventoryMenu.containerId)ack+=acknowledgements.getOrDefault(mc.player.inventoryMenu.containerId,0L);
-            if(packFrom>=0 && phase.equals("putWait") && packBatch.acknowledge(before,ack,menu.getCarried().isEmpty())) {
-                // Keep this window open while another complete stack fits, preserving the working stock.
-                for(int i=27;i<menu.slots.size();i++){
-                    var slot=menu.getSlot(i);var stack=slot.getItem();
-                    if(slot.container!=mc.player.getInventory()||!ItemStack.isSameItemSameComponents(stack,wanted.getDefaultInstance())
-                            ||!packBatch.transferable(before,stack.getCount())||packDestination(menu,stack)<0)continue;
-                    packFrom=slot.getContainerSlot();phase="put";age=0;wait=0;return;
+            if(phase.equals("putWait")) {
+                int inside=insideCount(menu);
+                var progress=packBatch.observe(before,inside-insideAtOpen,ack,menu.getCarried().isEmpty(),age);
+                if(progress==GhastPackBatch.Progress.WAIT) {
+                    if(age>160)throw new IllegalStateException("装盒后背包、盒内数量或光标尚未对齐");
+                    return;
                 }
-                targetLoose=Math.toIntExact(packBatch.confirmed());
+                if(progress==GhastPackBatch.Progress.NEXT_STACK) {
+                    for(int i=27;i<menu.slots.size();i++){
+                        var slot=menu.getSlot(i);var stack=slot.getItem();
+                        if(slot.container!=mc.player.getInventory()||!ItemStack.isSameItemSameComponents(stack,wanted.getDefaultInstance())
+                                ||!packBatch.transferable(before,stack.getCount())||packDestination(menu,stack)<0)continue;
+                        packFrom=slot.getContainerSlot();phase="put";age=0;wait=0;return;
+                    }
+                }
+                GhastBuilder.record("box_pack_close",Map.of("window",menuId,"reason",progress.name(),"loose",before,"inside",inside));
                 mc.player.closeContainer();MinecraftCompat.setScreen(mc,null);phase="packConfirm";age=0;wait=3;return;
             }
             if(packFrom>=0) {
-                if(!phase.equals("put")) {
-                    if(age>160)throw new IllegalStateException("装盒移动未获服务端确认");
-                    return;
-                }
                 int from=-1,to=-1;
                 for(int i=27;i<menu.slots.size();i++)if(menu.getSlot(i).container==mc.player.getInventory()
                         && menu.getSlot(i).getContainerSlot()==packFrom)from=i;
@@ -232,8 +248,6 @@ public final class GhastInventory {
                 var stack=menu.getSlot(from).getItem();to=packDestination(menu,stack);
                 if(to<0)throw new IllegalStateException("目标潜影盒没有足够空间");
                 packBatch.submitted(before,stack.getCount(),ack);
-                targetLoose=before-stack.getCount();
-                beforeAck=ack;
                 mc.gameMode.handleContainerInput(menu.containerId,from,0,ContainerInput.PICKUP,mc.player);
                 mc.gameMode.handleContainerInput(menu.containerId,to,0,ContainerInput.PICKUP,mc.player);
                 if(!menu.getCarried().isEmpty())mc.gameMode.handleContainerInput(menu.containerId,from,0,ContainerInput.PICKUP,mc.player);
@@ -289,6 +303,14 @@ public final class GhastInventory {
             if(actual.getCount()!=before.getCount() || !ItemStack.isSameItemSameComponents(actual,before))return false;
         }
         return true;
+    }
+    private int insideCount(ShulkerBoxMenu menu) {
+        int count=0;
+        for(int i=0;i<27;i++){
+            var stack=menu.getSlot(i).getItem();
+            if(ItemStack.isSameItemSameComponents(stack,wanted.getDefaultInstance()))count+=stack.getCount();
+        }
+        return count;
     }
     private void requestOpen() {
         if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty()
