@@ -15,7 +15,8 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
     public static boolean requiresLook(BlockState state) {
-        return state.getBlock() instanceof LadderBlock;
+        return state.getBlock() instanceof LadderBlock
+            || state.getBlock() instanceof LanternBlock && state.getValue(LanternBlock.HANGING);
     }
     public static boolean protocolRejected(BlockState wanted,BlockState actual) {
         return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)
@@ -27,7 +28,7 @@ public final class GhastPrinter {
     private final Map<ConfigInteger,Integer> integers=new LinkedHashMap<>();
     private final LayerMode mode;
     private final Direction.Axis axis;
-    private final int layer;
+    private final int layer,below;
     private boolean closed;
     private final boolean continuous;
 
@@ -36,7 +37,7 @@ public final class GhastPrinter {
             var type=Class.forName("dev.moar.tsl.CloudLayerPrinter");
             if((boolean)type.getMethod("active").invoke(null))throw new IllegalStateException("请先暂停已有建筑任务");
         }catch(ClassNotFoundException optional){}
-        var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();
+        var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();below=r.getLayerBelow();
         try {
             option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
             continuous=fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
@@ -58,8 +59,8 @@ public final class GhastPrinter {
     private void option(ConfigOptionList config,fi.dy.masa.malilib.config.IConfigOptionListEntry value){options.put(config,config.getOptionListValue());config.setOptionListValue(value);}
     private void integer(ConfigInteger config,int value){integers.put(config,config.getIntegerValue());config.setIntegerValue(value);}
     public void layer(int y) {
-        pause();var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.SINGLE_LAYER);
-        range.setLayerSingle(y);
+        pause();var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
+        range.setLayerBelow(y);
     }
     public void print(){Configs.Core.WORK_SWITCH.setBooleanValue(true);}
     public boolean continuous(){return continuous;}
@@ -69,7 +70,7 @@ public final class GhastPrinter {
         try {
             pause();
             booleans.forEach(ConfigBoolean::setBooleanValue);options.forEach(ConfigOptionList::setOptionListValue);integers.forEach(ConfigInteger::setIntegerValue);
-            var range=DataManager.getRenderLayerRange();range.setAxis(axis);range.setLayerMode(mode);range.setLayerSingle(layer);
+            var range=DataManager.getRenderLayerRange();range.setAxis(axis);range.setLayerMode(mode);range.setLayerSingle(layer);range.setLayerBelow(below);
         }finally{pause();}
     }
 }

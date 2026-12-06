@@ -221,6 +221,15 @@ public final class GhastProjectionPlan {
     public List<String> batch() { return batch; }
     public String omissions() { return "待勘测或重叠 "+unknown+" 格  ·  用料待核 "+unknownCost+" 格"; }
     public NavigableMap<Integer,Map<BlockPos,BlockState>> targets() { return Collections.unmodifiableNavigableMap(targets); }
+    /** Keep unsupported targets pending while their support is built on another layer. */
+    public static OptionalInt buildableLayer(NavigableMap<Integer,Map<BlockPos,BlockState>> remaining,int minimum,net.minecraft.world.level.LevelReader world,Set<BlockPos> deferred) {
+        for(var layer:remaining.tailMap(minimum,true).entrySet()) {
+            for(var target:layer.getValue().entrySet()) {
+                if(!deferred.contains(target.getKey()) && target.getValue().canSurvive(world,target.getKey()))return OptionalInt.of(layer.getKey());
+            }
+        }
+        return OptionalInt.empty();
+    }
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
     public long unknown() { return unknown; }
     public long unknownCost() { return unknownCost; }

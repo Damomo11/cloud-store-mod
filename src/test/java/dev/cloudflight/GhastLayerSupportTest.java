@@ -1,0 +1,74 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.GhastProjectionPlan;
+import dev.cloudflight.building.GhastPrinter;
+import dev.cloudflight.building.GhastBuilder;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+public final class GhastLayerSupportTest {
+    private static void check(boolean value,String reason){if(!value)throw new AssertionError(reason);}
+    private static Object field(Object owner,String name)throws Exception {
+        var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);
+    }
+    public static void main(String[] args)throws Exception {
+        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        Map<BlockPos,BlockState> actual=new HashMap<>();
+        var world=(LevelReader)Proxy.newProxyInstance(LevelReader.class.getClassLoader(),new Class<?>[]{LevelReader.class},(proxy,method,values)->{
+            if(method.getName().equals("getBlockState"))return actual.getOrDefault(values[0],Blocks.AIR.defaultBlockState());
+            throw new UnsupportedOperationException(method.getName());
+        });
+        var lantern=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+        check(GhastPrinter.requiresLook(lantern),"hanging lantern kept a protocol hit below its clicked support");
+        check(GhastPrinter.requiresLook(Blocks.SOUL_LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true)),"soul hanging lantern missed native support clicks");
+        check(!GhastPrinter.requiresLook(Blocks.LANTERN.defaultBlockState()),"standing lantern unnecessarily changed its placement path");
+        NavigableMap<Integer,Map<BlockPos,BlockState>> remaining=new TreeMap<>();
+        Map<BlockPos,BlockState> lights=new LinkedHashMap<>(),support=new LinkedHashMap<>();
+        for(int z:new int[]{-37746,-37741,-37709,-37704}) {
+            var pos=new BlockPos(-78998,77,z);
+            lights.put(pos,lantern);support.put(pos.above(),Blocks.STONE.defaultBlockState());
+            check(!lantern.canSurvive(world,pos),"captured hanging lantern unexpectedly survived without upper support");
+        }
+        remaining.put(77,lights);remaining.put(78,support);
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==78,"unfinished lantern layer blocked its future support layer");
+        check(remaining.get(77).size()==4 && remaining.get(78).size()==4,"selecting support discarded pending blocks");
+        var ordinary=new BlockPos(-78990,77,-37746);lights.put(ordinary,Blocks.STONE.defaultBlockState());
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77,"ordinary work on the lower layer was skipped");
+        lights.remove(ordinary);
+        actual.putAll(support);
+        check(GhastProjectionPlan.buildableLayer(remaining,78,world,Set.of()).orElseThrow()==78,"available lower-layer work moved the active height backwards");
+        remaining.remove(78);
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77 && lights.size()==4,"confirmed upper support did not return the retained lanterns to construction");
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,lights.keySet()).isEmpty(),"a deferred target was retried on the same layer");
+        actual.clear();
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).isEmpty() && lights.size()==4,"unsupported targets were discarded while selecting the next layer");
+
+        var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);
+        var controller=constructor.newInstance();
+        @SuppressWarnings("unchecked")var pending=(NavigableMap<Integer,Map<BlockPos,BlockState>>)field(controller,"targets");
+        var lower=new BlockPos(1,77,1);var active=new BlockPos(1,80,1);var above=new BlockPos(1,81,1);
+        for(var pos:List.of(lower,active,above))pending.put(pos.getY(),new LinkedHashMap<>(Map.of(pos,Blocks.STONE.defaultBlockState())));
+        var advance=GhastBuilder.class.getDeclaredMethod("advanceLayer",int.class);advance.setAccessible(true);advance.invoke(controller,80);
+        var target=GhastBuilder.class.getDeclaredMethod("targetAt",BlockPos.class);target.setAccessible(true);
+        check(target.invoke(controller,lower)!=null && target.invoke(controller,active)!=null && target.invoke(controller,above)==null,
+            "printing window lost pending lower work or admitted a future layer");
+        var visible=GhastBuilder.class.getDeclaredMethod("visibleTargets");visible.setAccessible(true);
+        try(var entries=(java.util.stream.Stream<?>)visible.invoke(controller)){
+            check(entries.count()==2,"visible receipt bookkeeping did not cover lower and active layers");
+        }
+        @SuppressWarnings("unchecked")var deferred=(Set<BlockPos>)field(controller,"deferredPlacement");
+        @SuppressWarnings("unchecked")var attempts=(Map<BlockPos,Integer>)field(controller,"placeAttempts");
+        deferred.add(lower);attempts.put(lower,9);
+        advance.invoke(controller,81);
+        check(deferred.isEmpty() && !attempts.containsKey(lower) && pending.get(77).containsKey(lower),
+            "advancing failed to release a deferred target or discarded its missing-block record");
+        System.out.println("Passed captured four hanging lanterns, upper support selection, lower-layer priority and retained completion evidence");
+    }
+}

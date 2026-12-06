@@ -92,9 +92,11 @@ public final class GhastFlight {
             release();
             // Clear a blocked horizontal passage by moving above the nearby roof, then re-approach.
             if(Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
-                var up=mount.getBoundingBox().move(0,.6,0).inflate(.06);
-                var riderUp=mc.player.getBoundingBox().move(0,.6,0).inflate(.04);
-                if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)){
+                var up=mount.getBoundingBox().move(0,.8,0).inflate(.06);
+                var riderUp=mc.player.getBoundingBox().move(0,.8,0).inflate(.04);
+                if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)
+                        && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
+                        && mc.level.noCollision(mc.player,mc.player.getBoundingBox().expandTowards(0,.8,0))){
                     clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
                     GhastBuilder.record("flight_detour",Map.of("goal",goal.toString(),"clearanceY",clearanceY,"position",pos.toString()));
                     return false;
