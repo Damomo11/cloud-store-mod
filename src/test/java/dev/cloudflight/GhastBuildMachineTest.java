@@ -20,6 +20,16 @@ public final class GhastBuildMachineTest {
         check(m.prints(true,false)&&!m.prints(false,false),"continuous permission mismatch");
         for(var s:List.of(State.SETTLE,State.UNPACK,State.CRUISE,State.RECOVER_FLIGHT,State.ARM,State.FLY,State.PRINT,State.PROJECTION,State.CHOOSE,State.VERIFY,State.COMPLETE))move(m,s,false);
         check(!m.prints(true,false)&&!m.canMove(State.PRINT,false),"completed project restarted without a fresh run");
+        for(var refillFrom:List.of(State.SETTLE,State.PRINT)) {
+            var fullBag=new GhastBuildMachine();
+            for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.CRUISE))move(fullBag,state,false);
+            move(fullBag,refillFrom,false);
+            check(!fullBag.canMove(State.PACKING,true),"full backpack bypassed the pending order lock");
+            move(fullBag,State.PACKING,false);
+            check(!fullBag.prints(true,false),"printer stayed active while opening a storage box");
+            for(var state:List.of(State.CHOOSE,State.ARM,State.CRUISE,State.SETTLE,State.UNPACK,State.CRUISE))move(fullBag,state,false);
+            check(fullBag.prints(true,false),"a full backpack could not return to printing after pack and unpack");
+        }
         var paused=new GhastBuildMachine();move(paused,State.SCAN,true);move(paused,State.BACK,true);move(paused,State.SUPPLY,true);
         var e=move(paused,State.PAUSED,true);check(e.get("fromState").equals("supply")&&(long)e.get("stateElapsedMs")==100,"transition evidence lost prior state or monotonic duration");
         check(!paused.canMove(State.CRUISE,false),"resume skipped reconciliation/rescan");move(paused,State.BACK,true);move(paused,State.SUPPLY,true);move(paused,State.SCAN,false);

@@ -24,6 +24,15 @@ public final class GhastFlightTest {
         check(GhastFlight.steeringInput(new Vec3(1,0,0),0,false,false,false).left(),"world east must use vanilla left strafe at yaw zero");
         check(GhastFlight.steeringInput(new Vec3(0,0,-1),0,false,false,false).backward(),"world north must use backward input without rotating the player");
         check(GhastFlight.steeringInput(new Vec3(5,0,0),31,false,false,true).equals(Input.EMPTY),"speed limiting must coast without movement input");
+        var descentDelta=new Vec3(-.013,-1.14,7.43);
+        var descentVelocity=new Vec3(.00115,-.021,-.0148);
+        check(!GhastFlight.descentReady(descentDelta,descentVelocity),"captured opposite-facing route started descending before reaching the work column");
+        var descentInput=GhastFlight.steeringInput(GhastFlight.steering(descentDelta,descentVelocity,true),-170.76813f,false,
+            GhastFlight.descentReady(descentDelta,descentVelocity),false);
+        check(acceleration(descentInput,-170.76813f).dot(new Vec3(descentDelta.x,0,descentDelta.z))>0,
+            "descent preparation moved away from the captured route point");
+        check(!GhastFlight.descentReady(new Vec3(0,-1,0),new Vec3(.1,0,0)),"descending before lateral braking completed");
+        check(GhastFlight.descentReady(new Vec3(.1,-1,.1),Vec3.ZERO),"stationary work column never allowed vertical correction");
         var observed=new Vec3(-.0003136544255539775,-.09778497488977678,-.19897073371976148);
         check(observed.length()>.2 && !GhastFlight.steeringInput(observed,48.579945f,false,false,false).equals(Input.EMPTY),
             "observed Y130 arrival outside20cm must still issue corrective horizontal input");

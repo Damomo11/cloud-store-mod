@@ -119,12 +119,15 @@ public final class GhastFlight {
         input(aligned && Math.abs(pitch-mc.player.getXRot())<18,false);
         return false;
     }
+    public static boolean descentReady(Vec3 delta,Vec3 velocity) {
+        return delta.horizontalDistance()<.3 && velocity.horizontalDistance()<.08;
+    }
     private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow) {
         double vertical=delta.y-mount.getDeltaMovement().y*10;
-        boolean down=vertical<-.15,jump=vertical>.15;
+        boolean down=vertical<-.15 && descentReady(delta,mount.getDeltaMovement()),jump=vertical>.15;
         float pitch=BuildCamera.approachPitch(mc.player.getXRot(),down?89:0,.05f);
         mc.player.setXRot(pitch);
-        if(down && pitch<70){coast();return;}
+        if(down && pitch<70 || !down && Math.abs(pitch)>20){coast();return;}
         command(steeringInput(steer,mount.getYRot(),jump,down,slow),false);
     }
     public static Input steeringInput(Vec3 steer,float yaw,boolean jump,boolean down,boolean slow) {
