@@ -30,6 +30,9 @@ public final class GhastRepairRouteTest {
             "occluded click produced a route");
         check(finish(new GhastRepairRoute.Search(new Vec3(0,3,0),target,eyes,building,5),(a,b)->true,stand->true).size()==1,
             "clear nearby repair took an unnecessary detour");
+        var already=new Vec3(.23,3.22,.18);
+        var stationary=finish(new GhastRepairRoute.Search(already,target,eyes,building,5),Vec3::equals,stand->true);
+        check(stationary.size()==1 && stationary.getFirst().equals(already),"valid current repair stance was rejected in a narrow passage");
         System.out.println("Passed roof detour, swept rider/mount clearance, interaction reach, blocked view and sealed passage checks");
     }
 }

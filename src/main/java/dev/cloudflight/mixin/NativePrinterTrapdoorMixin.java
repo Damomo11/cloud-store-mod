@@ -1,0 +1,20 @@
+package dev.cloudflight.mixin;
+
+import dev.cloudflight.building.*;
+import me.aleksilassila.litematica.printer.enums.BlockMatchResult;
+import me.aleksilassila.litematica.printer.guide.*;
+import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/** Let the printer's normal guarded break/rebuild path handle intrinsic trapdoor errors. */
+@Pseudo
+@Mixin(targets="me.aleksilassila.litematica.printer.guide.guides.TrapDoorGuide",remap=false)
+public abstract class NativePrinterTrapdoorMixin {
+    @Inject(method="onBuildActionWrongState",at=@At("HEAD"),cancellable=true)
+    private void flightConsole$rebuild(BlockMatchResult match,CallbackInfoReturnable<Result> ci){
+        var guide=(Guide)(Object)this;
+        if(GhastBuilder.permits() && GhastBuilder.contains(guide.blockPos)
+                && GhastBuildTools.trapdoorRebuild(guide.requiredState,guide.currentState))ci.setReturnValue(Result.PASS);
+    }
+}

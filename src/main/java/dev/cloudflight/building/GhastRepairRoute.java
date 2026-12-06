@@ -19,6 +19,7 @@ public final class GhastRepairRoute {
             this.from=from;
             double top=Math.max(from.y,building.maxY+.3);
             var above=new Vec3(from.x,top,from.z);
+            if(from.add(eyeOffset).distanceTo(target)<=reach)add(List.of(from));
             for(int dy=-4;dy<=1;dy++)for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++){
                 var stand=new Vec3(target.x+dx,target.y-.2+dy,target.z+dz);
                 if(stand.add(eyeOffset).distanceTo(target)>reach)continue;

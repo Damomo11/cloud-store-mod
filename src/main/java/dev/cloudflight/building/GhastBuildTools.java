@@ -13,4 +13,9 @@ public final class GhastBuildTools {
         return wantsIgnition(wanted) && actual.is(wanted.getBlock()) && !actual.getValue(AbstractCandleBlock.LIT)
             && (!(wanted.getBlock() instanceof CandleBlock) || wanted.getValue(CandleBlock.CANDLES).equals(actual.getValue(CandleBlock.CANDLES)));
     }
+    public static boolean trapdoorRebuild(BlockState wanted,BlockState actual){
+        return wanted.getBlock() instanceof TrapDoorBlock && actual.is(wanted.getBlock())
+            && (wanted.getValue(TrapDoorBlock.FACING)!=actual.getValue(TrapDoorBlock.FACING)
+                || wanted.getValue(TrapDoorBlock.HALF)!=actual.getValue(TrapDoorBlock.HALF));
+    }
 }

@@ -10,6 +10,8 @@ import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.CandleBlock;
 import net.minecraft.world.level.block.AbstractCandleBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.core.Direction;
@@ -62,6 +64,14 @@ public final class GhastBlockMatchTest {
         if(!GhastBuildTools.ignitionRequired(cake.setValue(AbstractCandleBlock.LIT,true),cake)
                 || GhastBuildTools.wantsIgnition(Blocks.STONE.defaultBlockState()))
             throw new AssertionError("candle cake or ordinary block ignition policy failed");
+        for(var block:new net.minecraft.world.level.block.Block[]{Blocks.IRON_TRAPDOOR,Blocks.OAK_TRAPDOOR}){
+            var trap=block.defaultBlockState().setValue(TrapDoorBlock.FACING,Direction.WEST).setValue(TrapDoorBlock.HALF,Half.TOP);
+            if(!GhastBuildTools.trapdoorRebuild(trap,trap.setValue(TrapDoorBlock.FACING,Direction.SOUTH))
+                    || !GhastBuildTools.trapdoorRebuild(trap,trap.setValue(TrapDoorBlock.HALF,Half.BOTTOM)))
+                throw new AssertionError("wrong trapdoor orientation or half was silently skipped");
+            for(var actual:new net.minecraft.world.level.block.state.BlockState[]{trap,trap.cycle(TrapDoorBlock.OPEN),trap.cycle(TrapDoorBlock.POWERED),Blocks.AIR.defaultBlockState(),Blocks.STONE.defaultBlockState()})
+                if(GhastBuildTools.trapdoorRebuild(trap,actual))throw new AssertionError("ordinary toggle, redstone or another block requested trapdoor rebuild");
+        }
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }

@@ -886,9 +886,21 @@ public final class GhastBuilder {
         var target=Vec3.atCenterOf(repairTarget);var eyeOffset=MC.player.getEyePosition().subtract(ghast.position());
         if(repairSearch==null)repairSearch=new GhastRepairRoute.Search(ghast.position(),target,eyeOffset,plan.enclosingBox(),MC.player.blockInteractionRange()-.4);
         repairSearch.tick((from,to)->flight.clearPath(ghast,from,to),stand->{
-            var hit=MC.level.clip(new net.minecraft.world.level.ClipContext(stand.add(eyeOffset),target,
-                net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,MC.player));
-            return hit.getType()==net.minecraft.world.phys.HitResult.Type.MISS || hit.getBlockPos().equals(repairTarget);
+            var actual=MC.level.getBlockState(repairTarget);boolean empty=actual.isAir() || actual.canBeReplaced();
+            var aims=new ArrayList<Vec3>();
+            if(empty)aims.add(target);
+            else for(var local:actual.getShape(MC.level,repairTarget).toAabbs()){
+                var box=local.move(repairTarget);var c=box.getCenter();
+                aims.addAll(List.of(c,new Vec3(box.minX+.001,c.y,c.z),new Vec3(box.maxX-.001,c.y,c.z),
+                    new Vec3(c.x,box.minY+.001,c.z),new Vec3(c.x,box.maxY-.001,c.z),
+                    new Vec3(c.x,c.y,box.minZ+.001),new Vec3(c.x,c.y,box.maxZ-.001)));
+            }
+            for(var aim:aims){
+                var hit=MC.level.clip(new net.minecraft.world.level.ClipContext(stand.add(eyeOffset),aim,
+                    net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,MC.player));
+                if(hit.getBlockPos().equals(repairTarget) && (empty || hit.getType()!=net.minecraft.world.phys.HitResult.Type.MISS))return true;
+            }
+            return false;
         });
         if(!repairSearch.done())return true;
         var points=repairSearch.result();var repaired=repairTarget;repairTarget=null;repairSearch=null;

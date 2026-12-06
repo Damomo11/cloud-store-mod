@@ -51,9 +51,10 @@ public final class GhastFlight {
     }
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
+        boolean stationary=delta.lengthSqr()<1e-12;
         // A supporting floor must not become an obstruction merely through vertical inflation.
-        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(.06,0,.06);
-        var rider=mc.player.getBoundingBox().move(shift).expandTowards(delta).inflate(.04,0,.04);
+        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
+        var rider=mc.player.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
         return mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(body.minX,body.minY,body.minZ),net.minecraft.core.BlockPos.containing(body.maxX,body.maxY,body.maxZ))
             && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
     }
@@ -92,14 +93,14 @@ public final class GhastFlight {
         }
         if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
         last=pos;
-        if(!through && goal.distanceTo(pos)<.4 && velocity.length()<.035) {
+        if(!through && goal.distanceTo(pos)<ARRIVAL_RADIUS && velocity.length()<.005) {
             coast();
             if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
         if(age>1200 || still>120)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
         Vec3 steer=steering(delta,velocity,through);
-        if(steer.length()<(through?.1:.28)){coast();return false;}
+        if(steer.length()<.1){coast();return false;}
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));
         Vec3 direction=steer.normalize();
