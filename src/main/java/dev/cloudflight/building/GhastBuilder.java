@@ -511,6 +511,7 @@ public final class GhastBuilder {
                     if(afterSettle.equals("supply")){supply=null;back("supply",true);}
                     else if(afterSettle.equals("unpack")) {
                         Item item=unpackAfterSettle;unpackAfterSettle=null;
+                        if(makeRoomToUnpack(item))return;
                         if(inventory.unpack(item,256))transition("unpack","从随身盒补充工作用料");
                         else if(GhastInventory.counts(false).getOrDefault(item,0L)>0)resumeCruise("已有工作用料，继续连续打印");
                         else {supply=null;back("supply",true);}
@@ -614,9 +615,9 @@ public final class GhastBuilder {
     }
     private Map<Item,Long> windowDemand() {
         Iterable<Map<Item,Long>> layers=()->targets.tailMap(layer,true).values().stream().map(this::layerDemand).iterator();
-        int availableSlots=Math.max(1,GhastInventory.emptySlots()-3);
+        int availableSlots=GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
         int storageSlots=GhastInventory.storageSlots(allDemand().keySet());
-        var window=GhastMaterialWindow.plan(layers,GhastInventory.counts(true),availableSlots+storageSlots,item->new ItemStack(item).getMaxStackSize());
+        var window=GhastMaterialWindow.plan(layers,GhastInventory.counts(true),Math.max(1,availableSlots+storageSlots),item->new ItemStack(item).getMaxStackSize());
         supplyWindowLayers=window.layers();
         recordLocal("supply_window_planned",Map.of("fromLayer",layer,"layers",window.layers(),"missingUnits",window.missingUnits(),
             "estimatedLooseSlots",window.looseSlots(),"availableSlots",availableSlots,"demand",GhastSupply.ids(window.demand())));
@@ -633,7 +634,7 @@ public final class GhastBuilder {
                 boxesChecked=true;
                 var forecast=GhastMaterialWindow.plan(()->targets.tailMap(layer,true).values().stream().map(this::layerDemand).iterator(),
                     GhastInventory.counts(true),Integer.MAX_VALUE,i->new ItemStack(i).getMaxStackSize());
-                int boxes=GhastMaterialWindow.emptyBoxesNeeded(forecast.looseSlots(),Math.max(0,GhastInventory.emptySlots()-3),GhastInventory.storageSlots(allDemand().keySet()));
+                int boxes=GhastMaterialWindow.emptyBoxesNeeded(forecast.looseSlots(),GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),GhastInventory.storageSlots(allDemand().keySet()));
                 if(boxes>0){supply=GhastSupply.emptyBoxes(boxes);gettingBoxes=true;}
             }
             if(supply==null){if(supplyWindow.isEmpty())supplyWindow=windowDemand();supply=new GhastSupply(supplyWindow,false);}
@@ -648,7 +649,7 @@ public final class GhastBuilder {
         long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
         if(!reconciling&&missing>0&&supplyBatches<8){
             if(stowBeforeSupply())return;
-            if(GhastInventory.emptySlots()>3){checkpoint();return;}
+            if(GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots())>0){checkpoint();return;}
         }
         var cycle=Map.<String,Object>of("retry",supplyBatches,"elapsedMs",supplyStarted==0?0:Math.max(0,System.currentTimeMillis()-supplyStarted),
             "count",supplyWindowLayers,"remaining",missing,"itemTypes",supplyWindow.size(),"outcome",reconciling?"original_reconciled":missing==0?"window_ready":"capacity_reached");
@@ -707,6 +708,18 @@ public final class GhastBuilder {
             .filter(s->!s.isEmpty()).anyMatch(s->have.getOrDefault(s.getItem(),0L)==0);
         if(lacking) {supply=null;back("supply");return;}
         transition("arm","准备前往施工工位");
+    }
+    private boolean makeRoomToUnpack(Item item) {
+        if(GhastInventory.emptySlots()>0 || GhastInventory.counts(true).getOrDefault(item,0L)==0)return false;
+        var materials=allDemand().keySet();
+        for(var held:GhastInventory.counts(false).keySet()) {
+            if(held!=item && materials.contains(held) && inventory.pack(held,0,materials)) {
+                afterPacking="choose";
+                transition("packing","将一堆建材收入随身盒，给取料腾出一格");
+                return true;
+            }
+        }
+        return false;
     }
     private boolean stowBeforeSupply() {
         // No order exists yet. Retain a working stack and stow bulk materials
@@ -865,6 +878,7 @@ public final class GhastBuilder {
             if(loose.getOrDefault(material.getItem(),0L)==0) {
                 printer.pause();
                 int localNeed=(int)current.entrySet().stream().filter(t->MaterialCache.getInstance().getRequiredBuildItemForState(t.getValue()).is(material.getItem())).count();
+                if(makeRoomToUnpack(material.getItem()))return;
                 if(inventory.unpack(material.getItem(),Math.min(256,Math.max(64,localNeed)))){transition("unpack","从随身潜影盒取料");return;}
                 supply=null;back("supply");return;
             }

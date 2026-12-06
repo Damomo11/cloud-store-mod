@@ -1,149 +1,134 @@
 package dev.cloudflight.ui.admin;
 
-import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import dev.cloudflight.FlightClient;
+import dev.cloudflight.HubCloudApi;
 import dev.cloudflight.HubWarehouse;
 import dev.cloudflight.ui.shell.HubShellScreen;
 import dev.cloudflight.ui.shell.HubView;
 import dev.cloudflight.ui.theme.HubTheme;
-import dev.cloudflight.ui.warehouse.WarehouseResponseParser;
 import dev.cloudflight.ui.widget.HubButton;
-import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
-/** Dedicated Admin Console (only visible in top nav when the logged-in cloud account has admin privileges). */
 public final class AdminView implements HubView {
-    private final FlightClient app;
     private final HubWarehouse cloud;
     private HubShellScreen shell;
-    private String commandText = "";
-    private int lastRevision = -1;
+    private String selected = "", command = "";
+    private int page, lastRevision;
+    private long nextRefresh;
 
-    public AdminView(FlightClient app) {
-        this.app = app;
-        this.cloud = app.warehouse();
+    public AdminView(FlightClient app) { cloud = app.warehouse(); }
+
+    private JsonObject fleet() {
+        return "机器人".equals(cloud.lastInfoKind()) ? cloud.lastInfoJson() : null;
+    }
+    private JsonArray rows() { return HubCloudApi.array(fleet(), "rows"); }
+    private String value(JsonObject row, String key) { return HubCloudApi.text(row, key, ""); }
+    private boolean flag(JsonObject row, String key) { return "true".equals(value(row, key)); }
+    private JsonObject current() {
+        for (var entry : rows()) {
+            var row = entry.getAsJsonObject();
+            if (selected.equals(value(row, "id"))) return row;
+        }
+        return null;
+    }
+    private String state(JsonObject row) {
+        if (flag(row, "online") && flag(row, "enabled"))
+            return flag(row, "busy") ? "执行中" : "待命";
+        return switch (value(row, "status")) {
+            case "disabled", "removed" -> "已停用";
+            case "draining", "removing" -> "排空中";
+            case "starting", "connecting", "logging_in" -> "连接中";
+            case "auth_required" -> "待授权";
+            default -> "离线";
+        };
+    }
+    private void run(Runnable action) {
+        try { action.run(); } catch (RuntimeException error) { shell.showMessage(FlightClient.message(error), true); }
+    }
+    private void refresh() {
+        nextRefresh = System.currentTimeMillis() + 8000;
+        run(() -> cloud.information("机器人"));
+    }
+    private int pageSize(int h) { return Math.max(1, (h - 58) / 21); }
+    private int leftWidth(int w) { return Math.min(154, Math.max(76, w / 3)); }
+    private void showPage(int delta, int size) {
+        page += delta;
+        selected = value(rows().get(page * size).getAsJsonObject(), "id");
+        shell.rebuildPreservingFocus();
     }
 
-    @Override
-    public void init(HubShellScreen shell, int x, int y, int w, int h) {
-        this.shell = shell;
-        this.lastRevision = cloud.revision();
-        int pad = 8;
-        int cx = x + pad;
-        int cy = y + 8;
-        int cw = w - pad * 2;
-
+    @Override public void init(HubShellScreen host, int x, int y, int w, int h) {
+        shell = host;
+        lastRevision = cloud.revision();
         if (!cloud.admin()) return;
-
-        // Top action strip: Refresh bot status + Recover pending craft + Copy JSON
-        HubButton refreshBots = shell.button("刷新机器人状态", cx, cy, 104, 20, HubButton.Variant.PRIMARY,
-            () -> run(() -> cloud.information("机器人")));
-        refreshBots.active = !cloud.busy();
-
-        HubButton recover = shell.button("恢复未结合成", cx + 108, cy, 92, 20, HubButton.Variant.SECONDARY,
-            () -> run(() -> cloud.command("!合成恢复", true)));
-        recover.active = !cloud.busy();
-
-        if ("机器人".equals(cloud.lastInfoKind()) && cloud.lastInfoJson() != null) {
-            shell.button("复制JSON", cx + cw - 60, cy, 60, 20, HubButton.Variant.GHOST, () -> {
-                shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastInfoJson()));
-                shell.showMessage("已复制机器人状态 JSON", false);
-            });
+        int size = pageSize(h), left = leftWidth(w);
+        var rows = rows();
+        if (current() == null && rows.size() > 0) selected = value(rows.get(0).getAsJsonObject(), "id");
+        page = Math.min(page, Math.max(0, (rows.size() - 1) / size));
+        host.button("刷新", x + 5, y + 4, 42, 18, HubButton.Variant.SECONDARY, this::refresh).active = !cloud.busy();
+        for (int i = page * size; i < Math.min(rows.size(), (page + 1) * size); i++) {
+            var row = rows.get(i).getAsJsonObject();
+            String id = value(row, "id");
+            host.button(value(row, "name") + " · " + state(row), x + 5, y + 27 + i % size * 21, left - 8, 19,
+                id.equals(selected) ? HubButton.Variant.PRIMARY : HubButton.Variant.SECONDARY,
+                () -> { selected = id; host.rebuildPreservingFocus(); });
         }
-
-        // Command dispatch row
-        int cmdY = cy + 30;
-        shell.editBox("admin-cmd", "输入让机器人发送的指令或聊天，例如 /home ck", commandText, cx + 8, cmdY + 22, cw - 86, 20, 160, v -> commandText = v);
-        HubButton sendBtn = shell.button("发送指令", cx + cw - 72, cmdY + 22, 64, 20, HubButton.Variant.PRIMARY, () -> run(() -> {
-            if (commandText.isBlank()) throw new IllegalArgumentException("请填写机器人需要发送的内容");
-            cloud.command("!指令 " + commandText.strip(), true);
-            shell.showMessage("已下发机器人指令", false);
-        }));
-        sendBtn.active = !cloud.busy();
-
-        // Hotbar 1-9 switcher
-        int hbY = cmdY + 58;
-        int slotGap = 4;
-        int slotW = Math.max(20, (cw - 16 - slotGap * 8) / 9);
-        for (int i = 1; i <= 9; i++) {
-            int slot = i;
-            HubButton b = shell.button(Integer.toString(slot), cx + 8 + (i - 1) * (slotW + slotGap), hbY + 20, slotW, 20,
-                HubButton.Variant.SECONDARY, () -> run(() -> {
-                    cloud.command("!切换 " + slot, true);
-                    shell.showMessage("已请求机器人切换到快捷栏 " + slot, false);
-                }));
-            b.active = !cloud.busy();
+        if (rows.size() > size) {
+            int py = y + h - 24;
+            host.button("上一页", x + 5, py, (left - 10) / 2, 18, HubButton.Variant.GHOST, () -> showPage(-1, size)).active = page > 0;
+            host.button("下一页", x + 5 + left / 2, py, (left - 10) / 2, 18, HubButton.Variant.GHOST, () -> showPage(1, size)).active = (page + 1) * size < rows.size();
         }
+        var row = current();
+        if (row == null) return;
+        int dx = x + left + 6, dw = w - left - 12;
+        boolean enabled = flag(row, "enabled");
+        boolean idle = enabled && flag(row, "online") && !flag(row, "busy") && !cloud.busy();
+        String name = value(row, "minecraftName"), id = value(row, "id");
+        host.button(enabled ? "排空后停用" : "启用", dx + dw - 72, y + 4, 72, 18, HubButton.Variant.SECONDARY,
+            () -> run(() -> cloud.setFleetEnabled(id, !enabled))).active = !cloud.busy();
+        int controls = y + 88;
+        host.editBox("admin-cmd", "指令或聊天", command, dx, controls, dw - 48, 18, 150, v -> command = v);
+        host.button("发送", dx + dw - 45, controls, 45, 18, HubButton.Variant.PRIMARY, () -> run(() -> {
+            if (command.isBlank()) throw new IllegalArgumentException("请填写机器人要发送的内容");
+            cloud.fleetCommand(name, "!指令 " + command.strip());
+        })).active = idle;
+        int slotWidth = dw / 9;
+        for (int slot = 1; slot <= 9; slot++) {
+            int target = slot;
+            host.button(String.valueOf(slot), dx + (slot - 1) * slotWidth, controls + 22, slotWidth - 1, 18,
+                HubButton.Variant.SECONDARY, () -> run(() -> cloud.fleetCommand(name, "!切换 " + target))).active = idle;
+        }
+        if (h >= 156 && dw >= 168) host.button("复制状态", dx + dw - 62, controls + 44, 62, 18, HubButton.Variant.GHOST,
+            () -> host.setClipboard(new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(fleet())));
+        if (h >= 156) host.button("恢复全队合成", dx, controls + 44, Math.min(100, dw), 18,
+            HubButton.Variant.GHOST, () -> run(() -> cloud.fleetCommand(name, "!合成恢复"))).active = flag(row, "online") && !cloud.busy();
     }
 
-    private void run(ThrowingAction action) {
-        try {
-            action.run();
-            shell.rebuildPreservingFocus();
-        } catch (Exception e) {
-            shell.showMessage(FlightClient.message(e), true);
-        }
+    @Override public void tick() {
+        if (cloud.admin() && !cloud.busy() && System.currentTimeMillis() >= nextRefresh) refresh();
+        if (lastRevision != cloud.revision()) shell.rebuildPreservingFocus();
     }
-
-    @FunctionalInterface
-    private interface ThrowingAction {
-        void run() throws Exception;
-    }
-
-    @Override
-    public void tick() {
-        if (lastRevision != cloud.revision()) {
-            lastRevision = cloud.revision();
-            shell.rebuildPreservingFocus();
-        }
-    }
-
-    @Override
-    public void render(GuiGraphicsExtractor g, int mx, int my, float partialTick, int x, int y, int w, int h) {
+    @Override public void render(GuiGraphicsExtractor g, int mx, int my, float tick, int x, int y, int w, int h) {
         Font font = Minecraft.getInstance().font;
-        int pad = 8;
-        int cx = x + pad;
-        int cy = y + 8;
-        int cw = w - pad * 2;
-
-        if (!cloud.admin()) {
-            HubTheme.text(g, font, "当前登录账户没有云仓管理员权限。", cx + 8, cy + 12, cw - 16, HubTheme.MUTED);
-            return;
-        }
-
-        // Command card
-        int cmdY = cy + 30;
-        HubTheme.card(g, font, cx, cmdY, cw, 50, "代发游戏指令 (!指令)", "目标机器人：" + (cloud.effectiveBot().isEmpty() ? "默认" : cloud.effectiveBot()));
-
-        // Hotbar card
-        int hbY = cmdY + 58;
-        HubTheme.card(g, font, cx, hbY, cw, 48, "切换机器人快捷栏 (!切换 1–9)", null);
-
-        // Bot status structured card
-        int listY = hbY + 56;
-        int listH = Math.max(40, (y + h - 8) - listY);
-        HubTheme.card(g, font, cx, listY, cw, listH, "机器人在线状态", null);
-
-        if ("机器人".equals(cloud.lastInfoKind()) && cloud.lastInfoJson() != null) {
-            List<WarehouseResponseParser.InfoRow> rows = WarehouseResponseParser.parseInfo("机器人", cloud.lastInfoJson());
-            int ry = listY + 24;
-            for (WarehouseResponseParser.InfoRow row : rows) {
-                if (ry + 24 > listY + listH - 4) break;
-                HubTheme.panel(g, cx + 8, ry, cw - 16, 22, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
-                HubTheme.text(g, font, row.primary() + (row.secondary().isEmpty() ? "" : "  ·  " + row.secondary()),
-                    cx + 14, ry + 7, cw - 80, HubTheme.TEXT);
-                if (!row.badge().isEmpty()) {
-                    HubTheme.badgeRight(g, font, row.badge(), cx + cw - 14, ry + 4,
-                        row.highlight() ? HubTheme.DANGER_BG : HubTheme.SUCCESS_BG,
-                        row.highlight() ? HubTheme.DANGER_BORDER : HubTheme.ACCENT_BORDER,
-                        row.highlight() ? HubTheme.DANGER : HubTheme.SUCCESS);
-                }
-                ry += 25;
-            }
-        } else {
-            HubTheme.text(g, font, "点击上方「刷新机器人状态」查看当前在线机器人与任务负载。", cx + 10, listY + 28, cw - 20, HubTheme.MUTED);
-        }
+        int left = leftWidth(w), dx = x + left + 6, dw = w - left - 12;
+        if (!cloud.admin()) { HubTheme.text(g, font, "需要云仓管理员权限", x + 8, y + 8, w - 16, HubTheme.MUTED); return; }
+        var row = current();
+        HubTheme.text(g, font, rows().size() + " 台", x + 52, y + 9, left - 55, HubTheme.MUTED);
+        if (row == null) { HubTheme.text(g, font, "等待机器人列表", dx, y + 10, dw, HubTheme.MUTED); return; }
+        String actor = value(row, "actor"), task = value(row, "task"), target = value(row, "target");
+        HubTheme.text(g, font, value(row, "name") + " · " + state(row), dx, y + 9, dw - 76, HubTheme.TEXT);
+        String location = flag(row, "online") ? value(row, "dimension") + "  " + value(row, "position") : "离线";
+        HubTheme.text(g, font, location, dx, y + 27, dw, HubTheme.MUTED);
+        String details = flag(row, "online") ? "生命 " + value(row, "health") + "  饱食 " + value(row, "food") +
+            "  背包 " + value(row, "usedSlots") + "/36  延迟 " + value(row, "ping") + "ms" : "";
+        HubTheme.text(g, font, details, dx, y + 39, dw, HubTheme.TEXT);
+        HubTheme.text(g, font, task.isEmpty() ? "当前无任务" : task + "  " + actor + "  " + value(row, "phase"), dx, y + 51, dw, HubTheme.TEXT);
+        HubTheme.text(g, font, target.isEmpty() ? "" : target + " ×" + value(row, "quantity") + "  步骤 " +
+            value(row, "step") + "/" + value(row, "steps"), dx, y + 63, dw, HubTheme.TEXT);
+        HubTheme.text(g, font, "全队排队 " + value(fleet(), "queued") + "  可用于合成 " + value(fleet(), "craftCapacity"), dx, y + 75, dw, HubTheme.MUTED);
     }
 }

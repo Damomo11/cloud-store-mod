@@ -1,6 +1,7 @@
 package dev.cloudflight;
 
 import dev.cloudflight.building.GhastInventory;
+import dev.cloudflight.building.GhastMaterialWindow;
 import java.util.*;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -36,6 +37,16 @@ public final class BuildInventorySpaceTest {
         var named=box(List.of());named.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("纪念盒"));
         if((boolean)storage.invoke(null,named,materials))throw new AssertionError("named box used for automatic packing");
         if((boolean)storage.invoke(null,box(List.of()),Set.of(Items.SHULKER_BOX)))throw new AssertionError("construction box consumed as storage");
+        var tagged=box(List.of());
+        var data=new net.minecraft.nbt.CompoundTag();
+        data.putString("AxShulkers-UUID","12345678-1234-1234-1234-123456789abc");
+        tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
+        if(!(boolean)storage.invoke(null,tagged,materials))throw new AssertionError("TSL portable empty box not usable");
+        data.putString("private","keep");
+        tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
+        if((boolean)storage.invoke(null,tagged,materials))throw new AssertionError("unknown custom box should remain untouched");
+        if(GhastMaterialWindow.receiptSlots(3)!=1 || GhastMaterialWindow.receiptSlots(0)!=0 || GhastMaterialWindow.receiptSlots(10)!=7)
+            throw new AssertionError("receipt capacity must use real backpack slots");
         System.out.println("Passed first-start empty capacity and resumed loose, boxed, mixed and custom material protection");
     }
 }

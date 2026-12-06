@@ -7,6 +7,9 @@ import java.util.function.ToIntFunction;
 public final class GhastMaterialWindow {
     public record Window<T>(Map<T,Long> demand,int layers,long missingUnits,long looseSlots) {}
     private GhastMaterialWindow() {}
+    public static int receiptSlots(int empty) {
+        return empty<=0 ? 0 : Math.max(1,empty-3);
+    }
     /** Box slots are storage only. Every physical receipt still uses the real free inventory slots. */
     public static int emptyBoxesNeeded(long missingStackSlots,int pickupSlots,int boxStorageSlots){
         long excess=Math.max(0,missingStackSlots-Math.max(0,pickupSlots)-Math.max(0,boxStorageSlots));

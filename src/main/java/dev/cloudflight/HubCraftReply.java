@@ -19,7 +19,7 @@ public final class HubCraftReply {
     }
     public static Kind kind(String reply){
         if(reply.startsWith("合成指令发送结果不明确：")||reply.contains("自动恢复未完成")||reply.contains("自动合成恢复失败")||reply.contains("未恢复的合成任务")||reply.contains("恢复记录仍保留")||reply.contains("本轮停止并进入恢复对账")&&!reply.contains("实物恢复和对账已完成")||reply.contains("原合成订单尚未完成安全恢复")||reply.contains("合成仍在结束或等待恢复")||reply.contains("合成物品保留在机器人背包")||reply.contains("!合成恢复")&&(reply.contains("失败")||reply.contains("请先执行")||reply.contains("等待恢复")))return Kind.RECOVERY;
-        if(reply.startsWith("合成完成：")||reply.startsWith("仓库里已有足够"))return Kind.SUCCESS;
+        if(reply.startsWith("合成完成：")||reply.startsWith("机器人已恢复并继续完成原合成订单：")||reply.startsWith("仓库里已有足够"))return Kind.SUCCESS;
         if(reply.startsWith("合成未提交：")||reply.startsWith("无法合成")||reply.startsWith("仓库内原料不足")||reply.startsWith("合成功能未启用")||reply.startsWith("操作失败：")||reply.startsWith("合成失败")||reply.startsWith("合成请求失败")||reply.startsWith("合成执行失败")||reply.startsWith("格式：!合成")||reply.startsWith("数量必须是")||reply.matches("^(?:barrel|chest)@-?\\d+,-?\\d+,-?\\d+\\s+失败.*"))return Kind.FAILED;
         return Kind.OTHER;
     }

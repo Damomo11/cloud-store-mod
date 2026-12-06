@@ -40,7 +40,8 @@ public final class HubWarehouse {
     private boolean liveStock, inventoryRequest;
     private boolean buildOwnedRequests;
     private String status = "请登录云仓", detail = "", craftPending = "", craftBot = "", lastInfoKind = "";
-    private String sentRestockId = "";
+    private String sentRestockId = "", fleetRecipient = "";
+    private long fleetReplyUntil;
     private long craftReceiptSequence;
     private String lastCraftReceipt = "";
     private String craftItem="",craftOwner="",craftProblem="";
@@ -65,6 +66,7 @@ public final class HubWarehouse {
         if (current != connection) {
             if (requestTask != null) requestTask.cancel(true);
             if(detailTask!=null)detailTask.cancel(true);loadingDetails.clear();detailRetry.clear();
+            fleetRecipient = ""; fleetReplyUntil = 0;
             connection = current; generation++; busy = inventoryRequest = false; loggedIn = admin = challenge = watch = false;
             buildOwnedRequests=false;
             inventoryDirty = false; nextPoll = lastInventoryRequest = stockAt = 0;
@@ -580,7 +582,7 @@ public final class HubWarehouse {
             case "在线玩家" -> "/api/online-players";
             case "组织仓库" -> "/api/my/organizations";
             case "订阅" -> "/api/subscriptions";
-            case "机器人" -> { requireAdmin(); yield "/api/admin/bots"; }
+            case "机器人" -> { requireAdmin(); yield "/api/admin/bots/status"; }
             default -> throw new IllegalArgumentException("未知查询");
         };
         call(client -> client.request(route, null), result -> {
@@ -684,9 +686,27 @@ public final class HubWarehouse {
         detail = pretty; revision++;
         return pretty;
     }
+    public void setFleetEnabled(String id, boolean enabled) {
+        requireLogin(); requireAdmin();
+        var body = new JsonObject();
+        body.addProperty("id", id);
+        body.addProperty("enabled", enabled);
+        call(client -> {
+            client.request("/api/admin/bots/enabled", body);
+            return client.request("/api/admin/bots/status", null);
+        }, result -> { lastInfoKind = "机器人"; lastInfoJson = result; status = "机器人状态已更新"; });
+    }
+    public void fleetCommand(String recipient, String command) {
+        requireLogin(); requireAdmin();
+        sendBotCommand(recipient, command);
+        fleetRecipient = recipient;
+        fleetReplyUntil = System.currentTimeMillis() + 30_000;
+    }
     public void command(String command, boolean privileged) {
         requireLogin(); if (privileged) requireAdmin();
-        String recipient = preferences().bot.isEmpty() ? bot : preferences().bot;
+        sendBotCommand(preferences().bot.isEmpty() ? bot : preferences().bot, command);
+    }
+    private void sendBotCommand(String recipient, String command) {
         player(recipient);
         if (!command.startsWith("!") || command.length() > 180 || command.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("机器人指令格式错误或过长");
         Minecraft.getInstance().getConnection().sendCommand("msg " + recipient + " " + command);
@@ -696,11 +716,14 @@ public final class HubWarehouse {
         if (!loggedIn || Minecraft.getInstance().getConnection() != connection) return;
         String recipient = preferences().bot.isEmpty() ? bot : preferences().bot;
         String reply=HubCraftReply.trustedMessage(raw,self,List.of(recipient,craftPending.isEmpty()?"":craftBot));
+        boolean orderSender = !reply.isEmpty();
+        if(!orderSender && admin && System.currentTimeMillis()<fleetReplyUntil)
+            reply=HubCraftReply.trustedMessage(raw,self,List.of(fleetRecipient));
         if(reply.isEmpty())return;
         replies.addFirst(reply); while (replies.size() > 40) replies.removeLast();
         status = reply;
         var kind=HubCraftReply.kind(reply);
-        if (!craftPending.isEmpty()&&kind!=HubCraftReply.Kind.OTHER) {
+        if (orderSender&&!craftPending.isEmpty()&&kind!=HubCraftReply.Kind.OTHER) {
             recordCraftResult(kind,reply,craftItem,craftOwner);
         }
         revision++; app.notifyUser("云仓 · " + reply);

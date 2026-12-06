@@ -70,9 +70,20 @@ public final class GhastInventory {
         return true;
     }
     private static boolean storageBox(ItemStack stack,Set<Item> materials){
-        if(!box(stack)||materials.contains(stack.getItem())||!constructionSlot(stack,materials,false))return false;
-        var outer=stack.copy();outer.remove(DataComponents.CONTAINER);
-        return ItemStack.isSameItemSameComponents(outer,outer.getItem().getDefaultInstance());
+        if(stack.getCount()!=1 || !box(stack) || materials.contains(stack.getItem()) || !constructionSlot(stack,materials,false))return false;
+        var outer=stack.copy();
+        var expected=stack.getItem().getDefaultInstance().copy();
+        outer.remove(DataComponents.CONTAINER);
+        expected.remove(DataComponents.CONTAINER);
+        var custom=outer.get(DataComponents.CUSTOM_DATA);
+        if(custom!=null) {
+            var tag=custom.copyTag();
+            var id=tag.get("AxShulkers-UUID");
+            if(tag.size()!=1 || id==null || !com.mojang.serialization.Codec.STRING.parse(net.minecraft.nbt.NbtOps.INSTANCE,id)
+                    .result().filter(s->s.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")).isPresent())return false;
+            outer.remove(DataComponents.CUSTOM_DATA);
+        }
+        return ItemStack.isSameItemSameComponents(outer,expected);
     }
     public static int storageSlots(Set<Item> materials){
         int free=0;var player=Minecraft.getInstance().player;if(player==null)return 0;
@@ -127,10 +138,10 @@ public final class GhastInventory {
     public boolean unpack(Item item,int amount) {
         if(active())return true;
         if(counts(false).getOrDefault(item,0L)>0)return false;
-        if(emptySlots()<1)throw new IllegalStateException("开盒取料需要背包有一个空位");
         for(int i=0;i<36;i++) {
             var s=mc.player.getInventory().getItem(i);var contents=s.get(DataComponents.CONTAINER);
             if(box(s) && contents!=null && contents.nonEmptyItemCopyStream().anyMatch(x->ItemStack.isSameItemSameComponents(x,item.getDefaultInstance()))) {
+                if(emptySlots()<1)throw new IllegalStateException("未能给盒内建材腾出一个背包空位");
                 if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())
                     throw new IllegalStateException("开盒前背包窗口或光标有未完成操作");
                 box=i;wanted=item;source=s.copy();age=0;wait=8;phase="prepareOpen";lastCount=0;openRetries=restoreAttempts=0;
@@ -290,8 +301,9 @@ public final class GhastInventory {
     private static int packDestination(ShulkerBoxMenu menu,ItemStack stack){
         for(int i=0;i<27;i++){
             var inner=menu.getSlot(i).getItem();
-            if(inner.isEmpty()||ItemStack.isSameItemSameComponents(inner,stack)&&inner.getMaxStackSize()-inner.getCount()>=stack.getCount())return i;
+            if(ItemStack.isSameItemSameComponents(inner,stack)&&inner.getMaxStackSize()-inner.getCount()>=stack.getCount())return i;
         }
+        for(int i=0;i<27;i++)if(menu.getSlot(i).getItem().isEmpty())return i;
         return -1;
     }
     public void cancel() {
@@ -328,8 +340,11 @@ public final class GhastInventory {
             var stack=mc.player.getInventory().getItem(i);
             if(!storageBox(stack,materials))continue;
             var contents=stack.get(DataComponents.CONTAINER);
-            int used=contents==null?0:(int)contents.nonEmptyItemCopyStream().count();
-            if(used>=27)continue;
+            if(contents!=null && contents.nonEmptyItemCopyStream().count()>=27) {
+                var loose=mc.player.getInventory().getItem(from);
+                if(contents.nonEmptyItemCopyStream().noneMatch(inner->ItemStack.isSameItemSameComponents(inner,loose)
+                        && inner.getMaxStackSize()-inner.getCount()>=loose.getCount()))continue;
+            }
             if(mc.player.containerMenu!=mc.player.inventoryMenu || !mc.player.containerMenu.getCarried().isEmpty())
                 throw new IllegalStateException("装盒前需要先完成当前容器操作");
             box=i;packFrom=from;wanted=item;source=stack.copy();age=0;wait=8;phase="prepareOpen";lastCount=0;menuId=-1;openRetries=restoreAttempts=0;

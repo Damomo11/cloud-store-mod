@@ -112,15 +112,19 @@ public final class GhastFlight {
             fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit);
             return false;
         }
-        mc.player.setYRot(yaw);mc.player.setXRot(Math.clamp(pitch,-89,89));
+        if(steer.horizontalDistance()>.05)mc.player.setYRot(BuildCamera.approachYaw(mc.player.getYRot(),yaw,.05f));
+        mc.player.setXRot(BuildCamera.approachPitch(mc.player.getXRot(),Math.clamp(pitch,-89,89),.05f));
         float rotation=net.minecraft.util.Mth.wrapDegrees(yaw-mount.getYRot());
-        input(Math.abs(rotation)<35 || Math.abs(pitch)>80,false);
+        boolean aligned=Math.abs(rotation)<35 || Math.abs(pitch)>80;
+        input(aligned && Math.abs(pitch-mc.player.getXRot())<18,false);
         return false;
     }
     private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow) {
         double vertical=delta.y-mount.getDeltaMovement().y*10;
         boolean down=vertical<-.15,jump=vertical>.15;
-        mc.player.setXRot(down?89:0);
+        float pitch=BuildCamera.approachPitch(mc.player.getXRot(),down?89:0,.05f);
+        mc.player.setXRot(pitch);
+        if(down && pitch<70){coast();return;}
         command(steeringInput(steer,mount.getYRot(),jump,down,slow),false);
     }
     public static Input steeringInput(Vec3 steer,float yaw,boolean jump,boolean down,boolean slow) {

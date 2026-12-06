@@ -322,8 +322,8 @@ public final class GhastSupply {
         Map<Item,Long> need=new LinkedHashMap<>();
         demand.forEach((type,n)->{long gap=n-have.getOrDefault(type,0L);if(gap>0)need.put(type,gap);});
         if(need.isEmpty()){ready=true;return;}
-        int free=GhastInventory.emptySlots()-3;
-        if(free<=0)throw new IllegalStateException("收货空间不足，需要整理余料或空盒");
+        int free=GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
+        if(free<=0)throw new IllegalStateException("背包没有可接收物品的空格，随身盒中也未能腾出可用的建材栏位");
         expected.clear();order.clear();serial++;
         // Exact whole-box fingerprints make packaging deterministic and avoid loose pickup overflow.
         var rows=HubCloudApi.array(stock,"items");

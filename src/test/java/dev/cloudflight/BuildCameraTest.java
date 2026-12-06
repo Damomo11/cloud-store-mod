@@ -9,9 +9,9 @@ public final class BuildCameraTest {
             throw new AssertionError("camera took the long turn across the180-degree boundary");
         for(int fps:new int[]{10,20,60}) {
             float yaw=0,pitch=0;
-            for(int frame=0;frame<fps;frame++) {
+            for(int frame=0;frame<fps*3;frame++) {
                 float next=BuildCamera.approachYaw(yaw,90,1f/fps);
-                if(Math.abs(Mth.wrapDegrees(next-yaw))>120f/fps+.001)throw new AssertionError("camera turn jumped");
+                if(Math.abs(Mth.wrapDegrees(next-yaw))>90f/fps+.001)throw new AssertionError("camera turn jumped");
                 yaw=next;pitch=BuildCamera.approachPitch(pitch,25,1f/fps);
             }
             if(Math.abs(yaw-90)>.001 || Math.abs(pitch-25)>.001)throw new AssertionError("camera depends on render frame rate");
