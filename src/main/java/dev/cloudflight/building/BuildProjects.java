@@ -457,7 +457,7 @@ public final class BuildProjects {
         if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()||!BuildCheckCache.fresh(check)||!reusableCheck(id)||check.get("cancelled").getAsBoolean()||metric(check,"unknown")!=0||metric(check,"unknownCost")!=0)throw new IllegalStateException("请先完整查询工程原料，未加载区域与未知耗材不能跳过");
         if(!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))||!p.scope().equals(HubCloudApi.text(check,"scope",""))||!cloud.loggedIn()||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!cloud.owner().equals(cloud.defaultOwner()))throw new IllegalStateException("投影、连接或默认仓库变化，请重新查询");
         if(!cloud.craftPending().isEmpty())throw new IllegalStateException("已有合成回执等待核对");
-        if(materialRows(id).stream().noneMatch(r->r.craftable(cloud.owner())&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))))throw new IllegalStateException("当前没有预览可合成的缺料，请先查询或提醒补货");
+        if(materialRows(id).stream().noneMatch(r->r.missing()>0&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))))throw new IllegalStateException("当前没有缺料，无需合成");
         materialWork=new BuildMaterialWork(p,check,onlyItem);log(p,"material_queue_started","玩家发起建材合成队列",Map.of("onlyItem",onlyItem));
     }
     public static void stopMaterialWork(){if(materialBusy())materialWork.stop();}

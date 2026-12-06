@@ -1,0 +1,207 @@
+{
+  "demand": {
+    "minecraft:polished_diorite": 1610,
+    "minecraft:polished_diorite_slab": 1595,
+    "minecraft:polished_diorite_stairs": 194
+  },
+  "craft": [
+    {
+      "itemId": "minecraft:polished_diorite_slab",
+      "displayName": "磨制闪长岩台阶",
+      "amount": 1595,
+      "status": "planned",
+      "plan": {
+        "ok": true,
+        "target": {
+          "name": "polished_diorite_slab",
+          "quantity": 1595
+        },
+        "inventoryUses": [
+          {
+            "name": "diorite",
+            "quantity": 800
+          }
+        ],
+        "collectGaps": [],
+        "craftSteps": [
+          {
+            "recipeId": "polished_diorite__0",
+            "result": {
+              "name": "polished_diorite",
+              "count": 4
+            },
+            "requiresTable": false,
+            "outputs": [
+              {
+                "name": "polished_diorite",
+                "count": 4
+              }
+            ],
+            "times": 200,
+            "inputs": [
+              {
+                "names": [
+                  "diorite"
+                ],
+                "count": 4
+              }
+            ]
+          },
+          {
+            "recipeId": "polished_diorite_slab__0",
+            "result": {
+              "name": "polished_diorite_slab",
+              "count": 6
+            },
+            "requiresTable": true,
+            "outputs": [
+              {
+                "name": "polished_diorite_slab",
+                "count": 6
+              }
+            ],
+            "times": 266,
+            "inputs": [
+              {
+                "names": [
+                  "polished_diorite"
+                ],
+                "count": 3
+              }
+            ]
+          }
+        ],
+        "unreachable": [],
+        "estimatedSlots": 38
+      },
+      "ownerUuid": "owner-a"
+    },
+    {
+      "itemId": "minecraft:polished_diorite",
+      "displayName": "磨制闪长岩",
+      "amount": 1610,
+      "status": "planned",
+      "plan": {
+        "ok": true,
+        "target": {
+          "name": "polished_diorite",
+          "quantity": 1610
+        },
+        "inventoryUses": [
+          {
+            "name": "diorite",
+            "quantity": 1612
+          }
+        ],
+        "collectGaps": [],
+        "craftSteps": [
+          {
+            "recipeId": "polished_diorite__0",
+            "result": {
+              "name": "polished_diorite",
+              "count": 4
+            },
+            "requiresTable": false,
+            "outputs": [
+              {
+                "name": "polished_diorite",
+                "count": 4
+              }
+            ],
+            "times": 403,
+            "inputs": [
+              {
+                "names": [
+                  "diorite"
+                ],
+                "count": 4
+              }
+            ]
+          }
+        ],
+        "unreachable": [],
+        "estimatedSlots": 26
+      },
+      "ownerUuid": "owner-a"
+    },
+    {
+      "itemId": "minecraft:polished_diorite_stairs",
+      "displayName": "磨制闪长岩楼梯",
+      "amount": 194,
+      "status": "planned",
+      "plan": {
+        "ok": true,
+        "target": {
+          "name": "polished_diorite_stairs",
+          "quantity": 194
+        },
+        "inventoryUses": [
+          {
+            "name": "diorite",
+            "quantity": 292
+          },
+          {
+            "name": "polished_diorite",
+            "quantity": 4
+          }
+        ],
+        "collectGaps": [],
+        "craftSteps": [
+          {
+            "recipeId": "polished_diorite__0",
+            "result": {
+              "name": "polished_diorite",
+              "count": 4
+            },
+            "requiresTable": false,
+            "outputs": [
+              {
+                "name": "polished_diorite",
+                "count": 4
+              }
+            ],
+            "times": 73,
+            "inputs": [
+              {
+                "names": [
+                  "diorite"
+                ],
+                "count": 4
+              }
+            ]
+          },
+          {
+            "recipeId": "polished_diorite_stairs__0",
+            "result": {
+              "name": "polished_diorite_stairs",
+              "count": 4
+            },
+            "requiresTable": true,
+            "outputs": [
+              {
+                "name": "polished_diorite_stairs",
+                "count": 4
+              }
+            ],
+            "times": 49,
+            "inputs": [
+              {
+                "names": [
+                  "polished_diorite"
+                ],
+                "count": 6
+              }
+            ]
+          }
+        ],
+        "unreachable": [],
+        "estimatedSlots": 9
+      },
+      "ownerUuid": "owner-a"
+    }
+  ],
+  "realDeficitsAfterConsumption": [
+    796,
+    294
+  ]
+}

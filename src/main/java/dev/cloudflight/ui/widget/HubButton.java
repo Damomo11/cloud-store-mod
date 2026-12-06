@@ -24,6 +24,10 @@ public final class HubButton extends AbstractButton {
     private boolean dot;
     private int dotColor = HubTheme.SUCCESS;
     private boolean showChevron;
+    private String tileItem;
+    private long tileCount;
+
+    public HubButton materialTile(String itemId,long count){tileItem=itemId;tileCount=count;return this;}
 
     public HubButton(String label, int x, int y, int w, int h, Variant variant, Runnable onClick) {
         super(x, y, Math.max(16, w), Math.max(14, h), Component.literal(label));
@@ -109,6 +113,15 @@ public final class HubButton extends AbstractButton {
         }
 
         HubTheme.panel(g, x, y, w, h, bg, border);
+        if(tileItem!=null){
+            if(icon.isEmpty())icon=dev.cloudflight.ui.warehouse.WarehouseCatalog.icon(tileItem);
+            int size=Math.max(16,Math.min(30,Math.min(w-6,h-13)));
+            HubTheme.icon(g,icon,x+(w-size)/2,y+3,size);
+            Font font=Minecraft.getInstance().font;String count=HubTheme.compactCount(tileCount);
+            float scale=Math.min(1f,(w-5f)/Math.max(1,font.width(count)));
+            g.pose().pushMatrix();g.pose().translate(x+w-3-font.width(count)*scale,y+h-11);g.pose().scale(scale,scale);
+            g.text(font,Component.literal(count),0,0,fg);g.pose().popMatrix();return;
+        }
         if (variant == Variant.TAB_ACTIVE) {
             g.fill(x + 2, y + h - 2, x + w - 2, y + h, HubTheme.ACCENT);
         }

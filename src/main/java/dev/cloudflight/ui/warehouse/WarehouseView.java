@@ -44,7 +44,8 @@ public final class WarehouseView implements HubView {
 
     private HubShellScreen shell;
     private int lastRevision = -1;
-    private String lastSearch = "";
+    private String lastSearch = "", pendingSearch = "";
+    private long searchChangedAt;
 
     private List<HubWarehouse.Item> shown = List.of();
     private HubWarehouse.Item selected;
@@ -295,17 +296,7 @@ public final class WarehouseView implements HubView {
             state.warehouseCategory,
             state.warehouseShowZeroStock
         );
-        Comparator<HubWarehouse.Item> order = state.warehouseSortByCount
-            ? Comparator.<HubWarehouse.Item>comparingInt(i -> i.amount() > 0 ? 0 : 1)
-                .thenComparing(Comparator.comparingLong(HubWarehouse.Item::amount).reversed())
-                .thenComparing(HubWarehouse.Item::name)
-                .thenComparing(HubWarehouse.Item::key)
-            : Comparator.comparing(HubWarehouse.Item::name)
-                .thenComparingInt(i -> i.amount() > 0 ? 0 : 1)
-                .thenComparing(HubWarehouse.Item::key);
-
-        shown = merged.stream().filter(this::matchesItem).sorted(order).toList();
-        resolveSelected(merged);
+        filterItems(merged);
 
         // Full-height smooth vertically scrollable grid — NO bottom pagination bar!
         int gridTop = catY + 34;
@@ -728,21 +719,35 @@ public final class WarehouseView implements HubView {
         }
     }
 
+    private void filterItems(List<HubWarehouse.Item> merged) {
+        Comparator<HubWarehouse.Item> order = state.warehouseSortByCount
+            ? Comparator.<HubWarehouse.Item>comparingInt(i -> i.amount() > 0 ? 0 : 1)
+                .thenComparing(Comparator.comparingLong(HubWarehouse.Item::amount).reversed())
+                .thenComparing(HubWarehouse.Item::name)
+                .thenComparing(HubWarehouse.Item::key)
+            : Comparator.comparing(HubWarehouse.Item::name)
+                .thenComparingInt(i -> i.amount() > 0 ? 0 : 1)
+                .thenComparing(HubWarehouse.Item::key);
+
+        shown = merged.stream().filter(this::matchesItem).sorted(order).toList();
+        resolveSelected(merged);
+    }
+
     private boolean matchesItem(HubWarehouse.Item item) {
         if ("favorites".equals(state.warehouseCategory) && !cloud.favorite(item)) return false;
         if ("boxes".equals(state.warehouseCategory) && !item.id().endsWith("shulker_box")) return false;
         WarehouseCatalog.Category cat = catalog.category(state.warehouseCategory);
         if (!cat.contents().isEmpty() && !cat.contents().contains(WarehouseCatalog.icon(item.id()).getItem())) return false;
         if (!state.warehouseEnchantment.isEmpty()) {
-            var enchantments = WarehouseItemInfo.get(item).enchantments();
+            var enchantments = WarehouseItemInfo.enchantments(item);
             if (state.warehouseEnchantment.equals("any") && enchantments.isEmpty()) return false;
             if (state.warehouseEnchantment.equals("none") && !enchantments.isEmpty()) return false;
             if (!state.warehouseEnchantment.equals("any") && !state.warehouseEnchantment.equals("none") && !enchantments.containsKey(state.warehouseEnchantment)) return false;
         }
         String q = state.warehouseSearch.strip().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return true;
-        String cacheKey = item.key() + "|" + item.name() + "|" + item.detail();
-        String hay = searchCache.computeIfAbsent(cacheKey, ignored -> HubItemSearch.terms(item.name() + " " + item.id() + " " + item.shortKey() + " " + item.detail() + " " + WarehouseItemInfo.get(item).searchText()));
+        String cacheKey = item.key() + "|" + item.name() + "|" + item.detail() + "|" + dev.cloudflight.HubCloudApi.text(item.source(),"detailsVersion","");
+        String hay = searchCache.computeIfAbsent(cacheKey, ignored -> HubItemSearch.terms(item.name() + " " + item.id() + " " + item.shortKey() + " " + item.detail() + " " + WarehouseItemInfo.searchText(item)));
         return hay.contains(q);
     }
 
@@ -773,11 +778,19 @@ public final class WarehouseView implements HubView {
     @Override
     public void tick() {
         cloud.watch(true);
-        if (lastRevision != cloud.revision() || (state.warehouseTab == HubSessionState.WarehouseSubTab.STOCK && !state.warehouseSearch.equals(lastSearch))) {
+        if (lastRevision != cloud.revision()) {
             lastRevision = cloud.revision();
             lastSearch = state.warehouseSearch;
             shell.rebuildPreservingFocus();
             return;
+        }
+        if (state.warehouseTab == HubSessionState.WarehouseSubTab.STOCK && scrollGrid != null) {
+            if (!pendingSearch.equals(state.warehouseSearch)) { pendingSearch=state.warehouseSearch;searchChangedAt=System.currentTimeMillis(); }
+            if (!lastSearch.equals(pendingSearch) && System.currentTimeMillis()-searchChangedAt>=120) {
+                lastSearch=pendingSearch;
+                filterItems(catalog.mergedItems(cloud.items(),state.warehouseExpandBoxes,state.warehouseCategory,state.warehouseShowZeroStock));
+                scrollGrid.items(shown);
+            }
         }
         updateMutationButtons();
         if (inspectorCraftBtn != null && selected != null && selected.amount() > 0) {

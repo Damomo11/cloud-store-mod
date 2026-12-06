@@ -26,7 +26,7 @@ public final class WarehouseEnchantmentModal implements ModalDialog {
         Map<String,Integer> counts = new HashMap<>();
         int enchanted = 0;
         for (var item : cloud.items()) {
-            var enchantments = WarehouseItemInfo.get(item).enchantments();
+            var enchantments = WarehouseItemInfo.enchantments(item);
             if (!enchantments.isEmpty()) enchanted++;
             for (var entry : enchantments.entrySet()) {
                 names.put(entry.getKey(), entry.getValue()); counts.merge(entry.getKey(), 1, Integer::sum);

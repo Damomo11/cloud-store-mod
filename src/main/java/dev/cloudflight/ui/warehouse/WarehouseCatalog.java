@@ -23,15 +23,21 @@ public final class WarehouseCatalog {
 
     private List<Category> categories = List.of();
     private List<HubWarehouse.Item> allMinecraftZeroItems = List.of();
+    private static Object cachedConnection,cachedLanguage;
+    private static List<Category> cachedCategories=List.of();
+    private static List<HubWarehouse.Item> cachedZeros=List.of();
 
     public void ensureLoaded() {
-        if (!categories.isEmpty() && !allMinecraftZeroItems.isEmpty()) return;
+        Minecraft client = Minecraft.getInstance();
+        Object language=net.minecraft.locale.Language.getInstance();
+        if(cachedConnection==client.getConnection()&&cachedLanguage==language&&!cachedCategories.isEmpty()){
+            categories=cachedCategories;allMinecraftZeroItems=cachedZeros;return;
+        }
 
         List<Category> cats = new ArrayList<>();
         cats.add(new Category("all", "全部物品", new ItemStack(Items.COMPASS), Set.of()));
         cats.add(new Category("favorites", "收藏", new ItemStack(Items.NETHER_STAR), Set.of()));
 
-        Minecraft client = Minecraft.getInstance();
         if (client.level != null) {
             CreativeModeTabs.tryRebuildTabContents(client.level.enabledFeatures(), false, client.level.registryAccess());
         }
@@ -57,6 +63,7 @@ public final class WarehouseCatalog {
             zeros.add(new HubWarehouse.Item("zero:" + idStr, idStr, displayName, "", 0L, 0L, null));
         }
         allMinecraftZeroItems = List.copyOf(zeros);
+        cachedConnection=client.getConnection();cachedLanguage=language;cachedCategories=categories;cachedZeros=allMinecraftZeroItems;
     }
 
     public List<Category> categories() {
