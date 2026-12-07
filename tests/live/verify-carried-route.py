@@ -1,4 +1,4 @@
-"""Check actual construction journal legs for advancing without reaching the prior stop."""
+"""Check actual journal legs for advancing without reaching the prior stop or confirming work."""
 from pathlib import Path
 import argparse,json,math,re
 
@@ -10,9 +10,12 @@ route=[]
 previous=None
 violations=[]
 legs=0
+confirmed=0
 for line in args.journal.read_text().splitlines():
     event=json.loads(line)
     kind=event['type']
+    if kind=='blocks_confirmed':
+        confirmed=event['total']
     if kind=='route_planned':
         route=[(p['x'],p['z']) for p in event['stops']]
         previous=None
@@ -32,11 +35,11 @@ for line in args.journal.read_text().splitlines():
         if previous and index!=previous['index']:
             # Phase positions are player positions; the driver seat is offset from the mount.
             gap=math.dist(position,previous['goal'])
-            if gap>1:
+            if gap>1 and confirmed==previous['confirmed']:
                 violations.append({'sequence':event['sequence'],'at':event['at'],'layer':event['layer'],
                     'previousStop':previous['index']+1,'nextStop':index+1,'gap':round(gap,3)})
         legs+=1
-        previous={'index':index,'goal':route[index]}
+        previous={'index':index,'goal':route[index],'confirmed':confirmed}
 result={'legs':legs,'prematureTransitions':len(violations),'examples':violations[:5]}
 print(json.dumps(result,ensure_ascii=False))
 if (bool(violations))!=args.expect_stall:

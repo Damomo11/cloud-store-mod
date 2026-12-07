@@ -80,6 +80,7 @@ public final class UniversalLinkSmoke {
    Class<?> handler=Class.forName("me.aleksilassila.litematica.printer.handler.handlers.PrintHandler",false,loader);
    if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("buildingTargetWorld")))throw new AssertionError("Printer did not bind to building target data");
    if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("carriedMaterialPriority")))throw new AssertionError("Printer did not release depleted-material priority");
+   if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("workMaterials")))throw new AssertionError("Printer action inputs did not reach the coordinator");
    for(String name:List.of("handler.handlers.GuiHandler","handler.ClientPlayerTickHandler","printer.PrintTaskController","printer.PrintOrderController","enums.BlockPrintState"))
     Class.forName("me.aleksilassila.litematica.printer."+name,false,loader).getDeclaredMethods();
    for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight/building"))) {

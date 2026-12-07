@@ -55,6 +55,7 @@ public final class GhastBuilder {
     private final Map<BlockPos,Integer> placeAttempts=new HashMap<>();
     private final Set<BlockPos> nativePlacement=new HashSet<>();
     private final Set<net.minecraft.world.level.block.Block> nativePlacementBlocks=new HashSet<>();
+    private final Map<BlockPos,GhastWorkMaterials.Requirement> workMaterials=new HashMap<>();
     private final Set<BlockPos> deferredPlacement=new HashSet<>();
     private Map<BlockPos,BlockState> current=Map.of();
     private long confirmed;
@@ -316,6 +317,22 @@ public final class GhastBuilder {
     private boolean rememberNative(BlockPos pos,BlockState wanted) {
         nativePlacementBlocks.add(wanted.getBlock());
         return nativePlacement.add(pos.immutable());
+    }
+    public static void observeWorkItems(BlockPos pos,BlockState actual,Item[] items) {
+        var run=instance;if(!permits() || run==null || run.targetAt(pos)==null)return;
+        var next=GhastWorkMaterials.observe(actual,items);var previous=run.workMaterials.put(pos.immutable(),next);
+        if(!next.equals(previous))record("printer_work_materials",Map.of("position",pos.toShortString(),"actual",actual.toString(),
+            "items",next.items().stream().map(i->net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).toString()).toList()));
+    }
+    private GhastWorkMaterials.Requirement workAt(BlockPos pos) {
+        var work=workMaterials.get(pos);return work!=null && work.current(MC.level.getBlockState(pos))?work:null;
+    }
+    private boolean toolHeld(Item item) {
+        for(int slot=0;slot<36;slot++){
+            var stack=MC.player.getInventory().getItem(slot);
+            if(stack.is(item) && (!stack.isDamageableItem() || stack.getDamageValue()<stack.getMaxDamage()))return true;
+        }
+        return false;
     }
     private java.util.stream.Stream<Map.Entry<BlockPos,BlockState>> visibleTargets() {
         return targets.headMap(layer,true).values().stream().flatMap(row->row.entrySet().stream());
@@ -639,22 +656,25 @@ public final class GhastBuilder {
         candidates.stream().filter(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach)
             .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey())))).limit(256)
             .forEach(e->blocks.put(e.getKey(),e.getValue()));
-        double futureEyeY=workY+MC.player.getEyeY()-mount().getY();
-        for(int i=Math.max(0,stop-1);i<Math.min(route.size(),stop+5) && blocks.size()<256;i++){
-            var point=route.get(i);
+        double futureEyeY=(routeRadius>0?workY:layer+1.3)+MC.player.getEyeY()-mount().getY();
+        double radius=routeRadius>0?routeRadius:Math.max(.5,reach-3);
+        var futureRoute=LayerRoute.plan(candidates.stream().map(e->new LayerRoute.Point(e.getKey().getX()+.5,e.getKey().getZ()+.5)).toList(),
+            new LayerRoute.Point(mount().getX(),mount().getZ()),radius,4).stops();
+        for(int i=0;i<Math.min(futureRoute.size(),6) && blocks.size()<256;i++){
+            var point=futureRoute.get(i);
             candidates.stream().filter(e->!blocks.containsKey(e.getKey()) && Math.abs(futureEyeY-e.getKey().getY()-.5)<reach
-                    && Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())<=routeRadius)
+                    && Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())<=radius)
                 .sorted(Comparator.comparingDouble(e->Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())))
                 .limit(256-blocks.size()).forEach(e->blocks.put(e.getKey(),e.getValue()));
         }
-        if(route.isEmpty() || blocks.isEmpty())candidates.stream().filter(e->!blocks.containsKey(e.getKey()))
+        if(futureRoute.isEmpty() || blocks.isEmpty())candidates.stream().filter(e->!blocks.containsKey(e.getKey()))
             .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))))
             .limit(256-blocks.size()).forEach(e->blocks.putIfAbsent(e.getKey(),e.getValue()));
         var needed=layerDemand(blocks);var demand=new LinkedHashMap<Item,Long>();
         int slots=GhastInventory.workingSlots(plan.buildItems());
         GhastWorkBatch.plan(needed,needed,Math.max(1,slots),i->i.getDefaultInstance().getMaxStackSize())
             .forEach((item,n)->demand.put(item,n.longValue()));
-        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",stop,"throughStop",Math.min(route.size(),stop+5),
+        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",0,"throughStop",Math.min(futureRoute.size(),6),
             "blocks",blocks.size(),"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
         return demand;
     }
@@ -664,6 +684,7 @@ public final class GhastBuilder {
         }));
     }
     private ItemStack requiredItem(BlockPos pos,BlockState wanted){
+        var work=workAt(pos);if(work!=null)return new ItemStack(work.preferred(MC.player.getMainHandItem().getItem()));
         return GhastBuildTools.ignitionRequired(wanted,MC.level.getBlockState(pos))?new ItemStack(Items.FIRE_CHARGE)
             :MaterialCache.getInstance().getRequiredBuildItemForState(wanted);
     }
@@ -691,14 +712,25 @@ public final class GhastBuilder {
     }
     private Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks) {
         var result=new LinkedHashMap<Item,Long>();
+        var auxiliary=new LinkedHashMap<Item,Long>();var loose=GhastInventory.counts(false);
         for(var entry:blocks.entrySet()) {
             var state=entry.getValue();
             if(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                 && state.getValue(net.minecraft.world.level.block.DoorBlock.HALF)==net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER)continue;
+            if(state.getBlock() instanceof net.minecraft.world.level.block.BedBlock
+                && state.getValue(net.minecraft.world.level.block.BedBlock.PART)==net.minecraft.world.level.block.state.properties.BedPart.HEAD)continue;
             if(GhastBuildTools.wantsIgnition(state))result.merge(Items.FIRE_CHARGE,1L,Long::sum);
             if(GhastBuildTools.ignitionRequired(state,MC.level.getBlockState(entry.getKey())))continue;
-            for(var item:MaterialCache.getInstance().getItems(state))if(!item.isEmpty())result.merge(item.getItem(),(long)item.getCount(),Long::sum);
+            var actual=MC.level.getBlockState(entry.getKey());
+            GhastWorkMaterials.remaining(MaterialCache.getInstance().getItems(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual))
+                .forEach((item,n)->result.merge(item,n,Long::sum));
+            var work=workAt(entry.getKey());
+            if(work!=null && !work.ready(loose,this::toolHeld) && !work.items().isEmpty()){
+                var item=work.items().getFirst();
+                auxiliary.merge(item,1L,item.getDefaultInstance().isDamageableItem()?Math::max:Long::sum);
+            }
         }
+        auxiliary.forEach((item,n)->result.merge(item,n,Math::max));
         return result;
     }
     private void prune() {
@@ -711,7 +743,7 @@ public final class GhastBuilder {
         var placedItems=new LinkedHashMap<String,Long>();
         for(var p:completed)if(placeAttempts.containsKey(p))placedItems.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(targetAt(p).getBlock()).toString(),1L,Long::sum);
         long placed=placedItems.values().stream().mapToLong(Long::longValue).sum();
-        for(var p:completed){targets.get(p.getY()).remove(p);echoed.remove(p);placeAttempts.remove(p);nativePlacement.remove(p);deferredPlacement.remove(p);}
+        for(var p:completed){targets.get(p.getY()).remove(p);echoed.remove(p);placeAttempts.remove(p);nativePlacement.remove(p);workMaterials.remove(p);deferredPlacement.remove(p);}
         var rows=targets.headMap(layer,true).entrySet().iterator();
         while(rows.hasNext()) {
             var row=rows.next();
@@ -744,8 +776,11 @@ public final class GhastBuilder {
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
     }
     private boolean hasWorkMaterial(Map.Entry<BlockPos,BlockState> target,Map<Item,Long> loose){
+        var work=workAt(target.getKey());if(work!=null)return work.ready(loose,this::toolHeld);
         if(GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
-        var item=requiredItem(target.getKey(),target.getValue());return item.isEmpty() || loose.getOrDefault(item.getItem(),0L)>=Math.max(1,item.getCount());
+        var item=requiredItem(target.getKey(),target.getValue());
+        if(!item.isEmpty())return loose.getOrDefault(item.getItem(),0L)>0;
+        return MaterialCache.getInstance().getItems(target.getValue()).stream().anyMatch(part->!part.isEmpty() && loose.getOrDefault(part.getItem(),0L)>0);
     }
     private void beginRoute() {
         repairTarget=null;repairSearch=null;
@@ -957,7 +992,7 @@ public final class GhastBuilder {
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
         var loose=GhastInventory.counts(false);
         if(!local.isEmpty() && local.stream().noneMatch(e->hasWorkMaterial(e,loose))){
-            if(hasLayerMaterial(loose)){resumeCruise=false;cruiseGoal=null;moveAfterPrint(equipment);return;}
+            if(hasLayerMaterial(loose)){moveAfterPrint(equipment);return;}
             supply=null;back("supply");return;
         }
         if(local.isEmpty() && System.currentTimeMillis()-lastPlace>300) {moveAfterPrint(equipment);return;}
