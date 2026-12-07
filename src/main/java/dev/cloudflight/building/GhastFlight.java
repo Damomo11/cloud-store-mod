@@ -12,7 +12,7 @@ import net.minecraft.world.phys.*;
 public final class GhastFlight {
     private static final double ARRIVAL_RADIUS=.2;
     private final Minecraft mc=Minecraft.getInstance();
-    private int stable, age;
+    private int stable, age, landingCoast;
     private Vec3 goal;
     private Vec3 routeStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
@@ -39,7 +39,7 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=0;last=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=landingCoast=0;last=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void route(List<Vec3> points){
@@ -163,26 +163,33 @@ public final class GhastFlight {
             throw new IllegalStateException("乐魂前方通道被方块遮挡");
         }
         if(fixedCamera) {
-            fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit);
+            fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit,!through && delta.lengthSqr()<.25);
             return false;
         }
         if(steer.horizontalDistance()>.05)mc.player.setYRot(BuildCamera.approachYaw(mc.player.getYRot(),yaw,.05f));
         mc.player.setXRot(BuildCamera.approachPitch(mc.player.getXRot(),Math.clamp(pitch,-89,89),.05f));
         float rotation=net.minecraft.util.Mth.wrapDegrees(yaw-mount.getYRot());
         boolean aligned=Math.abs(rotation)<35 || Math.abs(pitch)>80;
-        input(aligned && Math.abs(pitch-mc.player.getXRot())<18,false);
+        command(landingInput(new Input(aligned && Math.abs(pitch-mc.player.getXRot())<18,false,false,false,false,false,false),!through && delta.lengthSqr()<.25),false);
         return false;
     }
     public static boolean descentReady(Vec3 delta,Vec3 velocity) {
         return delta.horizontalDistance()<.3 && velocity.horizontalDistance()<.08;
     }
-    private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow) {
+    private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow,boolean landing) {
         double vertical=delta.y-mount.getDeltaMovement().y*10;
         boolean down=vertical<-.15 && descentReady(delta,mount.getDeltaMovement()),jump=vertical>.15;
         float pitch=BuildCamera.approachPitch(mc.player.getXRot(),down?89:0,.05f);
         mc.player.setXRot(pitch);
         if(down && pitch<70 || !down && Math.abs(pitch)>20){coast();return;}
-        command(steeringInput(steer,mount.getYRot(),jump,down,slow),false);
+        command(landingInput(steeringInput(steer,mount.getYRot(),jump,down,slow),landing),false);
+    }
+    /** Let a short correction reach riding physics before issuing another near a full-stop waypoint. */
+    private Input landingInput(Input requested,boolean landing) {
+        if(!landing){landingCoast=0;return requested;}
+        if(landingCoast>0){landingCoast--;return Input.EMPTY;}
+        if(!requested.equals(Input.EMPTY))landingCoast=3;
+        return requested;
     }
     public static Input steeringInput(Vec3 steer,float yaw,boolean jump,boolean down,boolean slow) {
         boolean forward=false,backward=false,left=false,right=false;

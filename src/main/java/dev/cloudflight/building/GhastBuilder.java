@@ -886,10 +886,7 @@ public final class GhastBuilder {
             && MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach);
         if(continuous && !predicted && inReach && GhastFlight.printHeight(mount().getY(),workY)) {
             if(++continuousFailures>3) {
-                for(var e:visibleTargets().toList())if(placeable(e.getKey(),e.getValue())
-                        && MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach)
-                    deferPlacement(e.getKey(),"最后工位多次打印未确认");
-                transition("choose","暂缓未确认目标，继续后续支撑");return;
+                transition("arm","本工位未确认，重新规划当前层工位");return;
             }
             lastProgress=ticks;lastRemaining=current.size();resumeCruise=false;cruiseGoal=null;
             transition("print","最后工位继续范围打印，等待方块确认");printer.print();
@@ -1025,7 +1022,8 @@ public final class GhastBuilder {
                     "actual",MC.level.getBlockState(e.getKey()).toString(),"hasMaterial",hasWorkMaterial(e,loose),
                     "hasSupport",GhastProjectionPlan.hasSupport(MC.level,e.getKey(),e.getValue()),
                     "attempts",placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",nativePlacement(e.getKey(),e.getValue()))).toList()));
-            for(var e:local)if(hasWorkMaterial(e,loose))deferPlacement(e.getKey(),"停稳打印仍未确认");
+            // A stalled stand does not prove every nearby target failed placement.
+            // Keep untried blocks available at the next stand; route and per-block limits remain authoritative.
             moveAfterPrint(equipment);
         }
     }

@@ -13,7 +13,7 @@ public final class GhastFlightTest {
         double localX=x*(z==0?1:Math.sqrt(.5)),localZ=z<0?-.5:z,angle=Math.toRadians(yaw);
         return new Vec3(localX*Math.cos(angle)-localZ*Math.sin(angle),0,localZ*Math.cos(angle)+localX*Math.sin(angle)).scale(.0310907);
     }
-    public static void main(String[] args) {
+    public static void main(String[] args)throws Exception {
         var mount=new AABB(-.7,0,-.7,.7,1.4,.7);
         var driver=new AABB(.218,.8,-.009,.818,2.6,.591);
         var headSpace=GhastFlight.riderSpace(driver,mount);
@@ -90,6 +90,38 @@ public final class GhastFlightTest {
             check(widest<.25,"quantized riding drift escaped the checked corridor at yaw "+yaw+": "+widest);
             for(int coast=0;coast<30;coast++){velocity=velocity.scale(.91);pos=pos.add(velocity);}
             check(pos.distanceTo(target)<.25,"released riding inertia drifted outside the checked arrival margin");
+        }
+        // Captured Y168 repair stop: END_CLIENT_TICK input reaches riding physics later.
+        // Position advances before drag and tiny per-axis velocities are zeroed by entity physics.
+        var landingInput=GhastFlight.class.getDeclaredMethod("landingInput",Input.class,boolean.class);landingInput.setAccessible(true);
+        for(float yaw:new float[]{89.03132f,0,37,-122.12f})for(int delay:new int[]{1,2,3}){
+            var controller=new GhastFlight();
+            Vec3 pos=new Vec3(.0011363,.031356955,.1047169),velocity=new Vec3(-.000517,0,.00373282);int stableTicks=0;
+            var queued=new java.util.ArrayDeque<Input>();for(int i=0;i<delay;i++)queued.addLast(i==0?new Input(false,false,false,true,false,false,false):Input.EMPTY);
+            boolean stopped=false;
+            for(int tick=0;tick<1200;tick++){
+                var delta=Vec3.ZERO.subtract(pos);Input requested;
+                if(GhastFlight.settled(delta,velocity)){requested=Input.EMPTY;if(++stableTicks>=5){stopped=true;break;}}
+                else{
+                    stableTicks=0;
+                    var steer=GhastFlight.routeSteering(pos,new Vec3(0,.031356955,-.4910857),Vec3.ZERO,velocity);
+                    requested=(Input)landingInput.invoke(controller,GhastFlight.steeringInput(steer,yaw,false,false,false),delta.lengthSqr()<.25);
+                }
+                var applied=queued.removeFirst();queued.addLast(requested);
+                velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
+                    .add(acceleration(applied,yaw).scale(.03348227/.0310907));
+                pos=pos.add(velocity);velocity=velocity.scale(.91);
+            }
+            check(stopped,"captured delayed riding input oscillated at yaw "+yaw+" with delay "+delay);
+            for(int tick=0;tick<30;tick++){
+                var applied=queued.removeFirst();queued.addLast(Input.EMPTY);
+                velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
+                    .add(acceleration(applied,yaw).scale(.03348227/.0310907));
+                pos=pos.add(velocity);velocity=velocity.scale(.91);
+            }
+            check(pos.length()<.25,"queued riding input escaped the checked margin after parking");
+            var forward=new Input(true,false,false,false,false,false,false);
+            check(landingInput.invoke(controller,forward,false).equals(forward),"continuous printing was delayed by parking pulse control");
         }
         System.out.println("Passed swept waypoint, coasting, fixed-camera WASD and measured-inertia continuous cornering checks");
     }
