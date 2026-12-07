@@ -64,6 +64,16 @@ public final class BuildInventorySpaceTest {
         if((int)sourceSlot.invoke(null,box(List.of()),3,slots)!=-1)throw new AssertionError("a source without a known portable identity cannot follow another box");
         slots.set(3,packed);
         if((int)sourceSlot.invoke(null,tagged,3,slots)!=3)throw new AssertionError("a source that remains in its original slot must still be accepted");
+        var predicted=new ArrayList<ItemStack>(Collections.nCopies(27,ItemStack.EMPTY));
+        predicted.set(0,new ItemStack(Items.STONE,64));predicted.set(1,custom.copy());
+        var readback=predicted.stream().map(ItemStack::copy).toList();
+        if(!GhastInventory.sameContents(predicted,readback))throw new AssertionError("exact whole-box readback rejected");
+        var rollback=new ArrayList<>(readback);rollback.set(0,new ItemStack(Items.STONE,32));
+        if(GhastInventory.sameContents(predicted,rollback))throw new AssertionError("partially rolled back box confirmed as the entire batch");
+        var changed=new ArrayList<>(readback);changed.set(1,new ItemStack(Items.STONE));
+        if(GhastInventory.sameContents(predicted,changed))throw new AssertionError("unchanged custom contents were not protected");
+        Collections.swap(changed,0,1);
+        if(GhastInventory.sameContents(predicted,changed))throw new AssertionError("different source slot contents accepted");
         data.putString("private","keep");
         tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
         if((boolean)storage.invoke(null,tagged,materials))throw new AssertionError("unknown custom box should remain untouched");

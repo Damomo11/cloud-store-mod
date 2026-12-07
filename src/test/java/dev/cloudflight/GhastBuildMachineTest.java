@@ -30,6 +30,12 @@ public final class GhastBuildMachineTest {
             for(var state:List.of(State.CHOOSE,State.ARM,State.CRUISE,State.SETTLE,State.UNPACK,State.CRUISE))move(fullBag,state,false);
             check(fullBag.prints(true,false),"a full backpack could not return to printing after pack and unpack");
         }
+        var workBatch=new GhastBuildMachine();
+        for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.CRUISE,State.SETTLE,State.PACKING,State.UNPACK,State.PACKING,State.UNPACK)){
+            move(workBatch,state,false);
+            if(state==State.UNPACK||state==State.PACKING)check(!workBatch.prints(true,false),"printer ran before the mixed box batch was reconciled");
+        }
+        move(workBatch,State.CRUISE,false);check(workBatch.prints(true,false),"route did not resume after a whole material batch");
         var paused=new GhastBuildMachine();move(paused,State.SCAN,true);move(paused,State.BACK,true);move(paused,State.SUPPLY,true);
         var e=move(paused,State.PAUSED,true);check(e.get("fromState").equals("supply")&&(long)e.get("stateElapsedMs")==100,"transition evidence lost prior state or monotonic duration");
         check(!paused.canMove(State.CRUISE,false),"resume skipped reconciliation/rescan");move(paused,State.BACK,true);move(paused,State.SUPPLY,true);move(paused,State.SCAN,false);

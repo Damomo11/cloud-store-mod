@@ -30,8 +30,8 @@ public final class GhastBuildMachine {
         edges(State.RECOVER_FLIGHT,State.ARM);
         edges(State.CONFIRM,State.CHOOSE);
         edges(State.PRINT,State.CHOOSE,State.UNPACK,State.PACKING,State.BACK,State.ARM,State.FLY,State.CRUISE,State.PRINT,State.CONFIRM);
-        edges(State.UNPACK,State.PRINT,State.CRUISE,State.CHOOSE,State.CONFIRM,State.FLY);
-        edges(State.PACKING,State.CHOOSE,State.SUPPLY);
+        edges(State.UNPACK,State.PRINT,State.CRUISE,State.CHOOSE,State.CONFIRM,State.FLY,State.PACKING);
+        edges(State.PACKING,State.CHOOSE,State.SUPPLY,State.UNPACK);
         edges(State.VERIFY,State.COMPLETE,State.SCAN);
         edges(State.PAUSED,State.SCAN,State.BACK);
         edges(State.COMPLETE);
