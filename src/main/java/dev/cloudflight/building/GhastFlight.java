@@ -81,7 +81,8 @@ public final class GhastFlight {
         return point.distanceToSqr(from.add(step.scale(t)))<=radius*radius;
     }
     public static Vec3 steering(Vec3 delta,Vec3 velocity,boolean through) {
-        if(!through && settled(delta,velocity))return Vec3.ZERO;
+        // Inside a stop, release input while inertia settles; arrival still checks the coasting endpoint.
+        if(!through && delta.length()<ARRIVAL_RADIUS && velocity.length()*10<ARRIVAL_RADIUS)return Vec3.ZERO;
         if(through) {
             var direction=delta.normalize();var lateral=velocity.subtract(direction.scale(velocity.dot(direction)));
             return delta.subtract(lateral.scale(10));
@@ -94,7 +95,7 @@ public final class GhastFlight {
             && delta.subtract(velocity.scale(10)).length()<ARRIVAL_RADIUS;
     }
     public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity){
-        var delta=to.subtract(pos);if(settled(delta,velocity))return Vec3.ZERO;
+        var delta=to.subtract(pos);if(delta.length()<ARRIVAL_RADIUS && velocity.length()*10<ARRIVAL_RADIUS)return Vec3.ZERO;
         var line=to.subtract(from).multiply(1,0,1);double length=line.length();
         if(length<1e-6)return steering(delta,velocity,false);
         if(delta.lengthSqr()<.25)return delta.subtract(velocity.scale(10));
