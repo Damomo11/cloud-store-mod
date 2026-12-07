@@ -20,7 +20,7 @@ public final class BuildMaterialWork {
     private JsonElement serverTask=JsonNull.INSTANCE;
     public BuildMaterialWork(BuildProjectData.Project project,JsonObject check,String onlyItem){
         this.project=project;this.onlyItem=onlyItem;owner=HubCloudApi.text(check,"owner","");scope=project.scope();
-        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=Map.copyOf(GhastSupply.ids(GhastInventory.counts(true)));
+        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=Map.copyOf(GhastSupply.ids(GhastInventory.counts(false)));
         deadline=System.currentTimeMillis()+300000;
     }
     public String projectId(){return project.id();}
@@ -43,7 +43,7 @@ public final class BuildMaterialWork {
                 if(notice.kind()==HubCraftReply.Kind.SUCCESS)stage="me";
             }
             if(now>deadline)throw new IllegalStateException("五分钟内未能确认任务结果");
-            if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
+            if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
             if(requested||cloud.busy()||now<nextPoll)return;
             if(stage.equals("receipt")){
                 if(!cloud.craftPending().isEmpty()){nextPoll=now+1000;return;}
@@ -86,7 +86,7 @@ public final class BuildMaterialWork {
                     completedItems.remove(row.itemId());BuildProjects.log(project,"material_recipe_consumed","后续配方正常消耗建材，重新计入缺口",Map.of("consumer",item,"itemId",row.itemId(),"missingIncrease",increase,"plannedInputLimit",budget));
                 }
             }
-            if(stopRequested||!onlyItem.isEmpty()||!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true)))){end("当前任务已核对，队列停止");return;}
+            if(stopRequested||!onlyItem.isEmpty()||!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false)))){end("当前任务已核对，队列停止");return;}
         }
         for(var row:rows)if(row.missing()>0&&completedItems.contains(row.itemId())){
             long limit=plannedInputs.getOrDefault(row.itemId(),0L);String reason="建材缺口超出配方范围 · "+row.name()+" 缺 "+row.missing()+"（本次配方消耗上限 "+limit+"）；请刷新材料核对，未循环合成";
@@ -95,7 +95,7 @@ public final class BuildMaterialWork {
         if(stopRequested){end("合成队列已停止");return;}
         var next=dependencies.next(rows,owner,onlyItem);
         if(next==null){end(rows.stream().anyMatch(r->r.missing()>0)?"能合成的项目已处理；仍有材料需补货，请查看缺口或发送 QQ 提醒":"材料需求已覆盖");return;}
-        if(!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(true))))throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
+        if(!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
         item=next.itemId();long amount=Math.min(next.missing(),1_000_000);
         plannedInputs=BuildCraftDependencies.inputs(quote,item);var deficits=new HashMap<String,Long>();for(var row:rows)deficits.put(row.itemId(),row.missing());missingBefore=Map.copyOf(deficits);
         var nextIntent=BuildMaterialReply.intent(project,owner,item,amount,"material-page");
@@ -114,6 +114,6 @@ public final class BuildMaterialWork {
     public static boolean sameMaterials(Map<String,Long> demand,Map<String,Long> a,Map<String,Long> b){return demand.keySet().stream().allMatch(id->Objects.equals(a.getOrDefault(id,0L),b.getOrDefault(id,0L)));}
     public static JsonObject request(Map<String,Long> demand,Map<String,Long> carried,HubWarehouse cloud){
         var body=new JsonObject();body.addProperty("ownerUuid",cloud.owner());body.addProperty("targetUsername",cloud.selfName());var items=new JsonArray();
-        demand.forEach((id,n)->{long needed=n-carried.getOrDefault(id,0L);if(needed>0){var row=new JsonObject();row.addProperty("item",id);row.addProperty("amount",needed);items.add(row);}});body.add("items",items);return body;
+        demand.forEach((id,n)->{long needed=n-carried.getOrDefault(id,0L);if(needed>0){var row=new JsonObject();row.addProperty("item",id);row.addProperty("amount",needed);row.addProperty("looseOnly",true);items.add(row);}});body.add("items",items);return body;
     }
 }

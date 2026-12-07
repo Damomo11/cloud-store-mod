@@ -11,22 +11,31 @@ import net.minecraft.world.item.Item;
 public final class GhastStock {
     private GhastStock() {}
     public static JsonObject request(Map<Item,Long> demand,HubWarehouse cloud) {
-        var have=GhastInventory.counts(true);
+        return request(demand,cloud,true);
+    }
+    public static JsonObject request(Map<Item,Long> demand,HubWarehouse cloud,boolean includeBoxes) {
+        var have=GhastInventory.counts(includeBoxes);
         var body=new JsonObject();body.addProperty("ownerUuid",cloud.owner());body.addProperty("targetUsername",cloud.selfName());
         var rows=new JsonArray();
         for(var e:demand.entrySet()) {
             long n=e.getValue()-have.getOrDefault(e.getKey(),0L);
             if(n<=0)continue;
-            var row=new JsonObject();row.addProperty("item",BuiltInRegistries.ITEM.getKey(e.getKey()).toString());row.addProperty("amount",n);rows.add(row);
+            var row=new JsonObject();row.addProperty("item",BuiltInRegistries.ITEM.getKey(e.getKey()).toString());row.addProperty("amount",n);
+            if(!includeBoxes)row.addProperty("looseOnly",true);rows.add(row);
         }
         body.add("items",rows);
         return body;
     }
     public static JsonObject snapshot(JsonObject quote,HubWarehouse cloud) {
+        return snapshot(quote,cloud,false);
+    }
+    public static JsonObject snapshot(JsonObject quote,HubWarehouse cloud,boolean looseOnly) {
         var result=new JsonObject();var items=new JsonArray();
         for(var e:HubCloudApi.array(quote,"allocations")) {
             var a=e.getAsJsonObject();
             String key=HubCloudApi.text(a,"itemKey",""),id=HubCloudApi.text(a,"itemId","");
+            if(looseOnly && id.endsWith("shulker_box") && !HubCloudApi.text(a,"requestItemId","").endsWith("shulker_box"))
+                throw new IllegalStateException("云仓仍返回整盒交付方案，请更新机器人服务后重新检测；尚未提交取货");
             var known=cloud.itemByKey(key);
             JsonObject row=known!=null && known.source()!=null?known.source().deepCopy():a.deepCopy();
             row.addProperty("itemKey",key);row.addProperty("itemId",id);

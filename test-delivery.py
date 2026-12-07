@@ -4,6 +4,6 @@ from pathlib import Path
 import os,subprocess
 root=Path(__file__).resolve().parent;game=os.environ.get('HUB_MC_TARGET','26.3');compiled=root/('build' if game=='26.3' else 'build/26.1.2')
 cp=str(compiled/'classes')+':'+(compiled/'classpath.txt').read_text().strip();java=Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin';out=root/'build/delivery-fixture'/game;out.mkdir(parents=True,exist_ok=True)
-sources=sorted((root/'src/test/delivery').rglob('*.java'))+[root/'src/main/java/dev/cloudflight'/p for p in ['building/GhastSupply.java','building/GhastDeliveryWindow.java','building/BuildMaterialReply.java','HubCraftReply.java','HubDeliveryReply.java']]
+sources=sorted((root/'src/test/delivery').rglob('*.java'))+[root/'src/main/java/dev/cloudflight'/p for p in ['building/GhastSupply.java','building/GhastStock.java','building/GhastWorkBatch.java','building/GhastDeliveryWindow.java','building/BuildMaterialReply.java','HubCraftReply.java','HubDeliveryReply.java']]
 subprocess.run([str(java/'javac'),'--release','25','-cp',cp,'-d',str(out),*map(str,sources)],check=True)
 subprocess.run([str(java/'java'),'-Djava.awt.headless=true','-cp',str(out)+':'+cp,'dev.cloudflight.GhastSupplyDeliveryTest'],check=True)

@@ -54,7 +54,7 @@ public final class BuildStartCheck {
                 if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
                 BuildProjects.recordMaterials(plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+" · "+plan.omissions());
                 var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().values())layer.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;sceneReady=true;
-                rows.removeIf(r->r.name().equals("建材空间"));int slots=GhastInventory.constructionSlots(plan.buildItems(),BuildProjects.data().firstStart(project.id()));row(project.unresolvedOrder()||slots>=27,"建材空间",slots+" / 27 格");
+                rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems()));row(project.unresolvedOrder()||slots>=27,"建材空间",slots+" / 27 格");
             }
             if(requested)return;requested=true;
             if(FlightClient.instance().warehouse().busy()){requested=false;status="等待云仓当前请求结束，再完成检测";return;}
@@ -64,9 +64,9 @@ public final class BuildStartCheck {
                 cloud.buildingRequest("/api/me",null,result->{if(done)return;meRead=true;requested=false;row(true,"云仓连接","已收到云仓在线状态与本人任务查询结果");serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;if(!serverTask.isJsonNull())rows.add(new Row("提示","云仓当前任务","当前已有任务，合成和施工前仍需等待或核对"));},reason->{if(!done){row(false,"云仓连接",reason);finish();}});return;
             }
             if(project.unresolvedOrder()){rows.add(new Row("提示","原取货单","继续时先在原乐魂背顶核对原单，本次不新取货"));finish();return;}
-            inventory=GhastInventory.counts(true);
+            inventory=GhastInventory.counts(false);
             var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn() || !owner.equals(cloud.owner())){row(false,"云仓材料","云仓未登录或所选仓库变化，请重新选择默认仓库后检测");finish();return;}
-            JsonObject body=GhastStock.request(demand,cloud);
+            JsonObject body=GhastStock.request(demand,cloud,false);
             if(body.getAsJsonArray("items").isEmpty()){materialsComplete=true;row(true,"云仓材料","现有随身材料已覆盖剩余需求，或建筑已完成");finish();return;}
             status="正在只读查询云仓材料缺口";
             cloud.buildingRequest("/api/inventory/query",body,result->{
@@ -76,7 +76,7 @@ public final class BuildStartCheck {
                     quote=result.deepCopy();
                     if(!GhastQuote.current(HubCloudApi.array(result,"requests"),GhastSupply.ids(demand),GhastSupply.ids(inventory)))throw new IllegalStateException("云仓材料预览与当前需求不一致，请重新检测");
                     needsCraft=nonempty(result.get("shortages"))||nonempty(result.get("shortage"));
-                    var materials=BuildMaterialPlan.parse(GhastSupply.ids(demand),GhastSupply.ids(GhastInventory.counts(true)),quote);
+                    var materials=BuildMaterialPlan.parse(GhastSupply.ids(demand),GhastSupply.ids(GhastInventory.counts(false)),quote);
                     needsCraft=materials.stream().anyMatch(r->r.missing()>0&&r.craftable(owner));
                     materialsComplete=true;
                     boolean unavailable=materials.stream().anyMatch(r->r.missing()>0&&!r.craftable(owner));

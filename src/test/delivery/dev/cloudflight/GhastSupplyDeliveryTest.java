@@ -5,16 +5,19 @@ public final class GhastSupplyDeliveryTest {
     static void set(Object o,String field,Object value)throws Exception{var f=o.getClass().getDeclaredField(field);f.setAccessible(true);f.set(o,value);}
     static Object get(Object o,String field)throws Exception{var f=o.getClass().getDeclaredField(field);f.setAccessible(true);return f.get(o);}
     static GhastSupply allocation(Item item,long needed,long held,int empty,int room,long...stock)throws Exception{
+        return allocation(false,item,needed,held,empty,room,stock);
+    }
+    static GhastSupply allocation(boolean direct,Item item,long needed,long held,int empty,int room,long...stock)throws Exception{
         GhastInventory.have=Map.of(item,held);GhastInventory.empty=empty;GhastInventory.room=Map.of(item,room);
         var inventory=new com.google.gson.JsonObject();var rows=new com.google.gson.JsonArray();inventory.add("items",rows);
         String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString();
         for(int i=0;i<stock.length;i++){
             var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("itemKey",id+"|"+String.format("%040d",i));row.addProperty("available",stock[i]);row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
         }
-        var s=new GhastSupply(Map.of(item,needed),false);set(s,"stock",inventory);var method=GhastSupply.class.getDeclaredMethod("allocate");method.setAccessible(true);method.invoke(s);return s;
+        var s=direct?GhastSupply.direct(Map.of(item,needed),false):new GhastSupply(Map.of(item,needed),false);set(s,"stock",inventory);var method=GhastSupply.class.getDeclaredMethod("allocate");method.setAccessible(true);method.invoke(s);return s;
     }
     static GhastSupply start()throws Exception{
-        var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=Map.of();GhastBuilder.events.clear();
+        var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=GhastInventory.boxed=Map.of();GhastBuilder.events.clear();
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
     }
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}
@@ -58,7 +61,36 @@ public final class GhastSupplyDeliveryTest {
         check(((Map<Item,Long>)get(signs,"expected")).get(Items.OAK_SIGN)==20L,"non64 stack receipt failed to fill partial and new stacks safely");
         var noEmpty=allocation(Items.STONE,64,56,0,8,100);
         check(((Map<Item,Long>)get(noEmpty,"expected")).get(Items.STONE)==8L,"partial stack receipt required a nonexistent new slot or overflowed");
+        GhastInventory.boxed=Map.of(Items.STONE,900L);
+        var direct=allocation(true,Items.STONE,128,54,4,10,40,60);
+        check(((Map<Item,Long>)get(direct,"expected")).get(Items.STONE)==74L,"direct pickup credited boxed stock instead of filling loose working inventory");
+        var request=GhastStock.request(Map.of(Items.STONE,128L),cloud,false);
+        check(request.getAsJsonArray("items").get(0).getAsJsonObject().get("amount").getAsLong()==74L&&request.getAsJsonArray("items").get(0).getAsJsonObject().get("looseOnly").getAsBoolean(),"net quote lost loose delivery mode");
+        check(GhastStock.request(Map.of(Items.STONE,128L),cloud).getAsJsonArray("items").isEmpty(),"legacy boxed inventory policy changed");
+        var quote=new com.google.gson.JsonObject();var allocations=new com.google.gson.JsonArray();quote.add("allocations",allocations);
+        var row=new com.google.gson.JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("requestItemId","minecraft:stone");row.addProperty("itemKey","minecraft:stone|"+"d".repeat(40));row.addProperty("amount",74);row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");allocations.add(row);
+        var requests=new com.google.gson.JsonArray();var quoted=new com.google.gson.JsonObject();quoted.addProperty("itemId","minecraft:stone");quoted.addProperty("amount",74);requests.add(quoted);quote.add("requests",requests);
+        var boxedQuote=quote.deepCopy();boxedQuote.getAsJsonArray("allocations").get(0).getAsJsonObject().addProperty("itemId","minecraft:shulker_box");
+        try{GhastStock.snapshot(boxedQuote,cloud,true);throw new AssertionError("direct stock accepted whole-box delivery");}catch(IllegalStateException expected){check(expected.getMessage().contains("尚未提交取货"),"whole-box refusal lost actionable explanation");}
+        cloud.offlineQuote=quote;cloud.directMode=true;cloud.mutations=0;
+        direct=GhastSupply.direct(Map.of(Items.STONE,128L),false);
+        for(int i=0;i<5;i++)direct.tick();
+        check(direct.pending()&&cloud.mutations==1&&cloud.lastBody.getAsJsonArray("items").get(0).getAsJsonObject().get("amount").getAsLong()==74L,"direct quote/submit did not dispatch the exact net material quantity once");
+        var directSaved=direct.checkpoint();var directRecovered=GhastSupply.recover(directSaved);directRecovered.tick();
+        check(directRecovered.pending()&&(long)get(directRecovered,"receivedCount")==0,"recovered direct receipt mistook existing boxed material for delivery");
+        GhastInventory.have=Map.of(Items.STONE,118L);GhastInventory.boxed=Map.of(Items.STONE,836L);directRecovered.tick();
+        check((long)get(directRecovered,"receivedCount")==0,"moving existing material out of a carried box was credited as a bot delivery");
+        GhastInventory.have=Map.of(Items.STONE,192L);directRecovered.tick();stableFull(directRecovered);
+        check(directRecovered.ready()&&!directRecovered.pending()&&cloud.mutations==1,"direct physical delivery failed to close or resubmitted its original order");
+        var noTotal=directSaved.deepCopy();noTotal.remove("receiptBaseline");
+        try{GhastSupply.recover(noTotal);throw new AssertionError("direct original order without a total baseline could be falsely reconciled");}catch(IllegalStateException expected){}
+        directSaved.addProperty("looseOnly","true");
+        try{GhastSupply.recover(directSaved);throw new AssertionError("ambiguous persisted delivery mode accepted");}catch(IllegalStateException expected){}
+        cloud.offlineQuote=null;cloud.directMode=false;
+        var old=start().checkpoint();old.remove("looseOnly");var legacy=GhastSupply.recover(old);GhastInventory.boxed=Map.of(Items.STONE,64L);legacy.tick();stableFull(legacy);
+        check(legacy.ready(),"older pending boxed order could no longer reconcile after the upgrade");
+        GhastInventory.boxed=Map.of();
         GhastInventory.empty=36;GhastInventory.room=Map.of();GhastInventory.have=Map.of();
-        System.out.println("Passed actual GhastSupply with offline transport: completion-before-pickup, 15s timer wakeup, busy HTTP, partial pickup grace, unknown delivery retention, reconnect, empty-box receipt, merged stock rows, partial carried stacks, bounded bulk and non64-stack pickup");
+        System.out.println("Passed actual GhastSupply receipt, direct net quotes/submission, physical loose pickup, legacy recovery, merged rows and bounded stack capacity");
     }
 }

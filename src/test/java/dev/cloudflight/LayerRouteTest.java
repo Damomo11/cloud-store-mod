@@ -29,6 +29,14 @@ public final class LayerRouteTest {
                 throw new AssertionError("staggered coverage gap at negative coordinates");
             if(!planned.equals(LayerRoute.plan(sparse,start,radius,4)))throw new AssertionError("sparse route not deterministic");
         }
+        var stops=List.of(new Point(0,0),new Point(20,0),new Point(10,0));
+        var ready=List.of(new Point(10.5,0),new Point(20.5,0));
+        int selected=LayerRoute.readyStop(stops,1,ready,new Point(0,0),2);
+        if(selected!=2)throw new AssertionError("nearest remaining stop with carried material did not get priority");
+        if(LayerRoute.readyStop(stops,1,List.of(new Point(0,0)),new Point(0,0),2)!=-1)throw new AssertionError("visited stop selected again");
+        if(LayerRoute.readyStop(stops,stops.size(),ready,start,2)!=-1 || LayerRoute.readyStop(stops,0,List.of(),start,2)!=-1)throw new AssertionError("empty ready route invented a stop");
+        var reordered=new ArrayList<>(stops);java.util.Collections.swap(reordered,1,selected);
+        if(!new java.util.HashSet<>(stops).equals(new java.util.HashSet<>(reordered)))throw new AssertionError("material priority dropped uncovered work");
         System.out.println("Passed empty, stationary, dense coverage, distance and deterministic route checks");
     }
 }

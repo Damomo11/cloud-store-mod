@@ -19,6 +19,7 @@ public final class GhastSupply {
     private final Map<Item,Long> expected=new LinkedHashMap<>();
     private Map<String,Long> order=new LinkedHashMap<>();
     private Map<Item,Long> before;
+    private Map<Item,Long> receiptBefore;
     private JsonObject stock;
     private boolean waiting,ready,preflight=true,delivery,submitted;
     private String stage="stock",error="",fatal="";
@@ -42,12 +43,16 @@ public final class GhastSupply {
     private long recoveryStarted;
     private String recoveryReceipt="";
     private int emptyBoxTarget;
-    private boolean originalOnly;
+    private boolean originalOnly,looseOnly;
 
     public GhastSupply(Map<Item,Long> demand,boolean preflight) {
         this.demand=new LinkedHashMap<>(demand);this.preflight=preflight;
         if(preflight)stage="checkTasks";
     }
+    public static GhastSupply direct(Map<Item,Long> demand,boolean preflight){
+        var supply=new GhastSupply(demand,preflight);supply.looseOnly=true;return supply;
+    }
+    private Map<Item,Long> carried(){return GhastInventory.counts(!looseOnly);}
     public static GhastSupply emptyBoxes(int amount){
         if(amount<1||amount>4)throw new IllegalArgumentException("每次最多预备4个空盒");
         var supply=new GhastSupply(Map.of(),false);supply.emptyBoxTarget=amount;supply.stage="emptyStock";return supply;
@@ -67,7 +72,7 @@ public final class GhastSupply {
             case "craft" -> cloud.activeTaskMessage().isEmpty()?"等待机器人合成":cloud.activeTaskMessage();
             case "craftStock" -> "确认合成成品已入库";
             case "craftReconcile" -> "核对上一笔合成，等待安全重试";
-            case "allocate" -> "按收货空间分配散料与整盒";
+            case "allocate" -> looseOnly?"按路线与实际空位分配散装材料":"按收货空间分配散料与整盒";
             case "quote" -> "再次核对本批库存";
             case "submit" -> "保存并提交本批取货单";
             case "receive" -> receivedAt!=0?"实物已收齐，等待原单结束":deliveryKind==HubDeliveryReply.Kind.SENT?"机器人已发送，等待实物入包":deliveryKind==HubDeliveryReply.Kind.PARTIAL?"机器人报告部分交付，核对实物":deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE?"机器人报告未取到，核对原单":deliveryWindow.idleAt()>0?"机器人任务已结束，等待实物核对":taskMessage.isEmpty()?"等待机器人送货":taskMessage;
@@ -87,7 +92,8 @@ public final class GhastSupply {
         var json=new Gson().toJsonTree(Map.of("owner",owner,"order",order,"expected",ids(expected),"baseline",before==null?Map.of():ids(before),
             "submitted",submitted,"started",started,"stage",stage,"receiptBot",receiptBot,"partialBatches",partialBatches,"fatal",fatal)).getAsJsonObject();
         json.addProperty("deliveryKind",deliveryKind.name());json.addProperty("deliveryMessage",deliveryMessage);json.addProperty("deliveryReceiptAt",deliveryReceiptAt);json.addProperty("firstItemAt",firstItemAt);
-        json.addProperty("emptyBoxTarget",emptyBoxTarget);
+        json.addProperty("emptyBoxTarget",emptyBoxTarget);json.addProperty("looseOnly",looseOnly);
+        if(looseOnly)json.add("receiptBaseline",new Gson().toJsonTree(receiptBefore==null?Map.of():ids(receiptBefore)));
         return json;
     }
     public static GhastSupply recover(JsonObject saved) {
@@ -110,6 +116,19 @@ public final class GhastSupply {
             if(!saved.get("fatal").isJsonPrimitive() || !saved.getAsJsonPrimitive("fatal").isString())throw new IllegalStateException("原单失败回执记录无效");
             supply.fatal=saved.get("fatal").getAsString();
         }
+        if(saved.has("looseOnly")){
+            if(!saved.get("looseOnly").isJsonPrimitive() || !saved.getAsJsonPrimitive("looseOnly").isBoolean())throw new IllegalStateException("原单交付方式无效");
+            supply.looseOnly=saved.get("looseOnly").getAsBoolean();
+        }
+        if(supply.looseOnly){
+            if(!saved.has("receiptBaseline") || !saved.get("receiptBaseline").isJsonObject())throw new IllegalStateException("原散装取货单缺少随身总量基线，请保留原单核对");
+            supply.receiptBefore=new LinkedHashMap<>();
+            saved.getAsJsonObject("receiptBaseline").entrySet().forEach(e->{
+                long n=e.getValue().getAsBigDecimal().longValueExact();if(n<0)throw new IllegalStateException("原单随身总量基线无效");
+                supply.receiptBefore.put(item(e.getKey()),n);
+            });
+            if(supply.before.entrySet().stream().anyMatch(e->supply.receiptBefore.getOrDefault(e.getKey(),0L)<e.getValue()))throw new IllegalStateException("原单随身总量少于散装基线，请保留原单核对");
+        }
         supply.submitted=supply.delivery=true;
         supply.originalOnly=true;
         try{supply.emptyBoxTarget=saved.has("emptyBoxTarget")?saved.get("emptyBoxTarget").getAsBigDecimal().intValueExact():0;}
@@ -130,7 +149,7 @@ public final class GhastSupply {
     private void request(String route,JsonObject body,java.util.function.Consumer<JsonObject> result) {
         if(waiting)return;
         if(route.startsWith("/api/inventory?")&&emptyBoxTarget==0) {
-            body=GhastStock.request(demand,cloud);
+            body=GhastStock.request(demand,cloud,!looseOnly);
             if(body.getAsJsonArray("items").isEmpty()) {
                 var empty=new JsonObject();empty.add("items",new JsonArray());result.accept(empty);return;
             }
@@ -150,7 +169,7 @@ public final class GhastSupply {
                 }
                 if(stage.equals("stock") || stage.equals("craftStock")) {
                     GhastBuilder.record("stock_quote",Map.of("plan",r));
-                    r=GhastStock.snapshot(r,cloud);
+                    r=GhastStock.snapshot(r,cloud,looseOnly);
                 }
                 result.accept(r);
             }catch(RuntimeException problem){fatal=FlightClient.message(problem);}
@@ -159,7 +178,7 @@ public final class GhastSupply {
     private String stockRoute(){return "/api/inventory?owner="+URLEncoder.encode(owner,StandardCharsets.UTF_8);}
     private JsonObject body() {
         JsonObject b=new JsonObject();b.addProperty("ownerUuid",owner);b.addProperty("targetUsername",cloud.selfName());
-        var items=new JsonArray();order.forEach((key,n)->{var row=new JsonObject();row.addProperty("itemKey",key);row.addProperty("amount",n);items.add(row);});b.add("items",items);return b;
+        var items=new JsonArray();order.forEach((key,n)->{var row=new JsonObject();row.addProperty("itemKey",key);row.addProperty("amount",n);if(looseOnly)row.addProperty("looseOnly",true);items.add(row);});b.add("items",items);return b;
     }
     public void tick() {
         if(ready)return;
@@ -207,7 +226,7 @@ public final class GhastSupply {
                 stock=r;
                 long amount=stockCounts().getOrDefault(item(craftItem),0L);
                 GhastBuilder.record("craft_stock_confirmed",Map.of("item",craftItem,"before",craftBefore,"after",amount));
-                long required=Math.max(0,demand.getOrDefault(item(craftItem),0L)-GhastInventory.counts(true).getOrDefault(item(craftItem),0L));
+                long required=Math.max(0,demand.getOrDefault(item(craftItem),0L)-carried().getOrDefault(item(craftItem),0L));
                 if(amount<required){if(System.currentTimeMillis()-craftStockStarted>30000)throw new IllegalStateException("收到合成回执，但可取成品仍不足；原单保留，未重复合成 · "+craftItem);next=System.currentTimeMillis()+3000;return;}
                 closeCraftIntent("stock_verified","新鲜库存预览已覆盖本项需求");cloud.endCraftWait();
                 craftRetries=0;
@@ -225,6 +244,7 @@ public final class GhastSupply {
             case "allocate" -> allocate();
             case "quote" -> request("/api/action/withdraw/plan",body(),r -> {
                 GhastBuilder.record("withdraw_quote",Map.of("batch",serial,"order",order,"plan",r));
+                if(looseOnly)GhastStock.snapshot(r,cloud,true);
                 if(emptyBoxTarget>0&&(!HubCloudApi.array(r,"shortages").isEmpty()||!HubCloudApi.array(r,"shortage").isEmpty())){
                     ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;
                 }
@@ -234,7 +254,8 @@ public final class GhastSupply {
             });
             case "submit" -> {
                 receivedCount=0;receiptBot="";taskPhase=taskMessage="";
-                before=GhastInventory.counts(true);started=now;submitted=true;delivery=true;lastReceived=Map.of();receivedAt=firstItemAt=deliveryReceiptAt=0;fullWakeIssued=false;deliveryKind=HubDeliveryReply.Kind.OTHER;deliveryMessage="";deliveryWindow.reset();
+                before=carried();started=now;submitted=true;delivery=true;lastReceived=Map.of();receivedAt=firstItemAt=deliveryReceiptAt=0;fullWakeIssued=false;deliveryKind=HubDeliveryReply.Kind.OTHER;deliveryMessage="";deliveryWindow.reset();
+                receiptBefore=looseOnly?GhastInventory.counts(true):before;
                 GhastBuilder.record("withdraw_intent",Map.of("batch",serial,"order",order,"expected",ids(expected),"baseline",ids(before)));
                 GhastBuilder.persistIntent();
                 request("/api/action/withdraw",body(),r -> {
@@ -243,8 +264,7 @@ public final class GhastSupply {
             }
             case "receive" -> receive(now);
             case "uncertain" -> {
-                var actual=GhastInventory.counts(true);
-                if(expected.entrySet().stream().allMatch(e->actual.getOrDefault(e.getKey(),0L)>=before.getOrDefault(e.getKey(),0L)+e.getValue())) {
+                if(inventoryComplete) {
                     stage="receive";return;
                 }
                 request("/api/me",null,r -> {
@@ -276,7 +296,7 @@ public final class GhastSupply {
     }
     private void checkStock() {
         if(!cloud.craftPending().isEmpty()){next=System.currentTimeMillis()+1000;return;}
-        var have=GhastInventory.counts(true);var available=stockCounts();
+        var have=carried();var available=stockCounts();
         if(!GhastQuote.current(HubCloudApi.array(stock,"quotedRequests"),ids(demand),ids(have))) {
             GhastBuilder.record("stock_quote_expired",Map.of("quotedRequests",HubCloudApi.array(stock,"quotedRequests"),
                 "demand",ids(demand),"inventory",ids(have)));
@@ -317,8 +337,27 @@ public final class GhastSupply {
         }
         return result;
     }
+    private void allocateDirect(){
+        var have=carried();var need=new LinkedHashMap<Item,Long>();
+        demand.forEach((item,n)->{long gap=n-have.getOrDefault(item,0L);if(gap>0)need.put(item,gap);});
+        if(need.isEmpty()){ready=true;return;}
+        int free=GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
+        var amounts=GhastWorkBatch.pickup(need,stockCounts(),free,GhastInventory::mergeRoom,i->i.getDefaultInstance().getMaxStackSize());
+        expected.clear();order.clear();
+        for(var entry:amounts.entrySet()){
+            long left=entry.getValue();
+            for(var el:HubCloudApi.array(stock,"items")){
+                var row=el.getAsJsonObject();if(item(HubCloudApi.text(row,"itemId","minecraft:air"))!=entry.getKey() || !plain(row))continue;
+                long take=Math.min(left,HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0)));if(take<=0)continue;
+                order.merge(HubCloudApi.text(row,"itemKey",""),take,Long::sum);expected.merge(entry.getKey(),take,Long::sum);left-=take;if(left==0)break;
+            }
+        }
+        if(order.isEmpty())throw new IllegalStateException("背包没有可接收本段材料的工作空位，或散装交付预览不可用；请先整理背包");
+        serial++;GhastBuilder.record("batch_planned",Map.of("batch",serial,"order",order,"contents",ids(expected),"looseOnly",true,"pickupSlots",free));stage="quote";
+    }
     private void allocate() {
-        var have=GhastInventory.counts(true);
+        if(looseOnly){allocateDirect();return;}
+        var have=carried();
         Map<Item,Long> need=new LinkedHashMap<>();
         demand.forEach((type,n)->{long gap=n-have.getOrDefault(type,0L);if(gap>0)need.put(type,gap);});
         if(need.isEmpty()){ready=true;return;}
@@ -387,8 +426,8 @@ public final class GhastSupply {
             long checked=System.currentTimeMillis();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);observeDelivery(checked);
             if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)){finishDelivery(checked);return;}
             if(idle && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE)) {
-                var actual=GhastInventory.counts(true);
-                var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,before.getOrDefault(type,0L)+n-actual.getOrDefault(type,0L))));
+                var actual=carried();
+                var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,n-lastReceived.getOrDefault(type,0L))));
                 boolean missing=false;
                 for(long count:diff.values())if(count>0){missing=true;break;}
                 if(!missing) {
@@ -396,7 +435,7 @@ public final class GhastSupply {
                     return;
                 }
                 GhastBuilder.record("partial_delivery_closed",Map.of("batch",serial,"missing",ids(diff),"actual",ids(actual)));
-                boolean progressed=expected.keySet().stream().anyMatch(i->actual.getOrDefault(i,0L)>before.getOrDefault(i,0L));
+                boolean progressed=receivedCount>0;
                 partialBatches=progressed?0:partialBatches+1;
                 if(partialBatches>=3)throw new IllegalStateException("连续三次无实物到账，需要核对云仓流水 "+ids(diff));
                 submitted=delivery=false;receivedAt=0;
@@ -411,7 +450,10 @@ public final class GhastSupply {
     }
     private boolean taskIdle(JsonObject reply){if(!reply.has("active")||!reply.get("active").isJsonNull()&&!reply.get("active").isJsonObject())throw new IllegalStateException("云仓未返回有效的本玩家任务状态，原单保留");return reply.get("active").isJsonNull();}
     private void observeDelivery(long now){
-        var actual=GhastInventory.counts(true);var deltas=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->deltas.put(type,Math.min(n,Math.max(0,actual.getOrDefault(type,0L)-before.getOrDefault(type,0L)))));
+        // Moving old material out of a carried box must not look like a new warehouse receipt.
+        var actual=carried();var total=looseOnly?GhastInventory.counts(true):actual;var baseline=looseOnly?receiptBefore:before;
+        var deltas=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->deltas.put(type,Math.min(n,
+            Math.min(Math.max(0,actual.getOrDefault(type,0L)-before.getOrDefault(type,0L)),Math.max(0,total.getOrDefault(type,0L)-baseline.getOrDefault(type,0L))))));
         receivedCount=deltas.values().stream().mapToLong(Long::longValue).sum();inventoryComplete=expected.entrySet().stream().allMatch(e->deltas.getOrDefault(e.getKey(),0L)>=e.getValue());
         deliveryWindow.inventory(now,inventoryComplete,!deltas.equals(lastReceived));lastReceived=Map.copyOf(deltas);
         if(receivedCount>0&&firstItemAt==0){firstItemAt=now;GhastBuilder.record("delivery_first_item",Map.of("elapsedMs",now-started,"received",receivedCount));}

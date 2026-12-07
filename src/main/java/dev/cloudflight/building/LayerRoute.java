@@ -18,6 +18,17 @@ public final class LayerRoute {
 
     private LayerRoute() {}
 
+    /** Select a remaining stop that can use carried material, without deleting any other stops. */
+    public static int readyStop(List<Point> stops,int first,List<Point> ready,Point from,double radius){
+        if(first<0 || first>stops.size() || !Double.isFinite(radius) || radius<=0)throw new IllegalArgumentException("无效的工位范围");
+        int best=-1;double distance=Double.POSITIVE_INFINITY;
+        for(int i=first;i<stops.size();i++){
+            var stop=stops.get(i);double gap=from.distance(stop);
+            if(gap<distance && ready.stream().anyMatch(p->p.distance(stop)<=radius)){best=i;distance=gap;}
+        }
+        return best;
+    }
+
     public static Route plan(List<Point> targets, Point start, double horizontalReach, double stopCostBlocks) {
         if (!Double.isFinite(horizontalReach) || horizontalReach <= 0 || !Double.isFinite(stopCostBlocks) || stopCostBlocks < 0)
             throw new IllegalArgumentException("无效的工位半径或停靠成本");

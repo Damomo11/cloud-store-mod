@@ -20,6 +20,8 @@ public final class GhastWorkBatchTest {
             }
             check(used<=slots,"working load exceeds physical slot budget");
         }
+        check(GhastWorkBatch.plan(Map.of("glass",5L),stock,4,GhastWorkBatchTest::size).get("glass")==5,
+            "route demand of five blocks forced a refill back to a whole stack");
         var floor=GhastWorkBatch.plan(Map.of("stone",256L),stock,12,GhastWorkBatchTest::size);
         check(floor.get("stone")==256,"flat floor still loads only one stack per printing interruption");
         var first=new LinkedHashMap<String,Long>();first.put("glass",1L);first.put("stone",100L);
@@ -29,6 +31,22 @@ public final class GhastWorkBatchTest {
         check(GhastWorkBatch.plan(Map.of("stone",Long.MAX_VALUE),stock,24,GhastWorkBatchTest::size).get("stone")==256,"huge route request overflowed or filled the whole backpack");
         try{GhastWorkBatch.plan(demand,stock,-1,GhastWorkBatchTest::size);throw new AssertionError("negative capacity accepted");}catch(IllegalArgumentException expected){}
         try{GhastWorkBatch.plan(demand,stock,4,item->0);throw new AssertionError("invalid stack size accepted");}catch(IllegalArgumentException expected){}
-        System.out.println("Passed route material priority, mixed palettes, 256-block floor batch, non-stackables, shortages and slot bounds");
+        var need=new LinkedHashMap<String,Long>();need.put("stone",180L);need.put("glass",90L);need.put("bed",3L);
+        var room=Map.of("stone",10,"glass",4);
+        var pickup=GhastWorkBatch.pickup(need,stock,3,i->room.getOrDefault(i,0),GhastWorkBatchTest::size);
+        check(pickup.equals(Map.of("stone",74L,"glass",68L,"bed",1L)),"one bulk material took the slot needed by the upcoming palette");
+        check(GhastWorkBatch.pickup(Map.of("stone",5L),stock,0,i->10,GhastWorkBatchTest::size).get("stone")==5,"small net refill topped up to a full stack or needed an empty slot");
+        check(GhastWorkBatch.pickup(Map.of("stone",50L),Map.of("stone",7L),3,i->10,GhastWorkBatchTest::size).get("stone")==7,"pickup exceeded quoted physical stock");
+        for(int slots=0;slots<=24;slots++){
+            var batch=GhastWorkBatch.pickup(need,stock,slots,i->room.getOrDefault(i,0),GhastWorkBatchTest::size);long used=0;
+            for(var e:batch.entrySet()){
+                used+=Math.ceilDiv(Math.max(0,e.getValue()-room.getOrDefault(e.getKey(),0)),(long)size(e.getKey()));
+                check(e.getValue()<=need.get(e.getKey())&&e.getValue()<=stock.get(e.getKey()),"pickup exceeded net demand or stock");
+            }
+            check(used<=slots,"pickup exceeded actual receipt slots after filling existing stacks");
+        }
+        check(GhastWorkBatch.pickup(need,Map.of(),8,i->0,GhastWorkBatchTest::size).isEmpty(),"pickup invented unavailable material");
+        try{GhastWorkBatch.pickup(need,stock,-1,i->0,GhastWorkBatchTest::size);throw new AssertionError("negative receipt slots accepted");}catch(IllegalArgumentException expected){}
+        System.out.println("Passed route quantities, mixed palettes, bulk pickup, merge space, non-stackables, shortages and physical slot bounds");
     }
 }
