@@ -94,8 +94,9 @@ public final class GhastBuilder {
             if(player!=MC.player || !permits())return net.minecraft.world.InteractionResult.PASS;
             var run=instance;var pos=hit.getBlockPos();
             var wanted=run.targetAt(pos);
+            var required=wanted==null?ItemStack.EMPTY:run.requiredItem(pos,wanted);
             if(wanted==null || run.plan.matchesAt(pos,wanted,world.getBlockState(pos))
-                    || !run.requiredItem(pos,wanted).is(player.getItemInHand(hand).getItem())) {
+                    || !required.isEmpty() && !required.is(player.getItemInHand(hand).getItem())) {
                 pos=pos.relative(hit.getDirection());wanted=run.targetAt(pos);
             }
             if(wanted==null)return net.minecraft.world.InteractionResult.PASS;
@@ -660,7 +661,9 @@ public final class GhastBuilder {
         double radius=routeRadius>0?routeRadius:Math.max(.5,reach-3);
         var futureRoute=LayerRoute.plan(candidates.stream().map(e->new LayerRoute.Point(e.getKey().getX()+.5,e.getKey().getZ()+.5)).toList(),
             new LayerRoute.Point(mount().getX(),mount().getZ()),radius,4).stops();
-        for(int i=0;i<Math.min(futureRoute.size(),6) && blocks.size()<256;i++){
+        int plannedStops=0;
+        for(int i=0;i<futureRoute.size() && blocks.size()<256;i++){
+            plannedStops=i+1;
             var point=futureRoute.get(i);
             candidates.stream().filter(e->!blocks.containsKey(e.getKey()) && Math.abs(futureEyeY-e.getKey().getY()-.5)<reach
                     && Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())<=radius)
@@ -674,7 +677,7 @@ public final class GhastBuilder {
         int slots=GhastInventory.workingSlots(plan.buildItems());
         GhastWorkBatch.plan(needed,needed,Math.max(1,slots),i->i.getDefaultInstance().getMaxStackSize())
             .forEach((item,n)->demand.put(item,n.longValue()));
-        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",0,"throughStop",Math.min(futureRoute.size(),6),
+        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",0,"throughStop",plannedStops,
             "blocks",blocks.size(),"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
         return demand;
     }
@@ -685,6 +688,7 @@ public final class GhastBuilder {
     }
     private ItemStack requiredItem(BlockPos pos,BlockState wanted){
         var work=workAt(pos);if(work!=null)return new ItemStack(work.preferred(MC.player.getMainHandItem().getItem()));
+        if(GhastBuildTools.toggleOnly(wanted,MC.level.getBlockState(pos)))return ItemStack.EMPTY;
         return GhastBuildTools.ignitionRequired(wanted,MC.level.getBlockState(pos))?new ItemStack(Items.FIRE_CHARGE)
             :MaterialCache.getInstance().getRequiredBuildItemForState(wanted);
     }
@@ -692,6 +696,13 @@ public final class GhastBuilder {
         checkSupplyPosition();
         if(inventory.active())throw new IllegalStateException("补货前盒子操作尚未对账，请保留现场");
         if(supply==null){
+            if(!reconciling){
+                prune();
+                if(current.isEmpty() || awaitingConfirmation()){
+                    supplyWindow=Map.of();printAfterSupply=false;
+                    transition(current.isEmpty()?"choose":"confirm","补料前已完成当前层放置，先核对服务端确认");return;
+                }
+            }
             if(supplyWindow.isEmpty())supplyWindow=windowDemand();
             if(supplyWindow.isEmpty())throw new IllegalStateException("当前路线没有可补充的用料，请重新核对现场");
             supply=GhastSupply.direct(supplyWindow,false);
@@ -775,8 +786,12 @@ public final class GhastBuilder {
         return current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue()) && hasWorkMaterial(e,loose)
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
     }
+    private boolean awaitingConfirmation(){
+        return !current.isEmpty() && current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
+    }
     private boolean hasWorkMaterial(Map.Entry<BlockPos,BlockState> target,Map<Item,Long> loose){
         var work=workAt(target.getKey());if(work!=null)return work.ready(loose,this::toolHeld);
+        if(GhastBuildTools.toggleOnly(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
         if(GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
         var item=requiredItem(target.getKey(),target.getValue());
         if(!item.isEmpty())return loose.getOrDefault(item.getItem(),0L)>0;
@@ -940,6 +955,9 @@ public final class GhastBuilder {
             if(System.currentTimeMillis()-lastPlace<300){flight.coast();return;}
             printer.pause();flight.coast();transition("choose","本层已确认完成，继续上一层");return;
         }
+        if(awaitingConfirmation()){
+            printer.pause();flight.coast();transition("confirm","最后一批已放置，等待服务端确认后继续");return;
+        }
         if(!GhastFlight.printHeight(mount().getY(),workY)) {
             if(flight.glide(mount(),.25))nextStop();
             return;
@@ -985,6 +1003,9 @@ public final class GhastBuilder {
         if(current.isEmpty()) {
             if(System.currentTimeMillis()-lastPlace<300)return;
             printer.pause();transition("choose","本层缺块已清零");return;
+        }
+        if(awaitingConfirmation()){
+            printer.pause();flight.coast();transition("confirm","最后一批已放置，等待服务端确认后继续");return;
         }
         double reach=MC.player.blockInteractionRange()-.25;
         var local=visibleTargets().filter(e->placeable(e.getKey(),e.getValue())

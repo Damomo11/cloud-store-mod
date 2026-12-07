@@ -77,6 +77,12 @@ public final class BuildInventorySpaceTest {
         data.putString("private","keep");
         tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
         if((boolean)storage.invoke(null,tagged,materials))throw new AssertionError("unknown custom box should remain untouched");
+        if(GhastMaterialWindow.startSlots(1)!=4 || GhastMaterialWindow.startSlots(2)!=5 || GhastMaterialWindow.startSlots(23)!=26
+                || GhastMaterialWindow.startSlots(24)!=27 || GhastMaterialWindow.startSlots(51)!=27 || GhastMaterialWindow.startSlots(0)!=27)
+            throw new AssertionError("direct-start space must cover each material type and three spare slots, capped at the existing large-project threshold");
+        try{GhastMaterialWindow.startSlots(-1);throw new AssertionError("negative material palette accepted");}catch(IllegalArgumentException expected){}
+        if(GhastMaterialWindow.receiptSlots(GhastMaterialWindow.startSlots(1))!=1)
+            throw new AssertionError("a one-material project started without a usable receipt slot");
         if(GhastMaterialWindow.receiptSlots(3)!=1 || GhastMaterialWindow.receiptSlots(0)!=0 || GhastMaterialWindow.receiptSlots(10)!=7)
             throw new AssertionError("receipt capacity must use real backpack slots");
         System.out.println("Passed first-start empty capacity and resumed loose, boxed, mixed and custom material protection");

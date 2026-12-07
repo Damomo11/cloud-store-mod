@@ -8,19 +8,29 @@ import fi.dy.masa.litematica.util.SchematicPlacingUtils;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import java.lang.reflect.Proxy;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.profiling.InactiveProfiler;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 
 /** Selected placement data for planning and printing, independent of the shared display cache. */
 public final class GhastTargetWorld {
     private final SchematicPlacement placement;
     private final WorldSchematic world;
+    private final Level actual;
+    private final List<AABB> boxes;
     private final Set<Long> loaded=new HashSet<>();
     public GhastTargetWorld(Minecraft mc,SchematicPlacement placement) {
         this.placement=placement;
+        actual=mc.level;
+        boxes=placement.getSubRegionBoxes(fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled.PLACEMENT_ENABLED)
+            .values().stream().map(box->{var a=box.getPos1();var b=box.getPos2();return new AABB(
+                Math.min(a.getX(),b.getX()),Math.min(a.getY(),b.getY()),Math.min(a.getZ(),b.getZ()),
+                Math.max(a.getX(),b.getX())+1,Math.max(a.getY(),b.getY())+1,Math.max(a.getZ(),b.getZ())+1);}).toList();
         var renderer=(IWorldSchematicRenderer)Proxy.newProxyInstance(IWorldSchematicRenderer.class.getClassLoader(),
             new Class<?>[]{IWorldSchematicRenderer.class},(proxy,method,args)->{
                 return switch(method.getName()) {
@@ -40,6 +50,23 @@ public final class GhastTargetWorld {
         world.getChunkSource().loadChunk(x,z);
         if(!SchematicPlacingUtils.placeToWorldWithinChunk(world,new ChunkPos(x,z),placement,ReplaceBehavior.ALL,PasteLayerBehavior.ALL,true))
             throw new IllegalStateException("无法读取工程投影区块："+x+", "+z);
+        // The source excludes its external foundation. Give the printer real context below
+        // region boundaries while preserving every selected source cell, including its air.
+        for(var base:externalBases(boxes,x,z))if(actual.hasChunkAt(base)){
+            var state=actual.getBlockState(base);if(!state.isAir())world.setBlock(base,state,0);
+        }
         loaded.add(key);
+    }
+    public static Set<BlockPos> externalBases(List<AABB> boxes,int chunkX,int chunkZ){
+        var result=new HashSet<BlockPos>();
+        for(var box:boxes){
+            int y=(int)box.minY-1;
+            for(int z=Math.max(chunkZ*16,(int)box.minZ);z<Math.min(chunkZ*16+16,(int)box.maxZ);z++)
+                for(int x=Math.max(chunkX*16,(int)box.minX);x<Math.min(chunkX*16+16,(int)box.maxX);x++){
+                    var p=new BlockPos(x,y,z);
+                    if(boxes.stream().noneMatch(b->b.contains(p.getX(),p.getY(),p.getZ())))result.add(p);
+                }
+        }
+        return result;
     }
 }

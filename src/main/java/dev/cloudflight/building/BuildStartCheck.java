@@ -56,7 +56,7 @@ public final class BuildStartCheck {
                 BuildProjects.recordMaterials(plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+" · "+plan.omissions());
                 supportWarning(plan.unsupportedSource());
                 var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().values())layer.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;sceneReady=true;
-                rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems()));row(project.unresolvedOrder()||slots>=27,"建材空间",slots+" / 27 格");
+                rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems())),required=GhastMaterialWindow.startSlots(plan.buildItems().size());row(project.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格");
             }
             if(requested)return;requested=true;
             if(FlightClient.instance().warehouse().busy()){requested=false;status="等待云仓当前请求结束，再完成检测";return;}

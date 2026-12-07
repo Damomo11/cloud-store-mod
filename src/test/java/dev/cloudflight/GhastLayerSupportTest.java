@@ -59,6 +59,12 @@ public final class GhastLayerSupportTest {
         check(!GhastProjectionPlan.hasSupport(world,anvilPos,Blocks.ANVIL.defaultBlockState()),"floating anvil was considered printable");
         actual.put(anvilPos.below(),Blocks.STONE.defaultBlockState());
         check(GhastProjectionPlan.hasSupport(world,anvilPos,Blocks.ANVIL.defaultBlockState()),"supported anvil was rejected");
+        var bases=dev.cloudflight.building.GhastTargetWorld.externalBases(List.of(new net.minecraft.world.phys.AABB(-17,168,-2,1,170,1)),-1,-1);
+        check(bases.size()==32 && bases.contains(new BlockPos(-16,167,-1)) && !bases.contains(new BlockPos(-17,167,-1)),"external foundation crossed a negative chunk boundary");
+        check(bases.stream().allMatch(p->p.getY()==167),"foundation context overwrote selected source cells");
+        var regions=List.of(new net.minecraft.world.phys.AABB(0,10,0,2,12,2),new net.minecraft.world.phys.AABB(1,9,1,2,10,2));
+        var multi=dev.cloudflight.building.GhastTargetWorld.externalBases(regions,0,0);
+        check(!multi.contains(new BlockPos(1,9,1)) && multi.contains(new BlockPos(1,8,1)) && multi.size()==4,"another selected region was replaced by actual-world context");
         var bad=lights.keySet().iterator().next();actual.put(bad,Blocks.STONE.defaultBlockState());
         check(GhastProjectionPlan.canWork(world,bad,lantern),"missing support prevented removal of a wrong block");
         check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77,"repair work was skipped for a higher layer");

@@ -23,7 +23,7 @@ public final class GhastPrinter {
     }
     public static boolean protocolRejected(BlockState wanted,BlockState actual) {
         return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)
-            && !(wanted.getBlock() instanceof AbstractCandleBlock)
+            && !(wanted.getBlock() instanceof AbstractCandleBlock) && !GhastBuildTools.toggleOnly(wanted,actual)
             && !(wanted.getBlock() instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE
                 && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE);
     }

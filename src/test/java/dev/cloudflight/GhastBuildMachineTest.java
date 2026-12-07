@@ -40,6 +40,16 @@ public final class GhastBuildMachineTest {
         var e=move(paused,State.PAUSED,true);check(e.get("fromState").equals("supply")&&(long)e.get("stateElapsedMs")==100,"transition evidence lost prior state or monotonic duration");
         check(!paused.canMove(State.CRUISE,false),"resume skipped reconciliation/rescan");move(paused,State.BACK,true);move(paused,State.SUPPLY,true);move(paused,State.SCAN,false);
         check(paused.snapshot().get("state").equals("scan")&&(long)paused.snapshot().get("sequence")==7,"checkpoint does not describe actual machine");
+        for(var resolved:List.of(State.CHOOSE,State.CONFIRM)){
+            var lastItem=new GhastBuildMachine();
+            for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.CRUISE,State.SETTLE,State.BACK,State.SUPPLY))move(lastItem,state,false);
+            check(!lastItem.canMove(resolved,true),"a late placement echo bypassed an unresolved delivery");
+            move(lastItem,resolved,false);
+            check(!lastItem.prints(true,false),"closing a layer kept the printer active");
+            if(resolved==State.CONFIRM)move(lastItem,State.CHOOSE,false);
+            move(lastItem,State.ARM,false);move(lastItem,State.CRUISE,false);
+            move(lastItem,State.CONFIRM,false);move(lastItem,State.CHOOSE,false);
+        }
         try{State.read("unknown_from_newer_version");throw new AssertionError("unknown state silently accepted");}catch(IllegalStateException expected){}
         System.out.println("Passed actual construction machine: illegal edges, normal layered work, boxed refill, collision recovery, projection repair, receipt lock, pause/resume and immutable completion");
     }

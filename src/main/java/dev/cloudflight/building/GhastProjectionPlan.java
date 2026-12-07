@@ -245,7 +245,7 @@ public final class GhastProjectionPlan {
         return !actual.isAir() && !actual.canBeReplaced() && !matches(wanted,actual)
             && !(wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
                 && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE)
-            && !GhastBuildTools.ignitionRequired(wanted,actual);
+            && !GhastBuildTools.ignitionRequired(wanted,actual) && !GhastBuildTools.toggleOnly(wanted,actual);
     }
     public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
         return requiresRepair(wanted,world.getBlockState(pos)) || hasSupport(world,pos,wanted);

@@ -13,6 +13,11 @@ public final class GhastBuildTools {
         return wantsIgnition(wanted) && actual.is(wanted.getBlock()) && !actual.getValue(AbstractCandleBlock.LIT)
             && (!(wanted.getBlock() instanceof CandleBlock) || wanted.getValue(CandleBlock.CANDLES).equals(actual.getValue(CandleBlock.CANDLES)));
     }
+    public static boolean toggleOnly(BlockState wanted,BlockState actual){
+        var open=net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN;
+        return actual.is(wanted.getBlock()) && wanted.hasProperty(open) && wanted.getValue(open)!=actual.getValue(open)
+            && wanted.setValue(open,actual.getValue(open))==actual;
+    }
     public static boolean trapdoorRebuild(BlockState wanted,BlockState actual){
         return wanted.getBlock() instanceof TrapDoorBlock && actual.is(wanted.getBlock())
             && (wanted.getValue(TrapDoorBlock.FACING)!=actual.getValue(TrapDoorBlock.FACING)

@@ -81,6 +81,20 @@ public final class GhastBlockMatchTest {
         if(GhastProjectionPlan.requiresRepair(slab.setValue(SlabBlock.TYPE,SlabType.DOUBLE),slab.setValue(SlabBlock.TYPE,SlabType.BOTTOM)))throw new AssertionError("double-slab top-up was treated as material-free repair");
         var cluster=white.defaultBlockState();
         if(GhastProjectionPlan.requiresRepair(cluster.setValue(AbstractCandleBlock.LIT,true),cluster))throw new AssertionError("ignition bypassed fire-charge material requirement");
+        var placedTrap=Blocks.CHERRY_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.FACING,Direction.EAST).setValue(TrapDoorBlock.HALF,Half.TOP);
+        var openTrap=placedTrap.setValue(TrapDoorBlock.OPEN,true);
+        if(!GhastBuildTools.toggleOnly(openTrap,placedTrap) || GhastProjectionPlan.requiresRepair(openTrap,placedTrap))
+            throw new AssertionError("captured correctly oriented closed trapdoor was permitted to be mined instead of clicked");
+        if(GhastPrinter.protocolRejected(openTrap,placedTrap))throw new AssertionError("ordinary trapdoor opening disabled batch protocol printing");
+        if(GhastBuildTools.toggleOnly(openTrap,placedTrap.setValue(TrapDoorBlock.FACING,Direction.WEST))
+                || !GhastProjectionPlan.requiresRepair(openTrap,placedTrap.setValue(TrapDoorBlock.FACING,Direction.WEST)))
+            throw new AssertionError("wrong trapdoor direction escaped guarded reconstruction");
+        if(GhastBuildTools.toggleOnly(openTrap,placedTrap.setValue(TrapDoorBlock.WATERLOGGED,true)))
+            throw new AssertionError("a waterlogged mismatch was treated as an open/close click");
+        var gate=Blocks.CHERRY_FENCE_GATE.defaultBlockState();
+        if(!GhastBuildTools.toggleOnly(gate.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN),gate)
+                || GhastProjectionPlan.requiresRepair(gate.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN),gate))
+            throw new AssertionError("gate opening was allowed to enter the destroy queue");
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }

@@ -10,6 +10,11 @@ public final class GhastMaterialWindow {
     public static int receiptSlots(int empty) {
         return empty<=0 ? 0 : Math.max(1,empty-3);
     }
+    /** Direct deliveries need room for the material palette plus three working slots. */
+    public static int startSlots(int materialKinds){
+        if(materialKinds<0)throw new IllegalArgumentException("工程材料种类无效");
+        return materialKinds==0?27:(int)Math.min(27,3L+materialKinds);
+    }
     /** Box slots are storage only. Every physical receipt still uses the real free inventory slots. */
     public static int emptyBoxesNeeded(long missingStackSlots,int pickupSlots,int boxStorageSlots){
         long excess=Math.max(0,missingStackSlots-Math.max(0,pickupSlots)-Math.max(0,boxStorageSlots));

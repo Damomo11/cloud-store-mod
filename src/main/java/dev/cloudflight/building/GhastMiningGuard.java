@@ -21,6 +21,6 @@ public final class GhastMiningGuard {
         var block=new AABB(target);
         if(ghast.getBoundingBox().inflate(.05).intersects(block) || player.getBoundingBox().move(0,-.06,0).intersects(block))return false;
         var projected=GhastBuilder.projectionWorld();
-        return projected!=null && !GhastProjectionPlan.matches(projected.getBlockState(target),mc.level.getBlockState(target));
+        return projected!=null && GhastProjectionPlan.requiresRepair(projected.getBlockState(target),mc.level.getBlockState(target));
     }
 }
