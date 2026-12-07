@@ -24,11 +24,13 @@ stage=ROOT/'build/releases'/(version+'-universal-'+datetime.now(timezone.utc).st
 history=ROOT/'src/main/resources/assets/flight_console/update-history.json';notes=json.loads(history.read_text())
 if notes[0]['version']!=version:raise RuntimeError('Missing release notes')
 (stage/'notes.txt').write_text(notes[0]['notes']+'\n');shutil.copy2(history,site/'history.json')
+manifest_history=stage/'manifest-history.json'
+manifest_history.write_text(json.dumps(notes[:64],ensure_ascii=False)+'\n')
 for channel in ('universal','26.1.2','26.3'):
  binary=jar if channel=='universal' else ROOT/f'dist/muyu-hub-0.10.0-compat+mc{channel}.jar'
  published_name=jar.name if channel=='universal' else binary.name
  shutil.copy2(binary,site/published_name)
- channel_history=history;channel_notes=stage/'notes.txt'
+ channel_history=manifest_history;channel_notes=stage/'notes.txt'
  if channel!='universal':
   import zipfile
   with zipfile.ZipFile(binary) as z:bridge_history=json.loads(z.read('assets/flight_console/update-history.json'))
