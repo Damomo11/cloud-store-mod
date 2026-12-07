@@ -74,6 +74,10 @@ public final class GhastProjectionPlan {
         }
         return new net.minecraft.world.phys.AABB(minX,minY,minZ,maxX+1,maxY+1,maxZ+1);
     }
+    public net.minecraft.world.phys.AABB approachBox(double reach){
+        return GhastRepairRoute.obstacleBounds(enclosingBox(),others.stream().map(b->new net.minecraft.world.phys.AABB(
+            b.min.getX(),b.min.getY(),b.min.getZ(),b.max.getX()+1,b.max.getY()+1,b.max.getZ()+1)).toList(),reach);
+    }
 
     private String signature() {
         return signature(placement);

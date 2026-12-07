@@ -502,6 +502,7 @@ public final class GhastBuilder {
                             if(age>200)throw new IllegalStateException("补货前乐魂未能停稳");
                             return;
                         }
+                        if(!MC.level.noCollision(MC.player,flight.riderSpace(ghast)))throw new IllegalStateException("乐魂背顶头顶空间不足，无法安全下鞍，请先移至开阔位置");
                         flight.dismount();return;
                     }
                     flight.release();
@@ -817,7 +818,7 @@ public final class GhastBuilder {
         double higherRadius=Math.sqrt(Math.max(0,reach*reach-higherVertical*higherVertical))-.65;
         double descent=Math.min(0,workY-ghast.getY());
         boolean descentFree=MC.level.noCollision(ghast,ghast.getBoundingBox().expandTowards(0,descent,0).inflate(.04))
-            && MC.level.noCollision(MC.player,MC.player.getBoundingBox().expandTowards(0,descent,0).inflate(.03));
+            && MC.level.noCollision(MC.player,flight.riderSpace(ghast).expandTowards(0,descent,0).inflate(.03));
         if(ghast.getY()>workY && higherRadius>=.5 && !descentFree) {
             workY=ghast.getY();
             recordLocal("repair_height_retained",Map.of("layer",layer,"mountY",workY,"radius",higherRadius));
@@ -866,7 +867,7 @@ public final class GhastBuilder {
             Vec3 dest=new Vec3(point.x(),workY,point.z());
             clearanceRaises=0;
             var ghast=mount();
-            if(!flight.clearPath(ghast,dest,dest) || dest.y<ghast.getY()-1 && !flight.clearPath(ghast,ghast.position(),dest)) {
+            if(!flight.clearPath(ghast,dest,dest) || !flight.clearPath(ghast,ghast.position(),dest)) {
                 repairTarget=current.entrySet().stream().filter(e->placeable(e.getKey(),e.getValue()) && hasWorkMaterial(e,loose))
                     .min(Comparator.comparingDouble(e->Vec3.atCenterOf(e.getKey()).distanceToSqr(dest))).orElseThrow().getKey();
                 repairSearch=null;printer.pause();flight.coast();resumeCruise=false;cruiseGoal=null;
@@ -905,7 +906,7 @@ public final class GhastBuilder {
             return true;
         }
         var target=Vec3.atCenterOf(repairTarget);var eyeOffset=MC.player.getEyePosition().subtract(ghast.position());
-        if(repairSearch==null)repairSearch=new GhastRepairRoute.Search(ghast.position(),target,eyeOffset,plan.enclosingBox(),MC.player.blockInteractionRange()-.4);
+        if(repairSearch==null)repairSearch=new GhastRepairRoute.Search(ghast.position(),target,eyeOffset,plan.approachBox(MC.player.blockInteractionRange()),MC.player.blockInteractionRange()-.4);
         repairSearch.tick((from,to)->flight.clearPath(ghast,from,to),stand->{
             var actual=MC.level.getBlockState(repairTarget);boolean empty=actual.isAir() || actual.canBeReplaced();
             var aims=new ArrayList<Vec3>();
@@ -1029,7 +1030,7 @@ public final class GhastBuilder {
         }
     }
     private boolean raiseForPlacement(GhastEquipment equipment) {
-        var ghast=mount();var body=ghast.getBoundingBox().inflate(.05);var rider=MC.player.getBoundingBox().inflate(.03);
+        var ghast=mount();var body=ghast.getBoundingBox().inflate(.05);var rider=flight.riderSpace(ghast).inflate(.03);
         var blocked=new ArrayList<BlockPos>();
         var min=BlockPos.containing(Math.min(body.minX,rider.minX),layer,Math.min(body.minZ,rider.minZ));
         var max=BlockPos.containing(Math.max(body.maxX,rider.maxX),layer,Math.max(body.maxZ,rider.maxZ));

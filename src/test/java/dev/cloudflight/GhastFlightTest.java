@@ -3,6 +3,7 @@ package dev.cloudflight;
 import dev.cloudflight.building.GhastFlight;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 
 /** Drives the production controller against the measured vanilla drag and riding acceleration. */
 public final class GhastFlightTest {
@@ -13,6 +14,15 @@ public final class GhastFlightTest {
         return new Vec3(localX*Math.cos(angle)-localZ*Math.sin(angle),0,localZ*Math.cos(angle)+localX*Math.sin(angle)).scale(.0310907);
     }
     public static void main(String[] args) {
+        var mount=new AABB(-.7,0,-.7,.7,1.4,.7);
+        var driver=new AABB(.218,.8,-.009,.818,2.6,.591);
+        var headSpace=GhastFlight.riderSpace(driver,mount);
+        var ceiling=new AABB(-.4,2.8,-.4,.4,3.2,.4);
+        check(!driver.intersects(ceiling)&&headSpace.intersects(ceiling),"driver-only clearance accepted a ceiling that suffocates a standing dismounted rider");
+        check(headSpace.minX<=driver.minX&&headSpace.maxX>=driver.maxX&&headSpace.minY<=driver.minY&&headSpace.maxY>=3.2,
+            "safe clearance omitted the current riding seat or the higher back stance");
+        var crouched=new AABB(-.3,1.4,-.3,.3,2.9,.3);
+        check(GhastFlight.riderSpace(crouched,mount).maxY>=3.2,"temporary crouching allowed a passage with no standing headroom");
         check(!GhastFlight.printHeight(84.68,85.8),"printer must remain gated while rising through the new layer");
         check(GhastFlight.printHeight(85.75,85.8),"printing should resume as the safe work plane is reached, before full-stop arrival");
         check(GhastFlight.printHeight(92.159737176,92.3),"a route arrival14cm below the work plane must not circle forever outside the print gate");

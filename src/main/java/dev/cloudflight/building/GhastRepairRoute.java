@@ -8,6 +8,12 @@ import net.minecraft.world.phys.*;
 public final class GhastRepairRoute {
     private record Proposal(List<Vec3> points,double distance) {}
     private GhastRepairRoute() {}
+    public static AABB obstacleBounds(AABB selected,Collection<AABB> nearby,double reach){
+        if(!Double.isFinite(reach)||reach<=0)throw new IllegalArgumentException("无效的补修距离");
+        var result=selected;var context=selected.inflate(reach);
+        for(var box:nearby)if(context.intersects(box))result=result.minmax(box);
+        return result;
+    }
     public static final class Search {
         private final Vec3 from;
         private final List<Proposal> proposals=new ArrayList<>();
@@ -25,8 +31,14 @@ public final class GhastRepairRoute {
                 if(stand.add(eyeOffset).distanceTo(target)>reach)continue;
                 add(List.of(stand));
                 for(var exit:List.of(new Vec3(building.minX-2,stand.y,stand.z),new Vec3(building.maxX+2,stand.y,stand.z),
-                        new Vec3(stand.x,stand.y,building.minZ-2),new Vec3(stand.x,stand.y,building.maxZ+2)))
+                        new Vec3(stand.x,stand.y,building.minZ-2),new Vec3(stand.x,stand.y,building.maxZ+2))){
                     add(List.of(above,new Vec3(exit.x,top,exit.z),exit,stand));
+                    // An existing ceiling can block ascent. Leave at the current height,
+                    // descend outside the whole nearby structure, then approach the work.
+                    var outside=exit.x<building.minX || exit.x>building.maxX
+                        ?new Vec3(exit.x,from.y,from.z):new Vec3(from.x,from.y,exit.z);
+                    add(List.of(outside,new Vec3(outside.x,stand.y,outside.z),exit,stand));
+                }
             }
             proposals.sort(Comparator.comparingDouble(Proposal::distance));
         }

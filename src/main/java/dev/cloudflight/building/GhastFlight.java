@@ -53,12 +53,20 @@ public final class GhastFlight {
         var previous=goal;boolean following=routeStart!=null;
         release();waypoint(routeSteps.removeFirst());if(following)routeStart=previous;return true;
     }
+    /** Printing and delivery can dismount the rider onto the higher back of the ghast. */
+    public static AABB riderSpace(AABB rider,AABB mount){
+        double half=Math.max(rider.getXsize(),rider.getZsize())*.5,height=Math.max(1.8,rider.getYsize());
+        var center=mount.getCenter();
+        var standing=new AABB(rider.minX,rider.minY,rider.minZ,rider.maxX,rider.minY+height,rider.maxZ);
+        return standing.minmax(new AABB(center.x-half,mount.maxY,center.z-half,center.x+half,mount.maxY+height,center.z+half));
+    }
+    public AABB riderSpace(HappyGhast mount){return riderSpace(mc.player.getBoundingBox(),mount.getBoundingBox());}
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
         boolean stationary=delta.lengthSqr()<1e-12;
         // A supporting floor must not become an obstruction merely through vertical inflation.
         var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
-        var rider=mc.player.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
+        var rider=riderSpace(mount).move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
         return mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(body.minX,body.minY,body.minZ),net.minecraft.core.BlockPos.containing(body.maxX,body.maxY,body.maxZ))
             && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
     }
@@ -131,16 +139,16 @@ public final class GhastFlight {
         AABB next=mount.getBoundingBox().move(step).inflate(.06,0,.06);
         if(!mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(next.minX,next.minY,next.minZ),net.minecraft.core.BlockPos.containing(next.maxX,next.maxY,next.maxZ)))
             {release();return false;}
-        var riderNext=mc.player.getBoundingBox().move(step).inflate(.04,0,.04);
+        var rider=riderSpace(mount);var riderNext=rider.move(step).inflate(.04,0,.04);
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
             release();
             // Clear a blocked horizontal passage by moving above the nearby roof, then re-approach.
             if(Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
                 var up=mount.getBoundingBox().move(0,.8,0).inflate(.06,0,.06);
-                var riderUp=mc.player.getBoundingBox().move(0,.8,0).inflate(.04,0,.04);
+                var riderUp=rider.move(0,.8,0).inflate(.04,0,.04);
                 if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)
                         && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
-                        && mc.level.noCollision(mc.player,mc.player.getBoundingBox().expandTowards(0,.8,0))){
+                        && mc.level.noCollision(mc.player,rider.expandTowards(0,.8,0))){
                     clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
                     GhastBuilder.record("flight_detour",Map.of("goal",goal.toString(),"clearanceY",clearanceY,"position",pos.toString()));
                     return false;
