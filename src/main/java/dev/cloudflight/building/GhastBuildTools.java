@@ -29,4 +29,8 @@ public final class GhastBuildTools {
                 || wanted.getValue(DoorBlock.HINGE)!=actual.getValue(DoorBlock.HINGE)
                 || wanted.getValue(DoorBlock.HALF)!=actual.getValue(DoorBlock.HALF));
     }
+    public static boolean fenceGateRebuild(BlockState wanted,BlockState actual){
+        return wanted.getBlock() instanceof FenceGateBlock && actual.is(wanted.getBlock())
+            && wanted.getValue(FenceGateBlock.FACING).getAxis()!=actual.getValue(FenceGateBlock.FACING).getAxis();
+    }
 }

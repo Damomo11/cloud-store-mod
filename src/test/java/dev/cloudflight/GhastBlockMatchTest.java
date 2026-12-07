@@ -95,6 +95,18 @@ public final class GhastBlockMatchTest {
         if(!GhastBuildTools.toggleOnly(gate.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN),gate)
                 || GhastProjectionPlan.requiresRepair(gate.cycle(net.minecraft.world.level.block.FenceGateBlock.OPEN),gate))
             throw new AssertionError("gate opening was allowed to enter the destroy queue");
+        for(var wantedFacing:Direction.Plane.HORIZONTAL)for(var actualFacing:Direction.Plane.HORIZONTAL){
+            var wanted=gate.setValue(net.minecraft.world.level.block.FenceGateBlock.FACING,wantedFacing);
+            var actual=gate.setValue(net.minecraft.world.level.block.FenceGateBlock.FACING,actualFacing);
+            boolean perpendicular=wantedFacing!=actualFacing && wantedFacing.getOpposite()!=actualFacing;
+            for(boolean open:new boolean[]{false,true})for(boolean inWall:new boolean[]{false,true})
+                if(GhastBuildTools.fenceGateRebuild(wanted,actual.setValue(net.minecraft.world.level.block.FenceGateBlock.OPEN,open)
+                        .setValue(net.minecraft.world.level.block.FenceGateBlock.IN_WALL,inWall))!=perpendicular)
+                    throw new AssertionError("gate repair must rebuild perpendicular axes and preserve native opening/reversing and derived wall state");
+        }
+        if(GhastBuildTools.fenceGateRebuild(gate,Blocks.STONE.defaultBlockState())
+                || GhastBuildTools.fenceGateRebuild(Blocks.STONE.defaultBlockState(),gate))
+            throw new AssertionError("gate repair classified an unrelated block");
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }
