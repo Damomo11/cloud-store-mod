@@ -50,6 +50,20 @@ public final class BuildInventorySpaceTest {
         other.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(otherTag));
         if((boolean)sameBox.invoke(null,tagged,other) || (boolean)sameBox.invoke(null,tagged,box(List.of())))
             throw new AssertionError("a different or missing portable box identity was accepted");
+        var sourceSlot=GhastInventory.class.getDeclaredMethod("sourceBoxSlot",ItemStack.class,int.class,List.class);sourceSlot.setAccessible(true);
+        var slots=new ArrayList<ItemStack>(Collections.nCopies(36,ItemStack.EMPTY));
+        slots.set(9,packed);
+        if((int)sourceSlot.invoke(null,tagged,3,slots)!=9)throw new AssertionError("server-relocated source box must be found by its unchanged portable identity");
+        slots.set(10,packed.copy());
+        if((int)sourceSlot.invoke(null,tagged,3,slots)!=-1)throw new AssertionError("duplicate portable identity must not authorize a source relocation");
+        slots.set(10,ItemStack.EMPTY);slots.set(9,other);
+        if((int)sourceSlot.invoke(null,tagged,3,slots)!=-1)throw new AssertionError("a different portable box must not replace the source");
+        slots.set(9,packed);slots.set(3,new ItemStack(Items.APPLE));
+        if((int)sourceSlot.invoke(null,tagged,3,slots)!=-1)throw new AssertionError("an unexpectedly occupied original slot must stop relocation");
+        slots.set(3,ItemStack.EMPTY);
+        if((int)sourceSlot.invoke(null,box(List.of()),3,slots)!=-1)throw new AssertionError("a source without a known portable identity cannot follow another box");
+        slots.set(3,packed);
+        if((int)sourceSlot.invoke(null,tagged,3,slots)!=3)throw new AssertionError("a source that remains in its original slot must still be accepted");
         data.putString("private","keep");
         tagged.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(data));
         if((boolean)storage.invoke(null,tagged,materials))throw new AssertionError("unknown custom box should remain untouched");

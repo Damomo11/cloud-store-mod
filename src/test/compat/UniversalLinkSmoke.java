@@ -53,6 +53,28 @@ public final class UniversalLinkSmoke {
    if(Arrays.stream(input.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightConsole$build")))throw new AssertionError("Building input lock missing: "+name);
   }
   boolean printerSupported=(boolean)Class.forName("dev.cloudflight.compat.PrinterCapabilities",true,loader).getMethod("supported").invoke(null);
+  if(!printerSupported && (game.equals("26.1.2") || game.equals("26.3"))) {
+   var controls=Class.forName("dev.cloudflight.building.BuildInput",true,loader);
+   var background=controls.getDeclaredField("background");background.setAccessible(true);boolean previous=background.getBoolean(null);
+   try {
+    background.setBoolean(null,true);
+    if((boolean)controls.getMethod("background").invoke(null))throw new AssertionError("Inactive background launch still captures manual mouse input: "+game);
+   } finally {background.setBoolean(null,previous);}
+  }
+  if(game.equals("26.3")) {
+   var window=nativeClass.apply("com.mojang.blaze3d.platform.Window");
+   var flagsMethod=Arrays.stream(window.getDeclaredMethods()).filter(m->m.getName().contains("flightConsole$backgroundFlags")).findFirst().orElseThrow();flagsMethod.setAccessible(true);
+   var unsafe=Class.forName("sun.misc.Unsafe");var field=unsafe.getDeclaredField("theUnsafe");field.setAccessible(true);
+   Object receiver=unsafe.getMethod("allocateInstance",Class.class).invoke(field.get(null),window);
+   var sdl=Class.forName("org.lwjgl.sdl.SDLVideo",true,loader);String previous=System.getProperty("flight_console.backgroundLaunch");
+   try {
+    System.setProperty("flight_console.backgroundLaunch","true");long flags=(long)flagsMethod.invoke(receiver,0L);
+    if((flags&sdl.getField("SDL_WINDOW_NOT_FOCUSABLE").getLong(null))!=0)throw new AssertionError("Background launch created a window that cannot accept manual input");
+    if((flags&sdl.getField("SDL_WINDOW_MINIMIZED").getLong(null))==0)throw new AssertionError("Background launch must still start minimized");
+    System.clearProperty("flight_console.backgroundLaunch");
+    if((long)flagsMethod.invoke(receiver,123L)!=123L)throw new AssertionError("Normal launch changed the original window flags");
+   } finally {if(previous==null)System.clearProperty("flight_console.backgroundLaunch");else System.setProperty("flight_console.backgroundLaunch",previous);}
+  }
   if(fabric.isModLoaded("litematica-printer") && !game.startsWith("1.") && !game.equals("26.2")) {
    if(!printerSupported)throw new AssertionError("Verified printer was disabled: "+game);
    Class<?> handler=Class.forName("me.aleksilassila.litematica.printer.handler.handlers.PrintHandler",false,loader);

@@ -27,13 +27,13 @@ public final class BuildInput {
         backgroundKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_background",MinecraftCompat.keyboard(),InputConstants.KEY_F9,category));
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             boolean active=locked();
-            if(active || background){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;}
+            if(active){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;}
             else if(savedFocusPause!=null){mc.options.pauseOnLostFocus=savedFocusPause;savedFocusPause=null;}
             if(active && !wasLocked){
                 KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel(),"background",backgroundLabel()));
                 GhastBuilder.report(background?"后台建造中，鼠标已释放。返回游戏后按 "+backgroundLabel()+" 恢复鼠标控制，Esc 暂停。":"按 "+backgroundLabel()+" 释放鼠标，切换到其他应用后继续后台建造；Esc 暂停，"+resumeLabel()+" 恢复。");
             }
-            if(background && mc.mouseHandler.isMouseGrabbed())mc.mouseHandler.releaseMouse();
+            if(background() && mc.mouseHandler.isMouseGrabbed())mc.mouseHandler.releaseMouse();
             if(active && !background && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.getWindow().isIconified() && !mc.mouseHandler.isMouseGrabbed()) {
                 mc.mouseHandler.grabMouse();KeyMapping.releaseAll();
             }
@@ -47,7 +47,7 @@ public final class BuildInput {
     public static boolean locked(){return dev.cloudflight.compat.PrinterCapabilities.supported() && Minecraft.getInstance().player!=null && GhastBuilder.active();}
     public static KeyMapping resumeKey(){return resumeKey;}
     public static String resumeLabel(){return resumeKey==null?"F7":resumeKey.getTranslatedKeyMessage().getString();}
-    public static boolean background(){return background;}
+    public static boolean background(){return background && locked();}
     public static String backgroundLabel(){return backgroundKey==null?"F9":backgroundKey.getTranslatedKeyMessage().getString();}
     private static void toggleBackground(){
         background=!background;var mc=Minecraft.getInstance();

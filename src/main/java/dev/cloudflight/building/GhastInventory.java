@@ -109,6 +109,18 @@ public final class GhastInventory {
         if(!before.has(DataComponents.CUSTOM_DATA) && hasPortableIdOnly(after))after.remove(DataComponents.CUSTOM_DATA);
         return ItemStack.isSameItemSameComponents(before,after);
     }
+    static int sourceBoxSlot(ItemStack source,int original,List<ItemStack> slots) {
+        if(sameSourceBox(source,slots.get(original)))return original;
+        // TSL can return a hotbar box to a free backpack slot on close. Follow
+        // only one box with the already-known identity, after its old slot clears.
+        if(!slots.get(original).isEmpty() || !hasPortableIdOnly(source))return -1;
+        int found=-1;
+        for(int i=0;i<slots.size();i++)if(sameSourceBox(source,slots.get(i))){
+            if(found>=0)return -1;
+            found=i;
+        }
+        return found;
+    }
     public static int storageSlots(Set<Item> materials){
         int free=0;var player=Minecraft.getInstance().player;if(player==null)return 0;
         for(int i=0;i<36;i++){
@@ -185,7 +197,9 @@ public final class GhastInventory {
         age++;
         if(wait>0){wait--;return;}
         if(phase.equals("packConfirm") || phase.equals("takeConfirm")) {
-            var actual=mc.player.getInventory().getItem(box);
+            var slots=new ArrayList<ItemStack>();for(int i=0;i<36;i++)slots.add(mc.player.getInventory().getItem(i));
+            int confirmedBox=sourceBoxSlot(source,box,slots);
+            var actual=confirmedBox<0?ItemStack.EMPTY:slots.get(confirmedBox);
             var contents=actual.get(DataComponents.CONTAINER);
             long actualInside=contents==null?0:contents.nonEmptyItemCopyStream()
                 .filter(s->ItemStack.isSameItemSameComponents(s,wanted.getDefaultInstance())).mapToLong(ItemStack::getCount).sum();
@@ -196,6 +210,7 @@ public final class GhastInventory {
             boolean balanced=packing ? packBatch.matchesTransfer(loose,actualInside-insideAtOpen,emptyCursor)
                 : emptyCursor && transferBalanced(false,lastCount,loose,insideAtOpen,actualInside,targetLoose);
             if(balanced && mc.player.containerMenu==mc.player.inventoryMenu && sameSourceBox(source,actual)) {
+                if(confirmedBox!=box){GhastBuilder.record("box_source_relocated",Map.of("from",box,"to",confirmedBox,"item",wanted.toString()));box=confirmedBox;}
                 GhastBuilder.record(packing?"box_packed":"box_transfer_confirmed",Map.of(
                     "item",wanted.toString(),"moved",moved,"boxSlot",box,"sourceBefore",insideAtOpen,"sourceAfter",actualInside,"looseAfter",loose));
                 if(packing)GhastBuilder.record("box_pack_batch_v1",Map.of("item",BuiltInRegistries.ITEM.getKey(wanted).toString(),"amount",moved,"count",packBatch.stacks(),"elapsedMs",Math.max(0,System.currentTimeMillis()-packStarted)));
