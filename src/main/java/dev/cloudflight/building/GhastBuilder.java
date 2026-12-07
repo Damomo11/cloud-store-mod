@@ -719,7 +719,8 @@ public final class GhastBuilder {
             "count",1,"remaining",missing,"itemTypes",supplyWindow.size(),"outcome",reconciling?"original_reconciled":missing==0?"window_ready":"capacity_reached");
         recordLocal("supply_materials_ready_v1",cycle);
         supplyWindow=Map.of();
-        if(reconciling&&!printAfterSupply){reconciling=false;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料");}
+        // Recovered orders retain their delivery anchor, but not the old route or work height.
+        if(reconciling){reconciling=false;printAfterSupply=false;supplyPosition=null;plan=new GhastProjectionPlan();transition("scan","原单已结清，重新核对全局材料与施工路线");}
         else{reconciling=false;supplyCycle=cycle;transition("arm","本批散装用料已核对，回到驾驶位施工");}
     }
     private Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks) {
