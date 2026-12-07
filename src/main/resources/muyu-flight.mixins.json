@@ -12,6 +12,7 @@
     "NativePrinterCameraMixin",
     "NativePrinterProtocolMixin",
     "NativePrinterTrapdoorMixin",
+    "NativePrinterMaterialMixin",
     "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",
     "BackgroundWindowMixin",

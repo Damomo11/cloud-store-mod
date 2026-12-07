@@ -917,8 +917,7 @@ public final class GhastBuilder {
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
         var loose=GhastInventory.counts(false);
         var ready=local.stream().filter(e->hasWorkMaterial(e,loose)).toList();
-        if(ready.isEmpty() && !local.isEmpty()){
-            if(hasLayerMaterial(loose)){nextStop();return;}
+        if(ready.isEmpty() && !hasLayerMaterial(loose)){
             settle("supply","本批用料已用完，从云仓批量补充后续材料");return;
         }
         for(var e:ready){
@@ -929,8 +928,8 @@ public final class GhastBuilder {
             }
             if(nativePlacement(e.getKey(),e.getValue())){settle("print","停稳后按打印器原生方式放置");return;}
         }
-        if(local.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;
-        if(!local.isEmpty() && ticks-Math.max(lastProgress,localVisibleSince)>40) {
+        if(ready.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;
+        if(!ready.isEmpty() && ticks-Math.max(lastProgress,localVisibleSince)>40) {
             if(++continuousFailures>3) {
                 for(var e:ready)deferPlacement(e.getKey(),"当前范围多次放置未确认");
                 printer.pause();flight.coast();transition("choose","跳过暂未确认的方块，继续施工");return;
@@ -938,8 +937,8 @@ public final class GhastBuilder {
             settle("print","放置未获确认，停稳重试");return;
         }
         var future=eye.add(mount().getDeltaMovement().scale(10));
-        boolean edgeBacklog=local.stream().anyMatch(e->future.distanceToSqr(Vec3.atCenterOf(e.getKey()))>(reach-.15)*(reach-.15));
-        double speed=edgeBacklog?0:Math.min(.34,Math.max(.06,routeRadius*4/Math.max(1,local.size())));
+        boolean edgeBacklog=ready.stream().anyMatch(e->future.distanceToSqr(Vec3.atCenterOf(e.getKey()))>(reach-.15)*(reach-.15));
+        double speed=edgeBacklog?0:Math.min(.34,Math.max(.06,routeRadius*4/Math.max(1,ready.size())));
         if(flight.glide(mount(),speed))nextStop();
     }
     private void print(GhastEquipment equipment) {
