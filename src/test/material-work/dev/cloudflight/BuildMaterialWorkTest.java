@@ -8,6 +8,7 @@ public final class BuildMaterialWorkTest {
     static BuildMaterialWork start()throws Exception {
         file=Files.createTempDirectory("material-work").resolve("projects.json");BuildProjects.store=new BuildProjectData(file);BuildProjects.project=BuildProjects.store.create("Fixture","a".repeat(24)+"/11111111-1111-4111-8111-111111111111","minecraft:overworld","fixture",json("{}"),"a".repeat(64),"");
         var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.submitted.clear();cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
+        cloud.meFailures=cloud.planFailures=0;cloud.readError="云仓连接失败：request timed out";
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
     }
     static void steps(BuildMaterialWork work,int n){for(int i=0;i<n;i++)work.tick();}
@@ -19,6 +20,20 @@ public final class BuildMaterialWorkTest {
         var shortage=start();steps(shortage,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(4);steps(shortage,5);check(shortage.done()&&cloud.commands==1&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"confirmed completion with later shortage must stop without blind retry");
         var failure=start();steps(failure,2);cloud.complete("仓库内原料不足，无法合成");steps(failure,4);check(failure.done()&&cloud.commands==1&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"definite rejection must resolve intent and stop");
         var http=start();cloud.failQuote=true;steps(http,4);check(http.done()&&cloud.commands==0&&BuildProjects.store.action(BuildProjects.project.id()).isEmpty(),"failed preview must not dispatch");
+        var retryMe=start();steps(retryMe,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.meFailures=1;
+        var end=BuildMaterialWork.class.getDeclaredField("deadline");end.setAccessible(true);end.setLong(retryMe,System.currentTimeMillis()+1000);
+        retryMe.tick();check(!retryMe.done()&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"a transient post-craft status read stopped the queue or discarded its original intent");
+        check(end.getLong(retryMe)>System.currentTimeMillis()+290000,"successful craft receipt did not leave a separate bounded stock-verification window");
+        var poll=BuildMaterialWork.class.getDeclaredField("nextPoll");poll.setAccessible(true);check(poll.getLong(retryMe)>System.currentTimeMillis(),"transient read retry has no backoff");
+        cloud.meFailures=1;retryMe.tick();check(cloud.meFailures==1,"backoff allowed an immediate repeated HTTP call");cloud.meFailures=0;poll.setLong(retryMe,0);steps(retryMe,3);
+        check(retryMe.done()&&cloud.commands==1&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"retried status read failed to close exactly one original craft");
+        var retryPlan=start();steps(retryPlan,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.planFailures=1;steps(retryPlan,2);
+        check(!retryPlan.done()&&cloud.commands==1,"transient stock verification replayed the mutation or stopped immediately");poll.setLong(retryPlan,0);retryPlan.tick();check(retryPlan.done()&&cloud.commands==1,"stock read retry did not reconcile the existing command");
+        var exhausted=start();steps(exhausted,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.meFailures=4;
+        for(int i=0;i<4;i++){poll.setLong(exhausted,0);exhausted.tick();}
+        check(exhausted.done()&&cloud.commands==1&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"exhausted read retries lost the original order or repeated crafting");
+        var forbidden=start();steps(forbidden,2);cloud.complete("合成完成：石头 ×8");cloud.meFailures=1;cloud.readError="HTTP 403 forbidden";forbidden.tick();check(forbidden.done()&&cloud.commands==1,"permission failure was retried as a network interruption");
+        var boundedReceipt=start();steps(boundedReceipt,2);cloud.active=true;cloud.complete("合成完成：石头 ×8");boundedReceipt.tick();end.setLong(boundedReceipt,0);boundedReceipt.tick();check(boundedReceipt.done()&&cloud.commands==1,"the same success receipt renewed verification indefinitely");
         start();GhastInventory.have=Map.of("minecraft:stone",1L);cloud.quote=quote(7);cloud.quote.getAsJsonArray("requests").get(0).getAsJsonObject().addProperty("amount",7);cloud.quote.getAsJsonArray("allocated").get(0).getAsJsonObject().addProperty("amount",0);
         var updatedBeforeStart=new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");steps(updatedBeforeStart,2);check(cloud.commands==1&&cloud.craftedAmount==7,"current inventory before queue creation was rejected or overcrafted");
         var lateInventory=start();cloud.changeDuringQuote=true;steps(lateInventory,4);check(lateInventory.done()&&cloud.commands==0,"late inventory changes must invalidate the command quantity");

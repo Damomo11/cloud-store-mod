@@ -3,11 +3,14 @@ import com.google.gson.*;import java.util.function.Consumer;import dev.cloudflig
 public final class HubWarehouse {
     public boolean logged=true,active,failQuote,changeDuringQuote,busyFlag;public int commands;public long craftedAmount;public long receipt;public String pending="",reply="",craftedItem="",receiptAt="";public JsonObject quote;
     public final java.util.List<String> submitted=new java.util.ArrayList<>();
+    public int meFailures,planFailures;public String readError="云仓连接失败：request timed out";
     public String owner(){return "owner-a";}public String defaultOwner(){return owner();}public String selfName(){return "Fixture";}
     public boolean loggedIn(){return logged;}public boolean busy(){return busyFlag;}public String craftPending(){return pending;}
     public long craftReceiptSequence(){return receipt;}public String lastCraftReceipt(){return reply;}public void buildingStopped(){}
     public HubCraftReply.Notice lastCraftNotice(){return new HubCraftReply.Notice(receipt,receiptAt,craftedItem,owner(),HubCraftReply.kind(reply),reply);}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
+        if(route.equals("/api/me")&&meFailures>0){meFailures--;failure.accept(readError);return;}
+        if(route.equals("/api/action/withdraw/plan")&&planFailures>0){planFailures--;failure.accept(readError);return;}
         if(route.equals("/api/me")){var result=new JsonObject();result.add("active",active?new JsonObject():JsonNull.INSTANCE);success.accept(result);}
         else if(failQuote)failure.accept("fixture timeout");else {if(changeDuringQuote)GhastInventory.have=java.util.Map.of("minecraft:stone",1L);success.accept(quote.deepCopy());}
     }

@@ -15,6 +15,7 @@ public final class BuildMaterialWork {
     private Map<String,Long> plannedInputs=Map.of(),missingBefore=Map.of();
     private boolean done,requested,stopRequested;
     private long nextPoll,deadline,receiptSequence,observedReceipt;
+    private int readRetries;
     private String status="正在重新核对材料",stage="me",item="";
     private JsonObject intent;
     private JsonElement serverTask=JsonNull.INSTANCE;
@@ -40,7 +41,7 @@ public final class BuildMaterialWork {
                     intent=BuildProjects.data().action(project.id()).get("pending").getAsBoolean()?BuildProjects.data().action(project.id()):null;
                     end("机器人合成异常 · "+notice.message()+" · "+HubCraftReply.advice(notice.kind()));return;
                 }
-                if(notice.kind()==HubCraftReply.Kind.SUCCESS)stage="me";
+                if(notice.kind()==HubCraftReply.Kind.SUCCESS){stage="me";deadline=now+300000;}
             }
             if(now>deadline)throw new IllegalStateException("五分钟内未能确认任务结果");
             if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
@@ -52,19 +53,29 @@ public final class BuildMaterialWork {
             if(stage.equals("me")){
                 requested=true;
                 cloud.buildingRequest("/api/me",null,result->{
-                    requested=false;if(done)return;
+                    requested=false;if(done)return;readRetries=0;
                     try{serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;
                         if(!serverTask.isJsonNull()){status="等待云仓当前任务结束";nextPoll=System.currentTimeMillis()+5000;return;}
                         stage="quote";
                     }catch(Exception e){fail(e);}
-                },reason->{requested=false;fail(new IllegalStateException(reason));});return;
+                },reason->{requested=false;readFailed(reason);});return;
             }
             if(stage.equals("quote")){
                 var body=request(demand,baseline,cloud);if(body.getAsJsonArray("items").isEmpty()){end("随身材料已覆盖需求，无需合成");return;}
                 requested=true;
-                cloud.buildingRequest("/api/action/withdraw/plan",body,result->{requested=false;if(done)return;try{quoted(result,cloud);}catch(Exception e){fail(e);}},reason->{requested=false;fail(new IllegalStateException(reason));});
+                cloud.buildingRequest("/api/action/withdraw/plan",body,result->{requested=false;if(done)return;readRetries=0;try{quoted(result,cloud);}catch(Exception e){fail(e);}},reason->{requested=false;readFailed(reason);});
             }
         }catch(Exception e){fail(e);}
+    }
+    private void readFailed(String reason){
+        if(done)return;
+        boolean temporary=reason.startsWith("云仓连接失败：")||reason.contains("请求超时")||reason.contains("request timed out");
+        if(temporary&&readRetries<3){
+            long delay=5000L<<readRetries;readRetries++;nextPoll=System.currentTimeMillis()+delay;
+            status="云仓查询暂时失败，"+(delay/1000)+" 秒后继续核对（"+readRetries+"/3）";
+            BuildProjects.log(project,"material_query_retry",reason,Map.of("stage",stage,"retry",readRetries,"delayMs",delay,"pending",intent!=null));return;
+        }
+        fail(new IllegalStateException(reason));
     }
     private void quoted(JsonObject quote,HubWarehouse cloud)throws Exception {
         if(!scope.equals(BuildProjects.scope())||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("查询期间连接或默认仓库变化");

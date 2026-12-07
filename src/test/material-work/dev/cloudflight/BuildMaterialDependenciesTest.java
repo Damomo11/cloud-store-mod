@@ -48,6 +48,14 @@ public final class BuildMaterialDependenciesTest {
         complete(work,Map.of(BLOCK,1610L),Set.of(pillar));complete(work,Map.of(BLOCK,1609L,pillar,1L),Set.of(BLOCK));check(work.done()&&cloud.commands==2,"unrelated stock loss lost its stop guard");
         String ingot="minecraft:iron_ingot",iron="minecraft:iron_block";recipes.put(ingot,recipe(ingot,iron));recipes.put(iron,recipe(iron,ingot));work=start(Map.of(ingot,1L,iron,1L),Set.of(ingot,iron),"");dispatch(work);check(work.done()&&cloud.commands==0&&work.status().contains("互相消耗"),"cyclic craft plans could loop commands");
         work=start(all,all.keySet(),BLOCK);dispatch(work);check(cloud.craftedItem.equals(BLOCK),"single-item action dispatched another material");complete(work,Map.of(BLOCK,1610L),Set.of(SLAB,STAIRS));check(work.done()&&cloud.commands==1,"single-item action continued into a full queue");
+        String wood="minecraft:cherry_planks",bed="minecraft:red_bed";
+        recipes.put(wood,recipe(wood,"minecraft:cherry_log"));recipes.put(bed,recipe(bed,"minecraft:bamboo_planks"));
+        var choices=new JsonArray();choices.add("bamboo_planks");choices.add("cherry_planks");recipes.get(bed).getAsJsonObject("plan").add("possiblePlankInputs",choices);
+        work=start(Map.of(wood,1610L,bed,3L),Set.of(wood,bed),"");cloud.quote=quote(Map.of(wood,1000L),Set.of(wood,bed));
+        check(BuildCraftDependencies.inputs(cloud.quote,bed).getOrDefault(wood,0L)==0,"alternate dependency metadata widened the chosen recipe's loss budget");
+        dispatch(work);check(cloud.craftedItem.equals(bed),"bamboo preview allowed replenishing cherry planks before a bed that can consume them");
+        complete(work,Map.of(wood,991L,bed,3L),Set.of(wood));check(cloud.craftedItem.equals(wood)&&cloud.craftedAmount==619,"legal alternate plank consumption was not included in the final building stock");
+        complete(work,demand,Set.of());check(work.done()&&cloud.commands==2,"alternate plank ordering duplicated a craft or left the final material deficit");
         System.out.println("Passed temple recipe replay: consumers before final blocks, dynamic dependencies, bounded 796-input replenishment, excess/unrelated loss guards, cycle prevention and explicit single-item scope");
     }
     static JsonObject recipe(String target,String input){var r=JsonParser.parseString("{\"status\":\"planned\",\"ownerUuid\":\"owner-a\",\"plan\":{\"inventoryUses\":[],\"craftSteps\":[{\"times\":1,\"inputs\":[{\"names\":[\""+input+"\"],\"count\":1}]}]}}").getAsJsonObject();r.addProperty("itemId",target);return r;}

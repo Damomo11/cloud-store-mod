@@ -13,6 +13,10 @@ public final class BuildCraftDependencies {
             if(!materials.contains(target)||!HubCloudApi.text(row,"status","").equals("planned"))continue;
             var dependencies=uses.computeIfAbsent(target,k->new HashSet<>());
             for(String input:inputs(quote,target).keySet())if(materials.contains(input)&&!input.equals(target))dependencies.add(input);
+            // Recipe alternatives constrain ordering, not the selected recipe's loss budget.
+            if(row.has("plan")&&row.get("plan").isJsonObject())for(var valueName:HubCloudApi.array(row.getAsJsonObject("plan"),"possiblePlankInputs")){
+                String input=id(valueName.getAsString());if(materials.contains(input)&&!input.equals(target))dependencies.add(input);
+            }
         }
     }
     private boolean needs(String consumer,String input,Set<String> seen){

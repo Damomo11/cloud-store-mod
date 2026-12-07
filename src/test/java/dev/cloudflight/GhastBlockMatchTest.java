@@ -54,6 +54,8 @@ public final class GhastBlockMatchTest {
             if(GhastProjectionPlan.matches(lit,unlit))throw new AssertionError("unlit candle was marked complete");
             if(!GhastBuildTools.wantsIgnition(lit) || !GhastBuildTools.ignitionRequired(lit,unlit))
                 throw new AssertionError("correct candle cluster did not request ignition supplies");
+            if(GhastPrinter.protocolRejected(lit,unlit) || GhastPrinter.protocolRejected(lit,unlit.setValue(CandleBlock.CANDLES,1)))
+                throw new AssertionError("ordinary candle stacking or ignition was classified as rejected orientation");
             if(GhastBuildTools.ignitionRequired(lit,lit) || GhastBuildTools.wantsIgnition(unlit))
                 throw new AssertionError("candle requested unnecessary ignition");
             if(GhastBuildTools.ignitionRequired(lit,unlit.setValue(CandleBlock.CANDLES,count%4+1))
@@ -72,6 +74,13 @@ public final class GhastBlockMatchTest {
             for(var actual:new net.minecraft.world.level.block.state.BlockState[]{trap,trap.cycle(TrapDoorBlock.OPEN),trap.cycle(TrapDoorBlock.POWERED),Blocks.AIR.defaultBlockState(),Blocks.STONE.defaultBlockState()})
                 if(GhastBuildTools.trapdoorRebuild(trap,actual))throw new AssertionError("ordinary toggle, redstone or another block requested trapdoor rebuild");
         }
+        var northDoor=Blocks.CHERRY_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.DoorBlock.FACING,net.minecraft.core.Direction.NORTH);
+        if(!dev.cloudflight.building.GhastBuildTools.doorRebuild(northDoor,northDoor.setValue(net.minecraft.world.level.block.DoorBlock.FACING,net.minecraft.core.Direction.WEST)))throw new AssertionError("wrong door facing did not rebuild");
+        if(dev.cloudflight.building.GhastBuildTools.doorRebuild(northDoor,northDoor.setValue(net.minecraft.world.level.block.DoorBlock.OPEN,true)))throw new AssertionError("ordinary door opening unnecessarily rebuilt it");
+        if(!GhastProjectionPlan.requiresRepair(northDoor,northDoor.setValue(net.minecraft.world.level.block.DoorBlock.FACING,Direction.WEST)))throw new AssertionError("wrong door required spare target material before removal");
+        if(GhastProjectionPlan.requiresRepair(slab.setValue(SlabBlock.TYPE,SlabType.DOUBLE),slab.setValue(SlabBlock.TYPE,SlabType.BOTTOM)))throw new AssertionError("double-slab top-up was treated as material-free repair");
+        var cluster=white.defaultBlockState();
+        if(GhastProjectionPlan.requiresRepair(cluster.setValue(AbstractCandleBlock.LIT,true),cluster))throw new AssertionError("ignition bypassed fire-charge material requirement");
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
     }
 }

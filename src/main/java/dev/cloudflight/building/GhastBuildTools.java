@@ -18,4 +18,10 @@ public final class GhastBuildTools {
             && (wanted.getValue(TrapDoorBlock.FACING)!=actual.getValue(TrapDoorBlock.FACING)
                 || wanted.getValue(TrapDoorBlock.HALF)!=actual.getValue(TrapDoorBlock.HALF));
     }
+    public static boolean doorRebuild(BlockState wanted,BlockState actual){
+        return wanted.getBlock() instanceof DoorBlock && actual.is(wanted.getBlock())
+            && (wanted.getValue(DoorBlock.FACING)!=actual.getValue(DoorBlock.FACING)
+                || wanted.getValue(DoorBlock.HINGE)!=actual.getValue(DoorBlock.HINGE)
+                || wanted.getValue(DoorBlock.HALF)!=actual.getValue(DoorBlock.HALF));
+    }
 }

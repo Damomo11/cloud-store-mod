@@ -40,7 +40,7 @@ public final class GhastProjectionPlan {
     private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
     private Iterator<BlockPos> cells = Collections.emptyIterator();
     private int boxIndex = -1, firstY = Integer.MAX_VALUE;
-    private long visited, targetCells, missing, wrongState, unknown, unknownCost;
+    private long visited, targetCells, missing, wrongState, unknown, unknownCost, unsupportedSource;
     private boolean done;
     private String route = "";
     private List<String> batch = List.of();
@@ -171,6 +171,8 @@ public final class GhastProjectionPlan {
     }
 
     private void finish() {
+        unsupportedSource=targets.values().stream().flatMap(row->row.entrySet().stream())
+            .filter(e->!hasSupport(projected,e.getKey(),e.getValue())).count();
         if (!firstTargets.isEmpty()) {
             double reach=Math.max(0,mc.player.blockInteractionRange()-.25);
             // Preview uses a planned 3.5-block eye-to-click height. Flight must recompute from actual pose.
@@ -231,20 +233,40 @@ public final class GhastProjectionPlan {
         : "核算中，已检查 "+visited+" 格"; }
     public String route() { return route; }
     public List<String> batch() { return batch; }
-    public String omissions() { return "待勘测或重叠 "+unknown+" 格  ·  用料待核 "+unknownCost+" 格"; }
+    public String omissions() { return "待勘测或重叠 "+unknown+" 格  ·  用料待核 "+unknownCost+" 格"
+        +(unsupportedSource>0?"  ·  原图缺支撑 "+unsupportedSource+" 格":""); }
     public NavigableMap<Integer,Map<BlockPos,BlockState>> targets() { return Collections.unmodifiableNavigableMap(targets); }
-    /** Keep unsupported targets pending while their support is built on another layer. */
-    public static OptionalInt buildableLayer(NavigableMap<Integer,Map<BlockPos,BlockState>> remaining,int minimum,net.minecraft.world.level.LevelReader world,Set<BlockPos> deferred) {
-        for(var layer:remaining.tailMap(minimum,true).entrySet()) {
+    public static boolean hasSupport(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
+        return wanted.canSurvive(world,pos)
+            && (!(wanted.getBlock() instanceof FallingBlock) || !FallingBlock.isFree(world.getBlockState(pos.below())));
+    }
+    /** Missing-block support rules must not prevent the printer from removing a wrong block. */
+    public static boolean requiresRepair(BlockState wanted,BlockState actual) {
+        return !actual.isAir() && !actual.canBeReplaced() && !matches(wanted,actual)
+            && !(wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
+                && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE)
+            && !GhastBuildTools.ignitionRequired(wanted,actual);
+    }
+    public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
+        return requiresRepair(wanted,world.getBlockState(pos)) || hasSupport(world,pos,wanted);
+    }
+    /** Finish the lowest supported work; a failed placement is not a future support dependency. */
+    public static OptionalInt buildableLayer(NavigableMap<Integer,Map<BlockPos,BlockState>> remaining,int currentLayer,net.minecraft.world.level.LevelReader world,Set<BlockPos> deferred) {
+        for(var layer:remaining.entrySet()) {
+            int failed=0;
             for(var target:layer.getValue().entrySet()) {
-                if(!deferred.contains(target.getKey()) && target.getValue().canSurvive(world,target.getKey()))return OptionalInt.of(layer.getKey());
+                if(!canWork(world,target.getKey(),target.getValue()))continue;
+                if(!deferred.contains(target.getKey()))return OptionalInt.of(layer.getKey());
+                failed++;
             }
+            if(failed>0)throw new IllegalStateException("Y"+layer.getKey()+" 仍有 "+failed+" 格有支撑但放置未确认，已停在 Y"+currentLayer+"，避免继续向上空跑；请查看该层放置诊断");
         }
         return OptionalInt.empty();
     }
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
     public long unknown() { return unknown; }
     public long unknownCost() { return unknownCost; }
+    public long unsupportedSource() { return unsupportedSource; }
     public long totalTargets(){return targetCells;}
     public Set<net.minecraft.world.item.Item> buildItems(){return Collections.unmodifiableSet(buildItems);}
     public fi.dy.masa.litematica.world.WorldSchematic projectedWorld(){return projected;}

@@ -43,13 +43,26 @@ public final class GhastLayerSupportTest {
         check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77,"ordinary work on the lower layer was skipped");
         lights.remove(ordinary);
         actual.putAll(support);
-        check(GhastProjectionPlan.buildableLayer(remaining,78,world,Set.of()).orElseThrow()==78,"available lower-layer work moved the active height backwards");
+        check(GhastProjectionPlan.buildableLayer(remaining,78,world,Set.of()).orElseThrow()==77,"newly supported lower-layer work was left behind while climbing");
         remaining.remove(78);
         check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77 && lights.size()==4,"confirmed upper support did not return the retained lanterns to construction");
-        check(GhastProjectionPlan.buildableLayer(remaining,77,world,lights.keySet()).isEmpty(),"a deferred target was retried on the same layer");
+        try {GhastProjectionPlan.buildableLayer(remaining,77,world,lights.keySet());throw new AssertionError("supported failed work was treated as a support dependency");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains("77"),"blocked layer was not identified");}
+        remaining.put(78,support);
+        try {GhastProjectionPlan.buildableLayer(remaining,77,world,lights.keySet());throw new AssertionError("deferred lower layer allowed construction to climb");}
+        catch(IllegalStateException expected){}
+        remaining.remove(78);
         actual.clear();
         check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).isEmpty() && lights.size()==4,"unsupported targets were discarded while selecting the next layer");
 
+        var anvilPos=new BlockPos(4,77,4);
+        check(!GhastProjectionPlan.hasSupport(world,anvilPos,Blocks.ANVIL.defaultBlockState()),"floating anvil was considered printable");
+        actual.put(anvilPos.below(),Blocks.STONE.defaultBlockState());
+        check(GhastProjectionPlan.hasSupport(world,anvilPos,Blocks.ANVIL.defaultBlockState()),"supported anvil was rejected");
+        var bad=lights.keySet().iterator().next();actual.put(bad,Blocks.STONE.defaultBlockState());
+        check(GhastProjectionPlan.canWork(world,bad,lantern),"missing support prevented removal of a wrong block");
+        check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77,"repair work was skipped for a higher layer");
+        actual.remove(bad);
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);
         var controller=constructor.newInstance();
         @SuppressWarnings("unchecked")var pending=(NavigableMap<Integer,Map<BlockPos,BlockState>>)field(controller,"targets");
@@ -69,6 +82,14 @@ public final class GhastLayerSupportTest {
         advance.invoke(controller,81);
         check(deferred.isEmpty() && !attempts.containsKey(lower) && pending.get(77).containsKey(lower),
             "advancing failed to release a deferred target or discarded its missing-block record");
+        var instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);var previous=instance.get(null);
+        try {
+            instance.set(null,controller);
+            @SuppressWarnings("unchecked")var kinds=(Set<net.minecraft.world.level.block.Block>)field(controller,"nativePlacementBlocks");
+            kinds.add(Blocks.OAK_STAIRS);
+            check(GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.OAK_STAIRS.defaultBlockState()),"a known rejected block repeated protocol placement at another position");
+            check(!GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.STONE.defaultBlockState()),"protocol fallback affected unrelated ordinary blocks");
+        } finally {instance.set(null,previous);}
         System.out.println("Passed captured four hanging lanterns, upper support selection, lower-layer priority and retained completion evidence");
     }
 }
