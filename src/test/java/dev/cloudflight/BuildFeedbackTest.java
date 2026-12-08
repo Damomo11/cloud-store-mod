@@ -5,6 +5,10 @@ import dev.cloudflight.building.BuildFeedback;
 public final class BuildFeedbackTest {
     private static void check(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     public static void main(String[] args){
+        check(BuildFeedback.progress(-1,0).contains("核算"),"incomplete scan showed misleading 100% progress");
+        check(BuildFeedback.progress(1000,744).contains("256/1000")&&BuildFeedback.progress(1000,744).contains("25.6%"),"HUD progress did not include already present and newly confirmed blocks");
+        check(BuildFeedback.progress(1000,0).contains("100.0%")&&BuildFeedback.progress(0,0).contains("100.0%"),"completed or empty projection did not show complete progress");
+        check(BuildFeedback.progress(1000,1001).contains("0/1000")&&BuildFeedback.progress(1000,-1).contains("1000/1000"),"HUD progress exceeded valid bounds during rescan");
         var pause=BuildFeedback.stopped("cruise","沿本层路线连续打印","玩家按 Esc 退出自动搭建",140,false);
         check(pause.advice().manual() && !pause.advice().title().contains("失败"),"manual pause was presented as a failure");
         var lost=BuildFeedback.stopped("supply","等待机器人交货","客户端连接变化",140,true);

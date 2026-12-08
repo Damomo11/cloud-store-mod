@@ -221,7 +221,7 @@ public final class BuildView implements HubView {
         }
         if(next.action()==BuildWorkflow.Action.START||next.action()==BuildWorkflow.Action.RESUME){
             String label=next.action()==BuildWorkflow.Action.START?"开始自动建造":"继续自动建造";
-            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面","随时按 Esc 暂停 · 按 "+BuildInput.backgroundLabel()+" 切后台运行",
+            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面","运行时鼠标自由 · Esc 暂停 · "+BuildInput.backgroundLabel()+" 切换鼠标锁定",
                 HubTheme.SUCCESS,HubTheme.SUCCESS_BG,HubTheme.SUCCESS,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"",null);
         }
@@ -741,7 +741,7 @@ public final class BuildView implements HubView {
     @Override public String statusText(){
         if(!message.isEmpty())return message;
         if(querying())return BuildProjects.checking().status();
-        return "开工后按 Esc 暂停 · "+BuildInput.backgroundLabel()+" 后台运行 · "+BuildInput.resumeLabel()+" 快速恢复";
+        return "运行时鼠标自由 · Esc 暂停 · "+BuildInput.backgroundLabel()+" 切换锁定 · "+BuildInput.resumeLabel()+" 恢复";
     }
 
     @Override public boolean statusError(){return !message.isEmpty()&&messageError;}

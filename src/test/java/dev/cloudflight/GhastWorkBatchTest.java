@@ -16,7 +16,7 @@ public final class GhastWorkBatchTest {
             int used=0;
             for(var e:plan.entrySet()){
                 used+=(e.getValue()+size(e.getKey())-1)/size(e.getKey());
-                check(e.getValue()<=stock.get(e.getKey())&&e.getValue()<=4*size(e.getKey()),"planned unavailable material or an unbounded working load");
+                check(e.getValue()<=stock.get(e.getKey())&&e.getValue()<=demand.get(e.getKey()),"planned more than available stock or route demand");
             }
             check(used<=slots,"working load exceeds physical slot budget");
         }
@@ -24,11 +24,19 @@ public final class GhastWorkBatchTest {
             "route demand of five blocks forced a refill back to a whole stack");
         var floor=GhastWorkBatch.plan(Map.of("stone",256L),stock,12,GhastWorkBatchTest::size);
         check(floor.get("stone")==256,"flat floor still loads only one stack per printing interruption");
+        var concrete=GhastWorkBatch.plan(Map.of("white_concrete",6000L),Map.of("white_concrete",6000L),24,GhastWorkBatchTest::size);
+        check(concrete.get("white_concrete")==1536,"single-material floor did not fill the usable backpack beyond the former four-stack cap");
+        for(int slots=1;slots<=33;slots++){
+            var bulk=GhastWorkBatch.plan(Map.of("white_concrete",6000L),Map.of("white_concrete",6000L),slots,GhastWorkBatchTest::size);
+            check(bulk.get("white_concrete")==slots*64,"single-material batch does not grow with actual capacity");
+        }
+        check(GhastWorkBatch.plan(Map.of("white_concrete",800L),Map.of("white_concrete",6000L),24,GhastWorkBatchTest::size).get("white_concrete")==800,"bulk refill exceeded the remaining floor demand");
+        check(GhastWorkBatch.plan(Map.of("white_concrete",6000L),Map.of("white_concrete",127L),24,GhastWorkBatchTest::size).get("white_concrete")==127,"bulk refill exceeded stock");
         var first=new LinkedHashMap<String,Long>();first.put("glass",1L);first.put("stone",100L);
         check(GhastWorkBatch.plan(first,stock,1,GhastWorkBatchTest::size).keySet().equals(Set.of("glass")),"immediate missing material lost priority");
         check(GhastWorkBatch.plan(Map.of("absent",10L),stock,20,GhastWorkBatchTest::size).isEmpty(),"planner invented boxed stock");
         check(GhastWorkBatch.plan(Map.of("bed",3L),stock,3,GhastWorkBatchTest::size).get("bed")==3,"non-stackable building materials did not reserve separate slots");
-        check(GhastWorkBatch.plan(Map.of("stone",Long.MAX_VALUE),stock,24,GhastWorkBatchTest::size).get("stone")==256,"huge route request overflowed or filled the whole backpack");
+        check(GhastWorkBatch.plan(Map.of("stone",Long.MAX_VALUE),stock,24,GhastWorkBatchTest::size).get("stone")==1536,"huge route request overflowed or exceeded the usable slot budget");
         try{GhastWorkBatch.plan(demand,stock,-1,GhastWorkBatchTest::size);throw new AssertionError("negative capacity accepted");}catch(IllegalArgumentException expected){}
         try{GhastWorkBatch.plan(demand,stock,4,item->0);throw new AssertionError("invalid stack size accepted");}catch(IllegalArgumentException expected){}
         var need=new LinkedHashMap<String,Long>();need.put("stone",180L);need.put("glass",90L);need.put("bed",3L);

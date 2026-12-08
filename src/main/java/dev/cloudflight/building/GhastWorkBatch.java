@@ -13,7 +13,7 @@ public final class GhastWorkBatch {
             int size=stackSize.applyAsInt(e.getKey());if(size<1 || e.getValue()<0)throw new IllegalArgumentException("路线用料数量无效");
             long have=available.getOrDefault(e.getKey(),0L);if(have<0)throw new IllegalArgumentException("随身用料数量无效");
             if(e.getValue()==0 || have==0)continue;
-            int need=Math.toIntExact(Math.min(have,Math.min(4L*size,e.getValue())));
+            int need=(int)Math.min(Integer.MAX_VALUE,Math.min(have,e.getValue()));
             wanted.put(e.getKey(),need);
             if(result.size()<slots)result.put(e.getKey(),Math.min(size,need));
         }
@@ -22,7 +22,7 @@ public final class GhastWorkBatch {
             added=false;
             for(var item:List.copyOf(result.keySet())){
                 int count=result.get(item),need=wanted.get(item);if(count>=need)continue;
-                result.put(item,Math.min(need,count+stackSize.applyAsInt(item)));used++;added=true;
+                result.put(item,(int)Math.min(need,(long)count+stackSize.applyAsInt(item)));used++;added=true;
                 if(used==slots)break;
             }
         }

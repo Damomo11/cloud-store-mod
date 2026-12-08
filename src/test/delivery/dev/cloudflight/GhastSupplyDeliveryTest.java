@@ -28,8 +28,10 @@ public final class GhastSupplyDeliveryTest {
         var unsafeField=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafeField.setAccessible(true);
         var clientField=net.minecraft.client.Minecraft.class.getDeclaredField("instance");clientField.setAccessible(true);
         clientField.set(null,((sun.misc.Unsafe)unsafeField.get(null)).allocateInstance(net.minecraft.client.Minecraft.class));
+        var whiteConcrete=net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse("minecraft:white_concrete"));
+        check(whiteConcrete!=Items.AIR,"white concrete is missing from the runtime registry");
         // 26.3 loads item components from datapacks; this offline fixture needs only vanilla stack limits.
-        for(var item:List.of(Items.STONE,Items.OAK_SIGN,Items.SHULKER_BOX)){
+        for(var item:List.of(Items.STONE,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX)){
             var holder=item.builtInRegistryHolder();try{
                 var bound=holder.getClass().getMethod("areComponentsBound");
                 if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX?1:64).build());
@@ -57,6 +59,13 @@ public final class GhastSupplyDeliveryTest {
         check(((Map<Item,Long>)get(merged,"expected")).get(Items.STONE)==74L&&((Map<String,Long>)get(merged,"order")).size()==2,"compatible rows or carried partial stack were charged twice");
         var bounded=allocation(Items.STONE,1000,0,5,0,40,60,200);
         check(((Map<Item,Long>)get(bounded,"expected")).get(Items.STONE)==128L,"bulk receipt exceeded two real pickup slots or stopped before filling them");
+        var floor=Map.of(whiteConcrete,6000L);
+        var floorBatch=GhastWorkBatch.plan(floor,floor,GhastMaterialWindow.receiptSlots(27),i->i.getDefaultInstance().getMaxStackSize());
+        var concrete=allocation(true,whiteConcrete,floorBatch.get(whiteConcrete),0,27,0,6000);
+        check(((Map<Item,Long>)get(concrete,"expected")).get(whiteConcrete)==1536L,"white-concrete floor still stopped at 256 rather than the 24 usable receipt slots");
+        check(((Map<String,Long>)get(concrete,"order")).values().stream().mapToLong(Long::longValue).sum()==1536L,"bulk material plan was truncated when creating the warehouse order");
+        concrete=allocation(true,whiteConcrete,412,0,27,0,6000);
+        check(((Map<Item,Long>)get(concrete,"expected")).get(whiteConcrete)==412L,"last floor batch filled the backpack beyond actual remaining demand");
         var signs=allocation(Items.OAK_SIGN,32,12,4,4,10,20);
         check(((Map<Item,Long>)get(signs,"expected")).get(Items.OAK_SIGN)==20L,"non64 stack receipt failed to fill partial and new stacks safely");
         var noEmpty=allocation(Items.STONE,64,56,0,8,100);

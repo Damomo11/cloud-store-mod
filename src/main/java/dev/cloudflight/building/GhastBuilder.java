@@ -58,7 +58,7 @@ public final class GhastBuilder {
     private final Map<BlockPos,GhastWorkMaterials.Requirement> workMaterials=new HashMap<>();
     private final Set<BlockPos> deferredPlacement=new HashSet<>();
     private Map<BlockPos,BlockState> current=Map.of();
-    private long confirmed;
+    private long confirmed,totalTargets=-1;
     private long auditedRemaining=Long.MAX_VALUE;
     private int unchangedAudits;
     private final BuildUsageClock usageClock=new BuildUsageClock();
@@ -164,9 +164,12 @@ public final class GhastBuilder {
             .resolve(app.serverScope()).resolve(MC.player.getUUID().toString());
         Path old=BuildProjects.previousJournal(base);
         String previousMount="";
+        long priorMillis=project==null?0:BuildProjects.metric(BuildProjects.data().metrics(project.id()),"activeMillis");
         if(old!=null) {
             if(Files.isRegularFile(old.resolve("checkpoint.json"))) {
                 var saved=JsonParser.parseString(Files.readString(old.resolve("checkpoint.json"))).getAsJsonObject();
+                if(project!=null && project.id().equals(dev.cloudflight.HubCloudApi.text(saved,"projectId","")))
+                    priorMillis=Math.max(priorMillis,dev.cloudflight.HubCloudApi.number(saved,"activeMillis",0));
                 if(saved.has("mount"))previousMount=saved.get("mount").getAsString();
                 if(saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean()) {
                     if(!saved.get("projection").getAsString().equals(run.plan.fingerprint())
@@ -183,6 +186,7 @@ public final class GhastBuilder {
                 }
             }
         }
+        run.usageClock.restore(priorMillis);
         run.journal=new GhastBuildJournal(BuildProjects.journalBase(base));
         if(!previousMount.isEmpty() && !previousMount.equals(run.mountId.toString()))
             run.journal.event("mount_changed",Map.of("previousMount",previousMount,"mount",run.mountId.toString(),"previousJournal",old.toString()));
@@ -372,7 +376,10 @@ public final class GhastBuilder {
         String place="Y"+layer+(route.isEmpty()?"":" · "+(continuous?"路线点 ":"工位 ")+Math.min(stop,route.size())+"/"+route.size());
         String counts=phase().equals("verify")?"正在逐格回查整座建筑":!plan.done()?"材料及剩余数量核算中"
             :place+" · 本层剩 "+current.size()+" · 总剩 "+remaining+" 格";
-        progress=List.of("当前 · "+status+" · "+elapsed,counts);
+        if(phase().equals("complete"))remaining=0;
+        else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
+        progress=List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
+            BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts);
     }
     public static void blockEcho(BlockPos p,BlockState state) {
         if(!running || instance==null)return;
@@ -400,6 +407,7 @@ public final class GhastBuilder {
         state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}
         state.put("layer",run.layer);state.put("confirmed",run.confirmed);state.put("position",position());
+        state.put("activeMillis",run.usageClock.activeMillis());
         long remaining=0;for(var row:run.targets.values())remaining+=row.size();state.put("remainingBlocks",remaining);
         if(run.supply!=null) {state.put("unresolvedOrder",run.supply.pending());state.put("order",run.supply.pendingOrder());state.put("supply",run.supply.checkpoint());}
         if(run.supplyPosition!=null)state.put("supplyAnchor",Map.of("position",List.of(run.supplyPosition.x,run.supplyPosition.y,run.supplyPosition.z),"layer",run.supplyLayer,"continuePrint",run.printAfterSupply));
@@ -617,6 +625,7 @@ public final class GhastBuilder {
         targets.clear();
         routeRound=0;deferredPlacement.clear();placeAttempts.clear();
         plan.targets().forEach((y,map)->targets.put(y,new LinkedHashMap<>(map)));
+        totalTargets=plan.totalTargets();
         seedNativeRepairs();
         recordLocal("projection_scanned",Map.of("targets",targets.values().stream().mapToLong(Map::size).sum(),"materials",GhastSupply.ids(allDemand())));
         if(targets.isEmpty() && !reconciling){complete();return;}
@@ -639,6 +648,7 @@ public final class GhastBuilder {
         BuildProjects.recordMaterials(plan);
         if(BuildProjects.data().firstStart(BuildProjects.selected().id()))BuildProjects.requireCapacity(plan);
         targets.clear();plan.targets().forEach((y,row)->targets.put(y,new LinkedHashMap<>(row)));
+        totalTargets=plan.totalTargets();
         seedNativeRepairs();
         boolean materialOperation=supply!=null;layer=materialOperation && supplyPosition!=null?supplyLayer:targets.isEmpty()?layer:targets.firstKey();current=targets.getOrDefault(layer,new LinkedHashMap<>());
         resumeCruise=false;cruiseGoal=null;routeRound=0;projectionRepair=false;
@@ -657,31 +667,32 @@ public final class GhastBuilder {
         var candidates=visibleTargets().filter(e->placeable(e.getKey(),e.getValue())
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();double reach=MC.player.blockInteractionRange()-.25;
+        int slots=Math.max(1,GhastMaterialWindow.receiptSlots(GhastInventory.workingSlots(plan.buildItems())));
+        int blockLimit=Math.multiplyExact(slots,plan.buildItems().stream().mapToInt(i->i.getDefaultInstance().getMaxStackSize()).max().orElse(64));
         candidates.stream().filter(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach)
-            .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey())))).limit(256)
+            .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey())))).limit(blockLimit)
             .forEach(e->blocks.put(e.getKey(),e.getValue()));
         double futureEyeY=(routeRadius>0?workY:layer+1.3)+MC.player.getEyeY()-mount().getY();
         double radius=routeRadius>0?routeRadius:Math.max(.5,reach-3);
         var futureRoute=LayerRoute.plan(candidates.stream().map(e->new LayerRoute.Point(e.getKey().getX()+.5,e.getKey().getZ()+.5)).toList(),
             new LayerRoute.Point(mount().getX(),mount().getZ()),radius,4).stops();
         int plannedStops=0;
-        for(int i=0;i<futureRoute.size() && blocks.size()<256;i++){
+        for(int i=0;i<futureRoute.size() && blocks.size()<blockLimit;i++){
             plannedStops=i+1;
             var point=futureRoute.get(i);
             candidates.stream().filter(e->!blocks.containsKey(e.getKey()) && Math.abs(futureEyeY-e.getKey().getY()-.5)<reach
                     && Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())<=radius)
                 .sorted(Comparator.comparingDouble(e->Math.hypot(e.getKey().getX()+.5-point.x(),e.getKey().getZ()+.5-point.z())))
-                .limit(256-blocks.size()).forEach(e->blocks.put(e.getKey(),e.getValue()));
+                .limit(blockLimit-blocks.size()).forEach(e->blocks.put(e.getKey(),e.getValue()));
         }
         if(futureRoute.isEmpty() || blocks.isEmpty())candidates.stream().filter(e->!blocks.containsKey(e.getKey()))
             .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))))
-            .limit(256-blocks.size()).forEach(e->blocks.putIfAbsent(e.getKey(),e.getValue()));
+            .limit(blockLimit-blocks.size()).forEach(e->blocks.putIfAbsent(e.getKey(),e.getValue()));
         var needed=layerDemand(blocks);var demand=new LinkedHashMap<Item,Long>();
-        int slots=GhastInventory.workingSlots(plan.buildItems());
-        GhastWorkBatch.plan(needed,needed,Math.max(1,slots),i->i.getDefaultInstance().getMaxStackSize())
+        GhastWorkBatch.plan(needed,needed,slots,i->i.getDefaultInstance().getMaxStackSize())
             .forEach((item,n)->demand.put(item,n.longValue()));
         recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",0,"throughStop",plannedStops,
-            "blocks",blocks.size(),"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
+            "blocks",blocks.size(),"blockLimit",blockLimit,"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
         return demand;
     }
     private void seedNativeRepairs(){
@@ -1081,6 +1092,7 @@ public final class GhastBuilder {
         status="复核整座建筑 · "+plan.progress();
         if(!plan.done())return;
         long left=plan.targets().values().stream().mapToLong(Map::size).sum();
+        totalTargets=plan.totalTargets();
         recordLocal("final_audit",Map.of("remaining",left,"unknown",plan.unknown(),"unsupportedSource",plan.unsupportedSource(),"details",plan.progress()));
         if(left==0 && plan.unknown()==0){complete();return;}
         if(left<auditedRemaining)unchangedAudits=0;

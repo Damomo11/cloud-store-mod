@@ -94,9 +94,50 @@ public final class UniversalLinkSmoke {
     Class<?> type=Class.forName("me.aleksilassila.litematica.printer."+name,false,loader);
     if(Arrays.stream(type.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightConsole$")))throw new AssertionError("Printer guard missing: "+name);
    }
-   if(game.equals("26.1.2") || game.equals("26.3"))
+   if(game.equals("26.1.2") || game.equals("26.3")) {
     Class.forName("dev.cloudflight.GhastPrinterStopTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
+    releasedMouse(loader);
+   }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
   System.out.println("UNIVERSAL_LINK_OK game="+game+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
+ }
+ static void releasedMouse(ClassLoader loader)throws Exception {
+  var unsafe=Class.forName("sun.misc.Unsafe");var access=unsafe.getDeclaredField("theUnsafe");access.setAccessible(true);Object memory=access.get(null);
+  var allocate=unsafe.getMethod("allocateInstance",Class.class);
+  var mc=Class.forName("net.minecraft.client.Minecraft",true,loader);
+  var singleton=mc.getDeclaredField("instance");singleton.setAccessible(true);Object previous=singleton.get(null);
+  var builder=Class.forName("dev.cloudflight.building.GhastBuilder",true,loader);
+  var running=builder.getDeclaredField("running");running.setAccessible(true);boolean wasRunning=running.getBoolean(null);
+  var controls=Class.forName("dev.cloudflight.building.BuildInput",true,loader);
+  var background=controls.getDeclaredField("background");background.setAccessible(true);boolean wasBackground=background.getBoolean(null);
+  if(!wasBackground)throw new AssertionError("Building does not release the mouse by default");
+  try {
+   Object client=allocate.invoke(memory,mc);
+   mc.getField("player").set(client,allocate.invoke(memory,Class.forName("net.minecraft.client.player.LocalPlayer",true,loader)));
+   singleton.set(null,client);running.setBoolean(null,true);
+   var mouse=Class.forName("net.minecraft.client.MouseHandler",true,loader);Object receiver=allocate.invoke(memory,mouse);
+   var callback=Class.forName("org.spongepowered.asm.mixin.injection.callback.CallbackInfo",true,loader);
+   for(boolean active:List.of(true,false)) {
+    running.setBoolean(null,active);
+    if((boolean)controls.getMethod("background").invoke(null)!=active)throw new AssertionError("Released mouse state leaked outside automation");
+    for(String suffix:List.of("flightConsole$buildClick","flightConsole$buildScroll","flightConsole$buildLook","flightConsole$buildPointer","flightConsole$backgroundCapture","flightConsole$keepCapture")) {
+     var method=Arrays.stream(mouse.getDeclaredMethods()).filter(m->m.getName().endsWith(suffix)).findFirst().orElseThrow();method.setAccessible(true);
+     var ci=callback.getConstructor(String.class,boolean.class).newInstance("released-mouse-test",true);
+     Object[] arguments=new Object[method.getParameterCount()];var types=method.getParameterTypes();
+     for(int i=0;i<types.length;i++){
+      if(types[i]==callback)arguments[i]=ci;
+      else if(types[i]==long.class)arguments[i]=0L;
+      else if(types[i]==double.class)arguments[i]=0d;
+      else if(types[i]==int.class)arguments[i]=0;
+     }
+     method.invoke(receiver,arguments);
+     boolean expected=active&&!suffix.equals("flightConsole$keepCapture");
+     if((boolean)callback.getMethod("isCancelled").invoke(ci)!=expected)throw new AssertionError("Mouse isolation/capture mismatch: "+suffix+" active="+active);
+    }
+    var key=controls.getMethod("key",int.class,Class.forName("net.minecraft.client.input.KeyEvent",true,loader));
+    if((boolean)key.invoke(null,0,null)!=active)throw new AssertionError("Manual key release remained locked after pause");
+   }
+  } finally {running.setBoolean(null,wasRunning);background.setBoolean(null,wasBackground);singleton.set(null,previous);}
+  System.out.println("Passed transformed free-mouse isolation: pointer, click, scroll, look and capture guards; manual controls restored after pause; no window or world");
  }
 }

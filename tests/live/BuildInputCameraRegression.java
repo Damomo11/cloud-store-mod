@@ -26,8 +26,13 @@ public final class BuildInputCameraRegression {
     cancelled(mouse,"flightConsole$buildPointer");
     for(var m:mouse.getClass().getDeclaredMethods())if(m.getName().equals("onMove")){m.setAccessible(true);m.invoke(mouse,0L,x+400,y+300,400d,300d);}
     if(mc.isWindowActive()){
-     cancelled(mouse,"flightConsole$keepCapture");mouse.releaseMouse();mouse.grabMouse();
-     if(!mouse.isMouseGrabbed())throw new AssertionError("Focused automatic container released cursor capture");
+     if(BuildInput.background()){
+      cancelled(mouse,"flightConsole$backgroundCapture");mouse.releaseMouse();mouse.grabMouse();
+      if(mouse.isMouseGrabbed())throw new AssertionError("Automatic container recaptured the released cursor");
+     }else{
+      cancelled(mouse,"flightConsole$keepCapture");mouse.releaseMouse();mouse.grabMouse();
+      if(!mouse.isMouseGrabbed())throw new AssertionError("Focused automatic container released cursor capture");
+     }
     }
     if(screen!=MinecraftCompat.screen(mc)||menu!=mc.player.containerMenu||!net.minecraft.world.item.ItemStack.matches(cursor,menu.getCarried())||!counts.equals(GhastInventory.counts(true)))throw new AssertionError("Input check changed container contents or screen");
     if(mouse.xpos()!=x||mouse.ypos()!=y||mc.player.getYRot()!=yaw||mc.player.getXRot()!=pitch)throw new AssertionError("Pointer moved during automatic container");

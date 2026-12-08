@@ -17,7 +17,7 @@ import net.minecraft.resources.Identifier;
 public final class BuildInput {
     private static KeyMapping resumeKey,backgroundKey;
     private static boolean installed,wasLocked;
-    private static boolean background=Boolean.getBoolean("flight_console.backgroundLaunch");
+    private static boolean background=true;
     private static Boolean savedFocusPause;
     private BuildInput() {}
     public static void install(){
@@ -30,17 +30,21 @@ public final class BuildInput {
             if(active){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;}
             else if(savedFocusPause!=null){mc.options.pauseOnLostFocus=savedFocusPause;savedFocusPause=null;}
             if(active && !wasLocked){
+                background=true;
                 KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel(),"background",backgroundLabel()));
-                GhastBuilder.report(background?"后台建造中，鼠标已释放。返回游戏后按 "+backgroundLabel()+" 恢复鼠标控制，Esc 暂停。":"按 "+backgroundLabel()+" 释放鼠标，切换到其他应用后继续后台建造；Esc 暂停，"+resumeLabel()+" 恢复。");
+                GhastBuilder.report("自动建造中，鼠标已释放；移动、点击和滚轮不会影响游戏。按 Esc 暂停并恢复手动操作，"+backgroundLabel()+" 可切换鼠标锁定。");
             }
             if(background() && mc.mouseHandler.isMouseGrabbed())mc.mouseHandler.releaseMouse();
             if(active && !background && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.getWindow().isIconified() && !mc.mouseHandler.isMouseGrabbed()) {
                 mc.mouseHandler.grabMouse();KeyMapping.releaseAll();
             }
-            if(!active && wasLocked && MinecraftCompat.screen(mc)!=null)mc.mouseHandler.releaseMouse();
+            if(!active && wasLocked){
+                if(MinecraftCompat.screen(mc)!=null)mc.mouseHandler.releaseMouse();
+                else if(mc.player!=null&&mc.isWindowActive()&&!mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
+            }
             wasLocked=active;
             while(resumeKey.consumeClick())if(!active && MinecraftCompat.screen(mc)==null)resume();
-            while(backgroundKey.consumeClick())if(active || background)toggleBackground();
+            while(backgroundKey.consumeClick())if(active)toggleBackground();
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","build_controls"),(graphics,delta)->render(graphics));
     }
@@ -54,10 +58,10 @@ public final class BuildInput {
         if(background){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;mc.mouseHandler.releaseMouse();}
         else if(MinecraftCompat.screen(mc)==null && mc.isWindowActive() && !mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
         GhastBuilder.record("background_control",java.util.Map.of("enabled",background,"key",backgroundLabel()));
-        GhastBuilder.report(background?"鼠标已释放，可切换到其他应用，自动建造会继续。返回后按 "+backgroundLabel()+" 恢复鼠标，Esc 暂停。":"已返回游戏控制，Esc 暂停自动建造。");
+        GhastBuilder.report(background?"鼠标已释放，可切换到其他应用；移动、点击和滚轮不会影响游戏，Esc 暂停。":"鼠标已锁定，人工输入仍被拦截；按 Esc 暂停后恢复手动操作。");
     }
     public static boolean key(int action,KeyEvent event){
-        if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && (locked() || background)){toggleBackground();return true;}
+        if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && locked()){toggleBackground();return true;}
         if(!locked()) {
             if(action==InputConstants.PRESS && resumeKey!=null && resumeKey.matches(event)
                     && MinecraftCompat.screen(Minecraft.getInstance())==null && Minecraft.getInstance().player!=null) {
@@ -81,7 +85,7 @@ public final class BuildInput {
         var project=BuildProjects.running();
         if(project==null || !project.scope().equals(BuildProjects.scope()))return;
         String title="自动搭建 · "+project.name();
-        String hint=backgroundLabel()+(background?" 返回游戏":" 后台运行")+"  ·  Esc 暂停  ·  "+resumeLabel()+" 恢复";
+        String hint=(background?"鼠标自由 · ":"鼠标锁定 · ")+backgroundLabel()+(background?" 锁定鼠标":" 释放鼠标")+"  ·  Esc 暂停";
         var content=new java.util.ArrayList<String>();content.add(title);
         if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());

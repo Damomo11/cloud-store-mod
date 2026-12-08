@@ -5,8 +5,13 @@ import java.util.Locale;
 import java.util.List;
 import java.util.Objects;
 
-/** Presentation of a stopped operation; never authorizes order retries or changes world state. */
+/** Runtime progress and stop feedback; never authorizes retries or changes world state. */
 public final class BuildFeedback {
+    public static String progress(long total,long remaining){
+        if(total<0)return "进度 · 正在核算整座建筑";
+        long done=total-Math.clamp(remaining,0L,total);
+        return String.format(Locale.ROOT,"进度 · 已完成 %d/%d 格（%.1f%%）",done,total,total==0?100:done*100d/total);
+    }
     public record Stop(String at,String phase,String step,String reason,int layer,boolean pendingOrder,List<String> cleanupFailures) {
         public Stop {
             Instant.parse(at);Objects.requireNonNull(phase);Objects.requireNonNull(step);Objects.requireNonNull(reason);
