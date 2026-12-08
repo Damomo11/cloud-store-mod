@@ -64,6 +64,15 @@ public final class GhastBuildMachineTest {
         check(!retryRefill.canMove(State.ARM,true),"retry refill resumed before original receipt reconciliation");
         for(var state:List.of(State.ARM,State.FLY,State.CRUISE,State.CONFIRM,State.CHOOSE))move(retryRefill,state,false);
         check(!retryRefill.prints(true,false),"cached retry completion kept printing while choosing the next upper layer");
+        var replan=new GhastBuildMachine();
+        for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE))move(replan,state,false);
+        var repeated=move(replan,State.CHOOSE,false);
+        check(repeated.get("fromState").equals("choose")&&repeated.get("phase").equals("choose")&&replan.state()==State.CHOOSE,
+            "deferring an unsupported remainder could not return to planning");
+        long sequence=(long)replan.snapshot().get("sequence");
+        try{move(replan,State.CHOOSE,true);throw new AssertionError("same-state planning bypassed an unresolved order");}
+        catch(IllegalStateException expected){check(replan.state()==State.CHOOSE&&(long)replan.snapshot().get("sequence")==sequence,"rejected pending-order replan changed the machine");}
+        check(!replan.canMove(State.PRINT,false),"planning directly enabled the printer");
         try{State.read("unknown_from_newer_version");throw new AssertionError("unknown state silently accepted");}catch(IllegalStateException expected){}
         System.out.println("Passed actual construction machine: illegal edges, normal layered work, boxed refill, collision recovery, projection repair, receipt lock, pause/resume and immutable completion");
     }

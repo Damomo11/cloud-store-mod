@@ -75,6 +75,8 @@ public final class GhastBuilderControlTest {
     static void stock(Item... items){var map=new LinkedHashMap<Item,Long>();for(var item:items)map.put(item,64L);GhastInventory.have=map;}
     static void boot()throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
+        for(var block:List.of(Blocks.AIR,Blocks.STONE))bind.invoke(block.builtInRegistryHolder(),Set.of());
         var uf=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");uf.setAccessible(true);memory=(sun.misc.Unsafe)uf.get(null);
         client=(Minecraft)memory.allocateInstance(Minecraft.class);field(Minecraft.class,"instance").set(null,client);
         var world=GhastPlacementTest.class.getDeclaredMethod("world");world.setAccessible(true);client.level=(net.minecraft.client.multiplayer.ClientLevel)world.invoke(null);
@@ -83,7 +85,7 @@ public final class GhastBuilderControlTest {
         var equipment=new EntityEquipment();set(client.player,"equipment",equipment);set(client.player,"inventory",new net.minecraft.world.entity.player.Inventory(client.player,equipment));
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
-        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.CHEST)){
+        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST)){
             var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());}catch(NoSuchMethodException older){}
         }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
@@ -112,6 +114,36 @@ public final class GhastBuilderControlTest {
         check(state(support)==State.ARM&&current(support).containsKey(button)&&ledger(support).entries().isEmpty(),"same-layer button was postponed before its own wall was built");
         acknowledged(support,p);call(support,"prune");call(support,"transition","choose","same-layer support arrived");call(support,"choose");
         check(state(support)==State.ARM&&(boolean)call(support,"placeable",button,buttonState)&&ledger(support).entries().isEmpty(),"newly supported same-layer attachment was not retained for normal work");
+
+        // Captured Y264 stop: eight unsupported floor buttons must defer, advance and retry only once.
+        for(int gap:new int[]{1,2}){
+            blocks.clear();stock(Items.STONE,Items.POLISHED_BLACKSTONE_BUTTON);move(new Vec3(-79030,265.8,-37810));
+            var buttons=new LinkedHashMap<BlockPos,BlockState>();
+            var floorButton=Blocks.POLISHED_BLACKSTONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.FLOOR);
+            for(int x:new int[]{-79035,-79025})for(int z:new int[]{-37828,-37818,-37802,-37792})buttons.put(new BlockPos(x,264,z),floorButton);
+            var remainder=run(buttons,false,State.CHOOSE);var upper=new BlockPos(-79030,264+gap,-37810);
+            targets(remainder).put(upper.getY(),new LinkedHashMap<>(Map.of(upper,stone)));
+            set(get(remainder,"plan"),"buildItems",new LinkedHashSet<>(List.of(Items.STONE,Items.POLISHED_BLACKSTONE_BUTTON)));
+            call(remainder,"choose");
+            check(state(remainder)==State.CHOOSE&&current(remainder).isEmpty()&&ledger(remainder).entries().size()==8&&ledger(remainder).failures()==0,
+                "unsupported floor buttons stopped planning or were discarded instead of cached");
+            int steps=0;while(state(remainder)==State.CHOOSE&&steps++<6)call(remainder,"choose");
+            check(state(remainder)==State.ARM&&(int)get(remainder,"layer")==upper.getY(),"cached floor buttons or an empty height caused an endless replan");
+            if(gap==1){
+                check(ledger(remainder).failures()==0,"floor buttons were retried before their upper layer completed");
+                acknowledged(remainder,upper);call(remainder,"transition","choose","upper layer confirmed");
+                call(remainder,"choose");
+                check(state(remainder)==State.CHOOSE&&ledger(remainder).failures()==8,"an unsupported upper-layer retry could not archive its final outcome");
+                call(remainder,"choose");check(state(remainder)==State.VERIFY,"completed retry did not leave planning after its single attempt");
+            }else check(ledger(remainder).failures()==8,"an empty upper height did not complete the one-shot retry");
+        }
+        blocks.clear();stock(Items.STONE);var gone=new BlockPos(0,264,0);var next=new BlockPos(0,266,0);
+        var completedCache=run(Map.of(next,stone),false,State.CHOOSE);set(completedCache,"current",new LinkedHashMap<BlockPos,BlockState>());
+        set(completedCache,"layer",265);set(completedCache,"layerStarted",false);ledger(completedCache).completed(265);
+        ledger(completedCache).defer(gone,stone.toString(),"cached target already absent from the refreshed work list",false);
+        call(completedCache,"choose");check(state(completedCache)==State.CHOOSE&&current(completedCache).isEmpty(),"an already resolved retry could not remain in planning");
+        call(completedCache,"choose");check(state(completedCache)==State.ARM&&(int)get(completedCache,"layer")==266,"an empty resolved retry prevented upper-layer work");
+        System.out.println("Passed captured Y264 unsupported-button replan: eight cached targets, next-layer work, empty heights, single retry and resolved-cache continuation");
 
         for(boolean lateEcho:new boolean[]{false,true}){
             blocks.clear();blocks.put(p,stone);stock(Items.STONE);var r=run(Map.of(p,stone),false,State.FLY);call(r,"nextStop");
