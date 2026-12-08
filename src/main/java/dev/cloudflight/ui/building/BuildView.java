@@ -197,6 +197,9 @@ public final class BuildView implements HubView {
                 ()->{if(can)tryStart();else selectTab(TAB_CONDITIONS);},"工程详情",()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS)));
         }
         if(p.buildingState()==BuildProjectData.BuildingState.COMPLETE){
+            if(p.remaining()>0)return new HeroPlan("施工流程结束 · 遗留 "+p.remaining()+" 处",p.status(),"遗留位置已记录，不再自动回头；可查看记录或只读复核现场",
+                HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,"查看遗留记录",HubButton.Variant.SECONDARY,true,"查看坐标及未放置原因",
+                ()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.LOG)),"只读复核",()->runCheck(true));
             if(next.action()==BuildWorkflow.Action.REPAIR){
                 return new HeroPlan("复核发现剩余缺块",next.hint(),"点击后重新核料并自动修补缺块",
                     HubTheme.ACCENT_BORDER,HubTheme.CARD,HubTheme.ACCENT,"修补发现的缺块",HubButton.Variant.PRIMARY,true,next.hint(),
@@ -277,7 +280,7 @@ public final class BuildView implements HubView {
                 });
                 var st=p.buildingState();
                 btn.badge(shortState(st),stateBg(st),stateColor(st));
-                btn.tooltip(p.name()+"\n状态："+st.label()+(p.status().isEmpty()?"":"\n"+p.status()));
+                btn.tooltip(p.name()+"\n状态："+p.stateLabel()+(p.status().isEmpty()?"":"\n"+p.status()));
             }
             if(needPager){
                 int pw=(sbW-4)/2,py=archiveY-24;
@@ -592,7 +595,7 @@ public final class BuildView implements HubView {
         int titleMax=Math.max(40,dw-rightReserved-54);
         String clipped=HubTheme.clip(font,p.name(),titleMax);
         g.text(font,clipped,dx,headerY+6,HubTheme.TEXT);
-        HubTheme.badge(g,font,st.label(),dx+font.width(clipped)+8,headerY+3,stateBg(st),stateColor(st),stateColor(st));
+        HubTheme.badge(g,font,p.stateLabel(),dx+font.width(clipped)+8,headerY+3,stateBg(st),stateColor(st),stateColor(st));
 
         // Contextual task/pending alert banner
         if(hasBanner){

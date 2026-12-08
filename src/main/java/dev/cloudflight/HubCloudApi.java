@@ -11,6 +11,7 @@ import java.util.zip.GZIPInputStream;
 
 /** Independent implementation of the documented warehouse HTTP contract. */
 public final class HubCloudApi {
+    public static boolean flag(JsonObject object,String key){return object!=null && object.has(key) && object.get(key).isJsonPrimitive() && object.getAsJsonPrimitive(key).isBoolean() && object.get(key).getAsBoolean();}
     public static final String DEFAULT_ENDPOINT = "http://tslmc.cc.cd:25555";
     public static final class Rejected extends IOException {
         final boolean unauthorized;

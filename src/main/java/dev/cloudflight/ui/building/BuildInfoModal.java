@@ -32,6 +32,7 @@ public final class BuildInfoModal implements ModalDialog {
             try{shell.setClipboard(mode==Mode.LOG?new GsonBuilder().setPrettyPrinting().create().toJson(BuildProjects.recent(id)):BuildProjects.diagnostics());shell.showMessage("已复制当前建筑的排查信息",false);}catch(Exception e){error=FlightClient.message(e);}
         });
         if(mode==Mode.LOG)shell.button(errorsOnly?"仅异常：开":"仅异常：关",x+100,y+30,76,20,HubButton.Variant.GHOST,()->{errorsOnly=!errorsOnly;page=0;shell.rebuildPreservingFocus();});
+        else if(mode==Mode.DETAILS)shell.button("断线续建："+(BuildAutoResume.enabled(id)?"开":"关"),x+100,y+30,Math.max(48,Math.min(140,w-192)),20,HubButton.Variant.SECONDARY,()->{try{BuildAutoResume.toggle(id);shell.rebuildPreservingFocus();}catch(Exception e){error=FlightClient.message(e);}}).tooltip("开启后，重新进服等待云仓和机器人就绪，核对原单后恢复本工程；最长等待5分钟。主动暂停会取消本轮续建。");
         else shell.button("查看材料",x+100,y+30,76,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildMaterialsModal(id)));
         shell.button("日志目录",x+w-82,y+30,72,20,HubButton.Variant.GHOST,()->{try{BuildProjects.openLogDirectory();}catch(Exception e){error=FlightClient.message(e);}});
         shell.button(mode==Mode.CHECK&&BuildProjects.checking()!=null&&!BuildProjects.checking().done()?"取消检测":mode==Mode.CHECK?"重新检测":"导出日志包",x+10,y+h-28,88,20,HubButton.Variant.SECONDARY,()->{
@@ -61,9 +62,10 @@ public final class BuildInfoModal implements ModalDialog {
         var list=new ArrayList<String>();list.add("只显示当前建筑的最近记录；导出日志包包含完整施工事件。");list.add(BuildProjects.historyStatus(id));
         for(var event:BuildProjects.recent(id)){
             String type=event.has("type")?event.get("type").getAsString():"event";
-            boolean bad=Set.of("failure","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","material_queue_failed","material_craft_recovery_required","build_start_failed").contains(type)||type.equals("paused")&&event.has("reason")&&!event.get("reason").getAsString().startsWith("玩家");
+            boolean bad=Set.of("failure","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","material_queue_failed","material_craft_recovery_required","build_start_failed","placement_deferred").contains(type)||type.equals("paused")&&event.has("reason")&&!event.get("reason").getAsString().startsWith("玩家");
             if(errorsOnly&&!bad)continue;
             String text=event.has("message")?event.get("message").getAsString():event.has("reason")?event.get("reason").getAsString():event.has("detail")?event.get("detail").getAsString():type;
+            if(type.equals("placement_deferred"))text=(event.has("final")&&event.get("final").getAsBoolean()?"补试后遗留":"延后一层补试")+" · "+(event.has("position")?event.get("position").getAsString():"")+" · "+text;
             String when=event.has("at")?formatTime(event.get("at").getAsString()):"";
             list.add((when.isEmpty()?"":when+" · ")+text);
         }

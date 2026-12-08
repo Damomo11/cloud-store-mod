@@ -50,6 +50,7 @@ public final class BuildProjects {
             if(checkJob!=null)checkJob.tick();
             if(materialWork!=null)materialWork.tick();
             observeMaterialReceipts();
+            BuildAutoResume.tick(mc);
             if(!problem.isEmpty() && GhastBuilder.active())GhastBuilder.pause(problem);
         });
     }
@@ -68,7 +69,8 @@ public final class BuildProjects {
         data().interrupted(runningId,stop);dirty=true;flush();
     }
     /** Immediate conditions are rechecked at start; projection/material scanning is available through the check button. */
-    public static List<String> blockers(){
+    public static List<String> blockers(){return blockers(false);}
+    static List<String> blockers(boolean restoringOnBoundBack){
         var result=new ArrayList<String>();var mc=Minecraft.getInstance();
         if(mc.player==null || mc.level==null)return List.of("请先进入建筑所在服务器");
         if(!warning().isEmpty())result.add(warning());
@@ -78,7 +80,7 @@ public final class BuildProjects {
         for(var other:list())if(materialPending(other.id()))result.add("建筑“"+other.name()+"”有合成结果待核对，请先到原料查询页处理");
         if(!p.dimension().equals(FlightClient.instance().dimension()))result.add("请进入建筑所在维度："+p.dimension());
         boolean pending=p.unresolvedOrder();
-        boolean back=pending && gear.onBack() && p.mount().equals(String.valueOf(gear.mount()));
+        boolean back=(pending||restoringOnBoundBack) && gear.onBack() && p.mount().equals(String.valueOf(gear.mount()));
         if(!gear.driver() && !back)result.add("请坐进符合要求的乐魂驾驶位");
         if(pending && !p.mount().equals(String.valueOf(gear.mount())))result.add("原取货单未结清，请先回原乐魂核对");
         if(!gear.harness())result.add("挽具需要安宁 I 与稚形 III");
@@ -154,7 +156,7 @@ public final class BuildProjects {
         report.put("position",List.of(mc.player.getX(),mc.player.getY(),mc.player.getZ()));report.put("health",mc.player.getHealth());
         var cloud=FlightClient.instance().warehouse();report.put("warehouseStatus",cloud.status());report.put("warehouseLoggedIn",cloud.loggedIn());
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
-        if(saved!=null)for(String key:List.of("unresolvedOrder","supply","supplyAnchor"))if(saved.has(key))report.put(key,saved.get(key));
+        if(saved!=null)for(String key:List.of("unresolvedOrder","supply","supplyAnchor","deferredWork"))if(saved.has(key))report.put(key,saved.get(key));
         return new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(report);
     }
     public static void select(String id)throws IOException {
@@ -264,7 +266,7 @@ public final class BuildProjects {
     private static com.google.gson.JsonObject readCheckpoint(Path journal)throws Exception {
         Path file=checkedJournal(journal).resolve("checkpoint.json");
         if(!Files.isRegularFile(file))return null;
-        if(Files.size(file)>1_000_000)throw new IOException("施工检查点过大");
+        if(Files.size(file)>32*1024*1024)throw new IOException("施工检查点过大");
         return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
@@ -291,7 +293,7 @@ public final class BuildProjects {
         var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(materialBusy())throw new IllegalStateException("请先停止并核对当前合成任务，再搁置建筑");
         if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))checkJob.cancel();
-        data().shelve(id);log(data().get(id),"project_shelved","玩家主动搁置建筑，进度与原订单保留",Map.of("previousPhase",p.phase(),"buildingState",data().get(id).buildingState().label()));releaseInactiveProjection(data().get(id));
+        BuildAutoResume.disarm(id);data().shelve(id);log(data().get(id),"project_shelved","玩家主动搁置建筑，进度与原订单保留",Map.of("previousPhase",p.phase(),"buildingState",data().get(id).buildingState().label()));releaseInactiveProjection(data().get(id));
     }
     public static void resume(String id)throws Exception {
         try{
@@ -487,6 +489,11 @@ public final class BuildProjects {
         materialWork=BuildMaterialWork.verifyPending(p,data().check(id),true);
         log(p,"material_reconcile_requested","玩家发起原合成任务与库存核对",Map.of("requestId",HubCloudApi.text(data().action(id),"requestId","")));
     }
+    public static void verifyMaterial(String id)throws Exception {
+        var p=Objects.requireNonNull(data().get(id));
+        if(!materialPending(id)||materialBusy())return;
+        materialWork=BuildMaterialWork.verifyPending(p,data().check(id));
+    }
     private static void reconcileMaterial(BuildProjectData.Project p,JsonObject check)throws Exception {
         if(!materialPending(p.id()))return;if(materialBusy())throw new IllegalStateException("请等待合成队列核对结束");
         var action=data().action(p.id());var cloud=FlightClient.instance().warehouse();
@@ -537,7 +544,7 @@ public final class BuildProjects {
     }
     public static List<String> details(String id){
         var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
-        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.buildingState().label());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
+        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.stateLabel());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
         lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("状态转换 · "+metric(metrics,"stateTransitions")+" 次 · 补货停靠 "+metric(metrics,"supplyCycles")+" 次");lines.add("未观测间隔 · "+BuildProjectHistory.duration(metric(metrics,"unobservedMillis"))+"（不计施工时间）");lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
         lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");
         lines.add("历史唯一确认 · "+metric(metrics,"uniqueConfirmed")+" 格 · 含修正确认 "+metric(metrics,"confirmationEvents")+" 次");

@@ -31,6 +31,7 @@ public final class BuildProjectData {
             if(journals.size()>512 || journals.stream().anyMatch(p->!Path.of(p).isAbsolute()))throw new IllegalArgumentException("施工记录路径无效");
             Objects.requireNonNull(phase);Objects.requireNonNull(status);Instant.parse(createdAt);Instant.parse(updatedAt);
         }
+        public String stateLabel(){return phase.equals("complete")&&remaining>0?"施工结束（有遗留）":buildingState().label();}
         public String journal() {return journals.isEmpty()?"":journals.getLast();}
         public BuildingState buildingState(){return switch(phase){case "ready"->BuildingState.UNSTARTED;case "complete"->BuildingState.COMPLETE;case "paused","shelved"->BuildingState.SHELVED;default->BuildingState.BUILDING;};}
         private Project withPhase(String phase,String status,String at){return new Project(id,name,scope,dimension,fingerprint,placement,sourceSha256,mount,journals,phase,status,confirmed,remaining,layer,unresolvedOrder,createdAt,at);}
@@ -43,6 +44,7 @@ public final class BuildProjectData {
         Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
         Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
         Map<String,List<String>> materials=new LinkedHashMap<>();
+        Map<String,JsonObject> continuations=new LinkedHashMap<>();
         Set<String> unstarted=new LinkedHashSet<>();
     }
     private static final Gson GSON=new GsonBuilder().setPrettyPrinting().create();
@@ -70,6 +72,8 @@ public final class BuildProjectData {
             if(loaded.metrics==null)loaded.metrics=new LinkedHashMap<>();if(loaded.checks==null)loaded.checks=new LinkedHashMap<>();
             if(loaded.actions==null)loaded.actions=new LinkedHashMap<>();
             if(loaded.materials==null)loaded.materials=new LinkedHashMap<>();if(loaded.unstarted==null)loaded.unstarted=new LinkedHashSet<>();
+            if(loaded.continuations==null)loaded.continuations=new LinkedHashMap<>();
+            if(loaded.continuations.size()>256 || !loaded.projects.keySet().containsAll(loaded.continuations.keySet()) || loaded.continuations.values().stream().anyMatch(Objects::isNull))throw new IOException("自动续建配置无效");
             for(var map:List.of(loaded.metrics,loaded.checks,loaded.actions,loaded.materials))if(map.size()>256 || !loaded.projects.keySet().containsAll(map.keySet()) || map.values().stream().anyMatch(Objects::isNull))throw new IOException("建筑附加记录无效");
             if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
@@ -97,6 +101,11 @@ public final class BuildProjectData {
     public List<String> materials(String id){return state.materials.getOrDefault(id,List.of());}
     public void materials(String id,Collection<String> items){Objects.requireNonNull(get(id));state.materials.put(id,List.copyOf(items));}
     public boolean firstStart(String id){return state.unstarted.contains(id);}
+    public JsonObject continuation(String id){var value=state.continuations.get(id);return value==null?new JsonObject():value.deepCopy();}
+    public void continuation(String id,JsonObject value)throws IOException {
+        Objects.requireNonNull(get(id));var old=state.continuations.put(id,value.deepCopy());
+        try{save();}catch(IOException e){if(old==null)state.continuations.remove(id);else state.continuations.put(id,old);throw e;}
+    }
     public void prepared(String id)throws IOException {
         Objects.requireNonNull(get(id));boolean first=state.unstarted.remove(id);
         try{save();}catch(IOException e){if(first)state.unstarted.add(id);throw e;}
@@ -150,9 +159,9 @@ public final class BuildProjectData {
         var archive=new LinkedHashMap<String,Object>();archive.put("deletedAt",Instant.now().toString());archive.put("project",p);archive.put("lastInterruption",state.interruptions.get(id));archive.put("metrics",metrics(id));archive.put("lastCheck",check(id));archive.put("materials",materials(id));archive.put("lastMaterialAction",action(id));
         Path directory=file.getParent().resolve("deleted-buildings");Files.createDirectories(directory);
         Files.writeString(directory.resolve(id+"-"+UUID.randomUUID()+".json"),GSON.toJson(archive),StandardOpenOption.CREATE_NEW);
-        var selected=state.selected.get(p.scope());var stop=state.interruptions.remove(id);var stats=state.metrics.remove(id);var check=state.checks.remove(id);var action=state.actions.remove(id);var items=state.materials.remove(id);boolean first=state.unstarted.remove(id);state.projects.remove(id);
+        var selected=state.selected.get(p.scope());var stop=state.interruptions.remove(id);var stats=state.metrics.remove(id);var check=state.checks.remove(id);var action=state.actions.remove(id);var items=state.materials.remove(id);boolean first=state.unstarted.remove(id);var continuation=state.continuations.remove(id);state.projects.remove(id);
         if(id.equals(selected)){var next=list(p.scope());if(next.isEmpty())state.selected.remove(p.scope());else state.selected.put(p.scope(),next.getFirst().id());}
-        try{save();}catch(IOException e){state.projects.put(id,p);if(selected!=null)state.selected.put(p.scope(),selected);if(stop!=null)state.interruptions.put(id,stop);if(stats!=null)state.metrics.put(id,stats);if(check!=null)state.checks.put(id,check);if(action!=null)state.actions.put(id,action);if(items!=null)state.materials.put(id,items);if(first)state.unstarted.add(id);throw e;}
+        try{save();}catch(IOException e){state.projects.put(id,p);if(selected!=null)state.selected.put(p.scope(),selected);if(stop!=null)state.interruptions.put(id,stop);if(stats!=null)state.metrics.put(id,stats);if(check!=null)state.checks.put(id,check);if(action!=null)state.actions.put(id,action);if(items!=null)state.materials.put(id,items);if(first)state.unstarted.add(id);if(continuation!=null)state.continuations.put(id,continuation);throw e;}
     }
     public void save()throws IOException {
         if(!warning.isEmpty())throw new IOException(warning);

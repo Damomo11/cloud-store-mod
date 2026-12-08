@@ -17,6 +17,7 @@ public final class GhastFlight {
     private Vec3 routeStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
+    private Vec3 progressAnchor;
     private int still;
     private double clearanceY=Double.NaN;
     private Input lastCommand;
@@ -39,7 +40,7 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=landingCoast=0;last=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void route(List<Vec3> points){
@@ -112,6 +113,11 @@ public final class GhastFlight {
         var aim=direction.scale(Math.min(2,length-along)).subtract(across.scale(4));
         return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
     }
+    private boolean stalled(Vec3 pos){
+        // Small oscillations are not travel progress, even when each individual tick is moving.
+        if(progressAnchor==null || pos.distanceToSqr(progressAnchor)>=.04){progressAnchor=pos;still=0;}
+        return ++still>120;
+    }
     private boolean move(HappyGhast mount,boolean through,double speedLimit) {
         if(goal==null)return true;
         age++;
@@ -127,14 +133,14 @@ public final class GhastFlight {
             if(nextWaypoint())return false;
             goal=null;return true;
         }
-        if(last!=null && pos.distanceToSqr(last)<.00003)still++;else still=0;
+        boolean stalled=stalled(pos);
         last=pos;
         if(!through && settled(goal.subtract(pos),velocity)) {
             coast();
             if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
-        if(age>1200 || still>120)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
+        if(age>1200 || stalled)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
         Vec3 steer=!through && routeStart!=null && Double.isNaN(clearanceY)
             ?routeSteering(pos,routeStart,goal,velocity):steering(delta,velocity,through);
         if(steer.length()<.1){coast();return false;}
@@ -151,7 +157,7 @@ public final class GhastFlight {
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
             release();
             // Clear a blocked horizontal passage by moving above the nearby roof, then re-approach.
-            if(Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
+            if(routeStart==null && Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
                 var up=mount.getBoundingBox().move(0,.8,0).inflate(.06,0,.06);
                 var riderUp=rider.move(0,.8,0).inflate(.04,0,.04);
                 if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)

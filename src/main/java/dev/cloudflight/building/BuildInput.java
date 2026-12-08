@@ -61,6 +61,7 @@ public final class BuildInput {
         GhastBuilder.report(background?"鼠标已释放，可切换到其他应用；移动、点击和滚轮不会影响游戏，Esc 暂停。":"鼠标已锁定，人工输入仍被拦截；按 Esc 暂停后恢复手动操作。");
     }
     public static boolean key(int action,KeyEvent event){
+        if(action==InputConstants.PRESS&&event.key()==InputConstants.KEY_ESCAPE&&BuildAutoResume.cancelWaiting())return true;
         if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && locked()){toggleBackground();return true;}
         if(!locked()) {
             if(action==InputConstants.PRESS && resumeKey!=null && resumeKey.matches(event)
@@ -81,13 +82,14 @@ public final class BuildInput {
         catch(Exception error){GhastBuilder.report("无法恢复建筑 · "+FlightClient.message(error)+"。请打开自动建造页查看检查项与处理建议。");}
     }
     private static void render(GuiGraphicsExtractor g){
-        var mc=Minecraft.getInstance();if(mc.player==null || mc.level==null || !locked() || MinecraftCompat.screen(mc)!=null)return;
-        var project=BuildProjects.running();
+        var mc=Minecraft.getInstance();if(mc.player==null || mc.level==null || !locked()&&!BuildAutoResume.waiting() || MinecraftCompat.screen(mc)!=null)return;
+        var project=BuildAutoResume.waiting()?BuildProjects.selected():BuildProjects.running();
         if(project==null || !project.scope().equals(BuildProjects.scope()))return;
         String title="自动搭建 · "+project.name();
         String hint=(background?"鼠标自由 · ":"鼠标锁定 · ")+backgroundLabel()+(background?" 锁定鼠标":" 释放鼠标")+"  ·  Esc 暂停";
         var content=new java.util.ArrayList<String>();content.add(title);
-        if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
+        if(BuildAutoResume.waiting())content.add(BuildAutoResume.status());
+        else if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());
         content.add(hint);
         int longest=content.stream().mapToInt(mc.font::width).max().orElse(0);

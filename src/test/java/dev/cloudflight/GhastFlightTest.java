@@ -97,8 +97,10 @@ public final class GhastFlightTest {
         var captures=java.util.List.of(
             new Vec3[]{new Vec3(.0011363,.031356955,.1047169),new Vec3(-.000517,0,.00373282),new Vec3(0,.031356955,-.4910857)},
             // Captured Y186 stop: position is within20cm, but opposite corrections preserve riding inertia.
-            new Vec3[]{new Vec3(.04681609,-.142918378,.050194709),new Vec3(.010719289,0,-.012474921),new Vec3(1.5940968,0,0)});
-        for(var capture:captures)for(float yaw:new float[]{89.03132f,130.6761f,0,37,-122.12f})for(int delay:new int[]{1,2,3}){
+            new Vec3[]{new Vec3(.04681609,-.142918378,.050194709),new Vec3(.010719289,0,-.012474921),new Vec3(1.5940968,0,0)},
+            // Captured Y237 stop: the 11.9cm height offset leaves less lateral parking room.
+            new Vec3[]{new Vec3(-.12847339903,.11868317230563,.07396672026),new Vec3(-.00793347852,0,.00960803522),new Vec3(-1.02,.11868317230563,-3.54)});
+        for(var capture:captures)for(float yaw:new float[]{68.95189f,89.03132f,130.6761f,0,37,-122.12f})for(int delay:new int[]{1,2,3})for(boolean routed:new boolean[]{false,true}){
             var controller=new GhastFlight();
             Vec3 pos=capture[0],velocity=capture[1];int stableTicks=0;
             var queued=new java.util.ArrayDeque<Input>();for(int i=0;i<delay;i++)queued.addLast(i==0?new Input(false,false,false,true,false,false,false):Input.EMPTY);
@@ -108,15 +110,15 @@ public final class GhastFlightTest {
                 if(GhastFlight.settled(delta,velocity)){requested=Input.EMPTY;if(++stableTicks>=5){stopped=true;break;}}
                 else{
                     stableTicks=0;
-                    var steer=GhastFlight.routeSteering(pos,capture[2],Vec3.ZERO,velocity);
-                    requested=(Input)landingInput.invoke(controller,GhastFlight.steeringInput(steer,yaw,false,false,false),delta.lengthSqr()<.25);
+                    var steer=routed?GhastFlight.routeSteering(pos,capture[2],Vec3.ZERO,velocity):GhastFlight.steering(delta,velocity,false);
+                    requested=steer.length()<.1?Input.EMPTY:(Input)landingInput.invoke(controller,GhastFlight.steeringInput(steer,yaw,false,false,false),delta.lengthSqr()<.25);
                 }
                 var applied=queued.removeFirst();queued.addLast(requested);
                 velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
                     .add(acceleration(applied,yaw).scale(.03348227/.0310907));
                 pos=pos.add(velocity);velocity=velocity.scale(.91);
             }
-            check(stopped,"captured delayed riding input oscillated at yaw "+yaw+" with delay "+delay+", initial="+capture[0]+", position="+pos+", velocity="+velocity);
+            check(stopped,"captured delayed riding input oscillated at yaw "+yaw+" with delay "+delay+", routed="+routed+", initial="+capture[0]+", position="+pos+", velocity="+velocity);
             for(int tick=0;tick<30;tick++){
                 var applied=queued.removeFirst();queued.addLast(Input.EMPTY);
                 velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
@@ -127,6 +129,17 @@ public final class GhastFlightTest {
             var forward=new Input(true,false,false,false,false,false,false);
             check(landingInput.invoke(controller,forward,false).equals(forward),"continuous printing was delayed by parking pulse control");
         }
+        var stalled=GhastFlight.class.getDeclaredMethod("stalled",Vec3.class);stalled.setAccessible(true);
+        var oscillating=new GhastFlight();boolean detected=false;
+        for(int tick=0;tick<122;tick++){
+            var pos=new Vec3(-78966.6285+Math.sin(tick)*.01,238.918683,-37775.9293+Math.cos(tick)*.01);
+            detected|=(boolean)stalled.invoke(oscillating,pos);
+        }
+        check(detected,"captured Y237 oscillation bypassed recovery until the60-second waypoint timeout");
+        var traveling=new GhastFlight();
+        for(int tick=0;tick<1000;tick++)check(!(boolean)stalled.invoke(traveling,new Vec3(tick*.005,238.8,0)),"slow continuous travel was mistaken for a stalled waypoint");
+        var waypoint=GhastFlight.class.getDeclaredMethod("waypoint",Vec3.class);waypoint.setAccessible(true);waypoint.invoke(oscillating,Vec3.ZERO);
+        check(!(boolean)stalled.invoke(oscillating,Vec3.ZERO),"new waypoint inherited the previous stagnation counter");
         System.out.println("Passed swept waypoint, coasting, fixed-camera WASD and measured-inertia continuous cornering checks");
     }
 }

@@ -81,11 +81,11 @@ public final class GhastLayerSupportTest {
         for(var pos:List.of(lower,active,above))pending.put(pos.getY(),new LinkedHashMap<>(Map.of(pos,Blocks.STONE.defaultBlockState())));
         var advance=GhastBuilder.class.getDeclaredMethod("advanceLayer",int.class);advance.setAccessible(true);advance.invoke(controller,80);
         var target=GhastBuilder.class.getDeclaredMethod("targetAt",BlockPos.class);target.setAccessible(true);
-        check(target.invoke(controller,lower)!=null && target.invoke(controller,active)!=null && target.invoke(controller,above)==null,
+        check(target.invoke(controller,lower)==null && target.invoke(controller,active)!=null && target.invoke(controller,above)==null,
             "printing window lost pending lower work or admitted a future layer");
         var visible=GhastBuilder.class.getDeclaredMethod("visibleTargets");visible.setAccessible(true);
         try(var entries=(java.util.stream.Stream<?>)visible.invoke(controller)){
-            check(entries.count()==2,"visible receipt bookkeeping did not cover lower and active layers");
+            check(entries.count()==1,"visible receipt bookkeeping did not cover lower and active layers");
         }
         @SuppressWarnings("unchecked")var deferred=(Set<BlockPos>)field(controller,"deferredPlacement");
         @SuppressWarnings("unchecked")var attempts=(Map<BlockPos,Integer>)field(controller,"placeAttempts");
@@ -93,6 +93,11 @@ public final class GhastLayerSupportTest {
         advance.invoke(controller,81);
         check(deferred.isEmpty() && !attempts.containsKey(lower) && pending.get(77).containsKey(lower),
             "advancing failed to release a deferred target or discarded its missing-block record");
+        var resumeLayer=GhastBuilder.class.getDeclaredField("resumeLayer");resumeLayer.setAccessible(true);resumeLayer.setInt(controller,81);
+        var reconcile=GhastBuilder.class.getDeclaredMethod("reconcileDeferred");reconcile.setAccessible(true);reconcile.invoke(controller);
+        var ledger=(dev.cloudflight.building.GhastDeferredWork)field(controller,"deferred");
+        check(ledger.completedThrough()==80&&ledger.failed(lower)&&ledger.failed(active)&&!ledger.failed(above),
+            "saved working Y did not suppress unregistered old-layer work or skipped the active layer");
         var instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);var previous=instance.get(null);
         var running=GhastBuilder.class.getDeclaredField("running");running.setAccessible(true);boolean wasRunning=running.getBoolean(null);
         try {

@@ -212,6 +212,9 @@ public final class HubWarehouse {
         if (busy()) throw new IllegalStateException("正在等待云仓响应");
         autoLoginPending = false; loginFailures = 0; beginLogin();
     }
+    public void retryBuildingLogin(){
+        if(api!=null&&!loggedIn&&!busy&&!challenge&&!signingIn&&System.currentTimeMillis()>=nextLoginAttempt)login();
+    }
     private void beginLogin() {
         signingIn = true;
         status = api.session().isEmpty() ? "正在自动登录云仓…" : "正在恢复云仓登录…";
@@ -794,8 +797,8 @@ public final class HubWarehouse {
     /** Authenticated requests owned by the builder. The player's shopping cart is independent. */
     public void buildingRequest(String route, JsonObject body, Consumer<JsonObject> success, Consumer<String> failure) {
         requireLogin();
-        buildOwnedRequests=true;
-        if (!Set.of("/api/me","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw").contains(route)
+        if(!route.equals("/api/bots/ready"))buildOwnedRequests=true;
+        if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw").contains(route)
                 && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner)))
             throw new IllegalArgumentException("不支持的建造云仓操作");
         String selected=owner;
