@@ -10,6 +10,12 @@ import java.util.*;
 
 /** Small project index; detailed orders, inventory and events remain in each construction journal. */
 public final class BuildProjectData {
+    public enum Type {
+        BUILDING("普通建筑"), MAP_ART("立体地图画");
+        public final String label;
+        Type(String label){this.label=label;}
+        static Type read(JsonObject placement){return placement.has("buildingType")?valueOf(placement.get("buildingType").getAsString()):BUILDING;}
+    }
     public enum BuildingState {
         UNSTARTED("未开始"),BUILDING("建造中"),COMPLETE("建造完成"),SHELVED("搁置中");
         private final String label;
@@ -27,10 +33,11 @@ public final class BuildProjectData {
             if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}") || dimension.isBlank() || fingerprint.isBlank()
                     || !sourceSha256.matches("[a-f0-9]{64}") || confirmed<0 || remaining<0)throw new IllegalArgumentException("工程信息无效");
             if(!mount.isEmpty())UUID.fromString(mount);
-            placement=Objects.requireNonNull(placement).deepCopy();journals=List.copyOf(journals);
+            placement=Objects.requireNonNull(placement).deepCopy();Type.read(placement);journals=List.copyOf(journals);
             if(journals.size()>512 || journals.stream().anyMatch(p->!Path.of(p).isAbsolute()))throw new IllegalArgumentException("施工记录路径无效");
             Objects.requireNonNull(phase);Objects.requireNonNull(status);Instant.parse(createdAt);Instant.parse(updatedAt);
         }
+        public Type type(){return Type.read(placement);}
         public String stateLabel(){return phase.equals("complete")&&remaining>0?"施工结束（有遗留）":buildingState().label();}
         public String journal() {return journals.isEmpty()?"":journals.getLast();}
         public BuildingState buildingState(){return switch(phase){case "ready"->BuildingState.UNSTARTED;case "complete"->BuildingState.COMPLETE;case "paused","shelved"->BuildingState.SHELVED;default->BuildingState.BUILDING;};}
@@ -126,6 +133,15 @@ public final class BuildProjectData {
         state.unstarted.add(p.id());
         try{save();}catch(IOException error){state.projects.remove(p.id());state.unstarted.remove(p.id());if(previous==null)state.selected.remove(scope);else state.selected.put(scope,previous);throw error;}
         return p;
+    }
+    public void type(String id,Type type)throws IOException {
+        var p=Objects.requireNonNull(get(id));
+        if(!p.journals().isEmpty() || p.unresolvedOrder() || !firstStart(id))throw new IllegalStateException("有施工记录的工程需新建工程更换类型，以保留原断点");
+        var placement=p.placement().deepCopy();placement.addProperty("buildingType",type.name());
+        if(type==Type.BUILDING && placement.has("localMapFile"))throw new IllegalStateException("此工程从地图画文件创建，普通建筑请绑定已放置的投影");
+        var changed=new Project(id,p.name(),p.scope(),p.dimension(),p.fingerprint(),placement,p.sourceSha256(),p.mount(),p.journals(),p.phase(),p.status(),p.confirmed(),p.remaining(),p.layer(),false,p.createdAt(),Instant.now().toString());
+        var previous=state.checks.remove(id);var materials=state.materials.remove(id);state.projects.put(id,changed);
+        try{save();}catch(IOException error){state.projects.put(id,p);if(previous!=null)state.checks.put(id,previous);if(materials!=null)state.materials.put(id,materials);throw error;}
     }
     public void select(String id)throws IOException {
         Project p=Objects.requireNonNull(get(id),"建筑工程不存在");String previous=state.selected.put(p.scope(),id);

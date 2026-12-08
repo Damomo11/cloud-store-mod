@@ -43,8 +43,12 @@ public final class BuildView implements HubView {
         if(projection!=null&&!selectedId.isEmpty()){
             boolean loaded=BuildProjects.projectionLoaded(selectedId);
             projection.setMessage(Component.literal(loaded?"卸载投影":"载入投影"));
-            projection.active=!GhastBuilder.active()&&!querying();
-            projection.tooltip(loaded?"隐藏世界中的工程投影（不删除工程）":"在世界中显示此工程的投影位置");
+            var p=BuildProjects.data().get(selectedId);
+            if(p!=null&&p.type()==BuildProjectData.Type.MAP_ART){projection.setMessage(Component.literal("条带投影"));projection.active=false;projection.tooltip("按施工进度载入当前地图画条带");}
+            else {
+                projection.active=!GhastBuilder.active()&&!querying();
+                projection.tooltip(loaded?"隐藏世界中的工程投影（不删除工程）":"在世界中显示此工程的投影位置");
+            }
         }
         if(refreshBtn!=null)refreshBtn.active=!querying()&&!BuildProjects.materialBusy();
         if(scanBtn!=null){scanBtn.active=!BuildProjects.materialBusy();scanBtn.setMessage(Component.literal(querying()?"取消检查":"重扫现场"));}
@@ -197,7 +201,7 @@ public final class BuildView implements HubView {
                 ()->{if(can)tryStart();else selectTab(TAB_CONDITIONS);},"工程详情",()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS)));
         }
         if(p.buildingState()==BuildProjectData.BuildingState.COMPLETE){
-            if(p.remaining()>0)return new HeroPlan("施工流程结束 · 遗留 "+p.remaining()+" 处",p.status(),"遗留位置已记录，不再自动回头；可查看记录或只读复核现场",
+            if(p.remaining()>0 && next.action()!=BuildWorkflow.Action.REPAIR)return new HeroPlan("施工流程结束 · 遗留 "+p.remaining()+" 处",p.status(),"遗留位置已记录，不再自动回头；可查看记录或只读复核现场",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,"查看遗留记录",HubButton.Variant.SECONDARY,true,"查看坐标及未放置原因",
                 ()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.LOG)),"只读复核",()->runCheck(true));
             if(next.action()==BuildWorkflow.Action.REPAIR){
@@ -266,7 +270,7 @@ public final class BuildView implements HubView {
         if(!narrow){
             listW=Math.min(184,Math.max(138,w/4));
             int sbW=listW-4;
-            button("+ 新建建筑",left+10,top+10,sbW,projects.isEmpty()?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->shell.openModal(new BuildCreateModal())).tooltip("从已放置的 Litematica 投影创建工程");
+            button("+ 新建建筑",left+10,top+10,sbW,projects.isEmpty()?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->shell.openModal(new BuildCreateModal())).tooltip("选择普通建筑投影或本地立体地图画");
             int listTop=top+38,archiveY=top+h-30,listAreaH=Math.max(34,archiveY-listTop-6);
             int maxRows=Math.max(1,listAreaH/34);
             boolean needPager=projects.size()>maxRows;
@@ -310,7 +314,7 @@ public final class BuildView implements HubView {
             int btnY=top+h-38;
             boolean loggedIn=FlightClient.instance().warehouse().loggedIn();
             int createW=Math.min(188,loggedIn?dw-24:(dw-32)/2+20);
-            heroPrimaryBtn=button("+ 从已放置投影创建建筑",dx+12,btnY,createW,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal()));
+            heroPrimaryBtn=button("+ 新建建筑工程",dx+12,btnY,createW,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal()));
             if(!loggedIn&&dw-createW-36>=88){
                 button("去登录云仓",dx+18+createW,btnY,Math.min(112,dw-createW-30),HubButton.Variant.SECONDARY,()->shell.openTab(NavTab.WAREHOUSE));
             }

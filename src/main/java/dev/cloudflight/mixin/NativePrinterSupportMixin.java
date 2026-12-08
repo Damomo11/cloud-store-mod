@@ -26,6 +26,8 @@ public abstract class NativePrinterSupportMixin extends Guide {
     @Inject(method="onBuildActionMissingBlock",at=@At("HEAD"),cancellable=true)
     private void flightConsole$support(BlockMatchResult match,CallbackInfoReturnable<Result> ci){
         if(!GhastBuilder.active())return;
+        var mapFace=GhastBuilder.mapSupport(blockPos);
+        if(mapFace!=null){ci.setReturnValue(Result.success(new Action().setSides(mapFace).setRequiresSupport()));return;}
         var side=GhastPlacement.supportAt(level,blockPos,requiredState);if(side==null)return;
         var action=new Action().setSides(side).setRequiresSupport();
         if(!GhastPlacement.faceOnly(requiredState))action.setLookDirection(

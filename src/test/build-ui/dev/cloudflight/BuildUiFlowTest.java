@@ -9,8 +9,11 @@ public final class BuildUiFlowTest {
   BuildProjects.store=new BuildProjectData(Files.createTempDirectory("build-ui").resolve("projects.json"));var p=BuildProjects.store.create("宝塔","a".repeat(24)+"/"+java.util.UUID.randomUUID(),"minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");BuildProjects.selected="";
   for(int width:new int[]{320,440,490,560,720}){
    var empty=new HubShellScreen();new BuildView().init(empty,0,0,width,300);layout(empty,width,300);
-   var begin=button(empty,"+ 从已放置投影创建建筑");begin.action.run();
+   var begin=button(empty,"+ 新建建筑工程");begin.action.run();
    check(empty.modal instanceof BuildCreateModal&&BuildProjects.starts==0,"first-use entry missing or auto-started");
+   empty.buttons.clear();empty.modal.init(empty,0,0,width,292);button(empty,"立体地图画").action.run();
+   empty.buttons.clear();empty.modal.init(empty,0,0,width,292);layout(empty,width,292);
+   check(button(empty,"旋转 0°").active&&button(empty,"创建并检查").active,"map file workflow inaccessible");
   }
   BuildProjects.selected=p.id();
   var manualPanel=new BuildView();var manualShell=new HubShellScreen();manualPanel.init(manualShell,0,0,560,300);

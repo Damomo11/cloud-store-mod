@@ -35,7 +35,7 @@ public final class BuildProjects {
     private static long materialReceiptSequence;
     private static String materialReconcileRequest="";
     private static Path root(){return storageRoot==null?FabricLoader.getInstance().getConfigDir().resolve("flight-console"):storageRoot;}
-    private static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
+    static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
     private BuildProjects() {}
     public static boolean supported(){return dev.cloudflight.compat.PrinterCapabilities.supported();}
     public static BuildProjectData data(){
@@ -176,19 +176,43 @@ public final class BuildProjects {
         if(!placements().contains(choice))throw new IllegalStateException("所选投影已被移除，请重新选择");
         return capture(name,choice);
     }
+    public static void setType(String id,BuildProjectData.Type type)throws Exception {
+        var p=Objects.requireNonNull(selected());
+        if(!id.equals(p.id()) || GhastBuilder.active() || materialBusy() || materialPending(id) || pending(p) || checkJob!=null&&!checkJob.done())
+            throw new IllegalStateException("请先结束检测、施工并核对原单");
+        data().type(id,type);
+    }
+    public static String suggestedMapOrigin(){
+        var player=Minecraft.getInstance().player;return player==null?"":player.blockPosition().toShortString();
+    }
+    public static BuildProjectData.Project createMap(String name,Path file,int x,int y,int z,String rotation,String mirror)throws Exception {
+        if(GhastBuilder.active() || materialBusy() || checkJob!=null&&!checkJob.done())throw new IllegalStateException("请先结束当前施工或检测");
+        if(!Files.isRegularFile(file)||!file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".litematic"))throw new IllegalArgumentException("请选择本地 .litematic 文件");
+        if(Math.abs((long)x)>30_000_000 || Math.abs((long)z)>30_000_000 || Math.abs((long)y)>8192)throw new IllegalArgumentException("建筑原点超出世界坐标范围");
+        var json=new JsonObject();json.addProperty("rotation",net.minecraft.world.level.block.Rotation.valueOf(rotation).name());json.addProperty("mirror",net.minecraft.world.level.block.Mirror.valueOf(mirror).name());
+        json.add("origin",new Gson().toJsonTree(List.of(x,y,z)));json.addProperty("buildingType",BuildProjectData.Type.MAP_ART.name());json.addProperty("localMapFile",true);
+        String sha=hash(file);Path copy=sourceCopy(file,sha);
+        json.addProperty("schematic",copy.toString());String fingerprint=copy+"|"+json.get("origin")+"|"+rotation+"|"+mirror;
+        if(list().stream().anyMatch(p->p.fingerprint().equals(fingerprint)))throw new IllegalStateException("此位置已绑定同一地图画");
+        return data().create(name.isBlank()?file.getFileName().toString().replaceFirst("(?i)[.]litematic$",""):name,scope(),FlightClient.instance().dimension(),fingerprint,json,sha,"");
+    }
     private static BuildProjectData.Project capture(String name)throws Exception {return capture(name,DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement());}
     private static BuildProjectData.Project capture(String name,SchematicPlacement placement)throws Exception {
         if(placement==null)throw new IllegalStateException("请从已放置的投影中选择一个");Path file=placement.getSchematicFile();
         if(file==null || !Files.isRegularFile(file))throw new IllegalStateException("所选投影没有可读取的源文件");
         if(placement.getEnabledRelativeSubRegionPlacements().isEmpty())throw new IllegalStateException("所选投影没有已启用的子区域，请先启用要施工的区域");
-        String sha=hash(file);Path copy=root().resolve("build-sources").resolve(sha).resolve(file.getFileName());Files.createDirectories(copy.getParent());
-        if(!Files.exists(copy)){Path temporary=Files.createTempFile(copy.getParent(),"source-",".tmp");try{Files.copy(file,temporary,StandardCopyOption.REPLACE_EXISTING);if(!hash(temporary).equals(sha))throw new IOException("复制投影期间源文件发生变化");Files.move(temporary,copy,StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(temporary);}}
-        if(!hash(copy).equals(sha))throw new IOException("工程投影副本校验失败，请保留文件并反馈");
+        String sha=hash(file);Path copy=sourceCopy(file,sha);
         var json=enabledPlacement(placement.toJson());json.addProperty("schematic",copy.toAbsolutePath().toString());
         String fingerprint=GhastProjectionPlan.fingerprint(placement);fingerprint=copy.toAbsolutePath()+fingerprint.substring(fingerprint.indexOf('|'));
         for(var existing:list())if(existing.fingerprint().equals(fingerprint))throw new IllegalStateException("这个投影已绑定建筑“"+existing.name()+"”，请直接选择该工程");
         var project=data().create(name.isBlank()?placement.getName():name,scope(),FlightClient.instance().dimension(),fingerprint,json,sha,"");
         log(project,"project_created","已创建建筑并保存投影副本",Map.of("originalFile",file.toString(),"sourceSha256",sha));return project;
+    }
+    private static Path sourceCopy(Path file,String sha)throws Exception {
+        Path copy=root().resolve("build-sources").resolve(sha).resolve(file.getFileName());Files.createDirectories(copy.getParent());
+        if(!Files.exists(copy)){Path temporary=Files.createTempFile(copy.getParent(),"source-",".tmp");try{Files.copy(file,temporary,StandardCopyOption.REPLACE_EXISTING);if(!hash(temporary).equals(sha))throw new IOException("复制投影期间源文件发生变化");Files.move(temporary,copy,StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(temporary);}}
+        if(!hash(copy).equals(sha))throw new IOException("工程投影副本校验失败，请保留文件并反馈");
+        return copy.toAbsolutePath();
     }
     private static String hash(Path path)throws Exception {
         var digest=MessageDigest.getInstance("SHA-256");
@@ -223,10 +247,14 @@ public final class BuildProjects {
             throw new IllegalStateException("恢复前请关闭当前容器并放回鼠标上的物品");
         var p=selected();if(p==null)p=capture(new GhastProjectionPlan().name());
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
-        restore(p);
-        if(!p.fingerprint().equals(new GhastProjectionPlan().fingerprint()))throw new IllegalStateException("工程绑定的投影无法恢复");
-        if(!hash(DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement().getSchematicFile()).equals(p.sourceSha256()))
-            throw new IllegalStateException("投影源文件已修改，请重新创建建筑工程");
+        if(p.type()==BuildProjectData.Type.MAP_ART){
+            if(!hash(Path.of(p.placement().get("schematic").getAsString())).equals(p.sourceSha256()))throw new IllegalStateException("地图画源文件校验失败");
+        }else{
+            restore(p);
+            if(!p.fingerprint().equals(GhastProjectionPlan.fingerprint(DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement())))throw new IllegalStateException("工程绑定的投影无法恢复");
+            if(!hash(DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement().getSchematicFile()).equals(p.sourceSha256()))
+                throw new IllegalStateException("投影源文件已修改，请重新创建建筑工程");
+        }
         for(var other:list())if(!other.id().equals(p.id()) && !other.journal().isEmpty()) {
             var saved=readCheckpoint(Path.of(other.journal()));
             if(saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean())
@@ -264,10 +292,7 @@ public final class BuildProjects {
         return value;
     }
     private static com.google.gson.JsonObject readCheckpoint(Path journal)throws Exception {
-        Path file=checkedJournal(journal).resolve("checkpoint.json");
-        if(!Files.isRegularFile(file))return null;
-        if(Files.size(file)>32*1024*1024)throw new IOException("施工检查点过大");
-        return JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        return GhastBuildJournal.readCheckpoint(checkedJournal(journal),null);
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
     private static boolean pending(BuildProjectData.Project p)throws Exception {
@@ -335,8 +360,9 @@ public final class BuildProjects {
         GhastBuilder.start();
     }
     public static void restoreBoundProjection()throws Exception {
-        if(!GhastBuilder.active())throw new IllegalStateException("只有施工中的建筑才自动恢复投影");restore(Objects.requireNonNull(running()));
+        if(!GhastBuilder.active())throw new IllegalStateException("只有施工中的建筑才自动恢复投影");var p=Objects.requireNonNull(running());if(p.type()!=BuildProjectData.Type.MAP_ART)restore(p);
     }
+    static boolean samePlacement(BuildProjectData.Project p,SchematicPlacement candidate){return bound(p,candidate);}
     private static boolean bound(BuildProjectData.Project p,SchematicPlacement candidate){
         String fingerprint=GhastProjectionPlan.fingerprint(candidate);if(p.fingerprint().equals(fingerprint))return true;
         int at=fingerprint.indexOf('|'),wanted=p.fingerprint().indexOf('|');var json=candidate.toJson();return at>=0&&wanted>=0&&json.has("hash_code")&&p.placement().has("hash_code")&&json.get("hash_code").equals(p.placement().get("hash_code"))&&fingerprint.substring(at).equals(p.fingerprint().substring(wanted));
@@ -347,11 +373,13 @@ public final class BuildProjects {
         var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(GhastBuilder.active()||checkJob!=null&&!checkJob.done())throw new IllegalStateException("请先暂停施工或结束检测，再操作投影");
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+        if(p.type()==BuildProjectData.Type.MAP_ART)throw new IllegalStateException("地图画在施工时自动载入当前条带");
         boolean loaded=projectionLoaded(id);if(loaded)unloadProjection(p);else restore(p);
         log(p,"project_projection_changed",loaded?"玩家卸载工程投影":"玩家载入工程投影",Map.of("loaded",!loaded,"buildingState",p.buildingState().label()));
     }
     private static void releaseInactiveProjection(BuildProjectData.Project p){
         var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null||!p.scope().equals(scope())||!p.dimension().equals(FlightClient.instance().dimension()))return;
+        if(p.type()==BuildProjectData.Type.MAP_ART)return;
         try{unloadProjection(p);log(p,"project_projection_released","建筑已搁置或完成，释放投影；需要查看时可手动载入",Map.of("buildingState",p.buildingState().label()));}
         catch(RuntimeException e){log(p,"project_projection_release_failed",FlightClient.message(e),Map.of());GhastBuilder.report("工程状态已保存，投影未能卸载 · "+FlightClient.message(e));}
     }
@@ -362,7 +390,7 @@ public final class BuildProjects {
     }
     private static SchematicPlacement restore(BuildProjectData.Project project)throws Exception {return restore(project,true);}
     private static SchematicPlacement restore(BuildProjectData.Project project,boolean show)throws Exception {
-        var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();var json=enabledPlacement(project.placement());
+        var manager=DataManager.getSchematicPlacementManager();var previous=manager.getSelectedSchematicPlacement();var json=enabledPlacement(project.placement());json.remove("buildingType");
         if(!show)json.addProperty("enable_render",false);
         Path file=Path.of(json.get("schematic").getAsString());
         if(!Files.isRegularFile(file)){
@@ -392,6 +420,7 @@ public final class BuildProjects {
     public static AutoCloseable restoreForCheck(String id)throws Exception {
         var p=data().get(id);if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
         if(!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请进入建筑所在维度："+p.dimension());
+        if(p.type()==BuildProjectData.Type.MAP_ART)return ()->{};
         var manager=DataManager.getSchematicPlacementManager();var before=placements();var lease=new BuildProjectionLease();
         var target=before.stream().filter(c->c.isEnabled()&&p.fingerprint().equals(GhastProjectionPlan.fingerprint(c))).findFirst().orElse(null);
         if(target==null)target=restore(p,false);else manager.setSelectedSchematicPlacement(target);
@@ -544,6 +573,7 @@ public final class BuildProjects {
     }
     public static List<String> details(String id){
         var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
+        lines.add("建筑类型 · "+p.type().label);
         lines.add("建筑 · "+p.name());lines.add("状态 · "+p.stateLabel());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
         lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("状态转换 · "+metric(metrics,"stateTransitions")+" 次 · 补货停靠 "+metric(metrics,"supplyCycles")+" 次");lines.add("未观测间隔 · "+BuildProjectHistory.duration(metric(metrics,"unobservedMillis"))+"（不计施工时间）");lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
         lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");

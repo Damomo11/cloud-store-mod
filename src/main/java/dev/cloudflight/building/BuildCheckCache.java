@@ -7,7 +7,7 @@ import java.util.*;
 /** Reusable observation data is separate from current equipment and a new order's authoritative preview. */
 public final class BuildCheckCache {
     private BuildCheckCache(){}
-    public static String sceneKey(BuildProjectData.Project p){return p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
+    public static String sceneKey(BuildProjectData.Project p){return (p.type()==BuildProjectData.Type.MAP_ART?"map|":"")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
     public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
         return p!=null&&!flag(check,"sceneInvalid")&&!sceneFailure(check)&&p.scope().equals(scope)&&p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))
             &&scope.equals(HubCloudApi.text(check,"scope",""))&&check.has("materials")&&check.get("materials").isJsonObject()

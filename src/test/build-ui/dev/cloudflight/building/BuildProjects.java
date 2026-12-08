@@ -2,6 +2,9 @@ package dev.cloudflight.building;
 import java.util.*;import com.google.gson.*;import java.nio.file.*;
 public final class BuildProjects {
  public static BuildProjectData store;public static String selected="";public static BuildStartCheck job;public static int starts,checks,refreshes,deletes;public static boolean current,checkFails,loaded,reusable;public static List<String> blocked=List.of();public static List<BuildMaterialPlan.Material> materials=List.of();
+ public static String suggestedMapOrigin(){return "0, 64, 0";}
+ public static void setType(String id,BuildProjectData.Type type)throws Exception{store.type(id,type);}
+ public static BuildProjectData.Project createMap(String name,Path file,int x,int y,int z,String rotation,String mirror)throws Exception{var p=create(name,null);store.type(p.id(),BuildProjectData.Type.MAP_ART);return store.get(p.id());}
  public static boolean supported(){return true;}public static List<BuildProjectData.Project> list(){return selected.isEmpty()?List.of():List.of(store.get(selected));}public static BuildProjectData.Project selected(){return store.get(selected);}public static String warning(){return "";}public static void requestHistory(String id){}public static void requestHistory(String id,boolean force){}public static List<String> blockers(){return blocked;}
  public static List<fi.dy.masa.litematica.schematic.placement.SchematicPlacement> placements(){return List.of(new fi.dy.masa.litematica.schematic.placement.SchematicPlacement());}
  public static BuildProjectData.Project create(String name,fi.dy.masa.litematica.schematic.placement.SchematicPlacement placement)throws Exception{var p=store.create(name,"a".repeat(24)+"/"+java.util.UUID.randomUUID(),"minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");selected=p.id();return p;}

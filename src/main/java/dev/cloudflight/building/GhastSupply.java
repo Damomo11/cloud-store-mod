@@ -23,7 +23,16 @@ public final class GhastSupply {
     private JsonObject stock;
     private boolean waiting,ready,preflight=true,delivery,submitted;
     private String stage="stock",error="",fatal="";
-    private String receiptBot="";
+    private String receiptBot="",requestId="";
+    private boolean trackedRequest;
+    private int replayCount;
+    private boolean statusNeedsReview;
+    private long reviewStarted;
+    private Map<Item,Long> requiredNow;
+    private final Map<Item,Long> serverDelivered=new LinkedHashMap<>();
+    private boolean hasServerReceipt;
+    void essential(Map<Item,Long> required){requiredNow=Map.copyOf(required);}
+
     private String taskPhase="",taskMessage="";
     private long receivedCount;
     private long retryUntil;
@@ -34,7 +43,8 @@ public final class GhastSupply {
     private boolean inventoryComplete,fullWakeIssued;
     private HubDeliveryReply.Kind deliveryKind=HubDeliveryReply.Kind.OTHER;
     private String deliveryMessage="";
-    private int partialBatches,serial;
+    private int partialBatches,serial,submissions;
+    int submissions(){return submissions;}
     private String craftItem="";
     private String craftRequestId="";
     private long craftSequence,craftStockStarted;
@@ -93,6 +103,9 @@ public final class GhastSupply {
             "submitted",submitted,"started",started,"stage",stage,"receiptBot",receiptBot,"partialBatches",partialBatches,"fatal",fatal)).getAsJsonObject();
         json.addProperty("deliveryKind",deliveryKind.name());json.addProperty("deliveryMessage",deliveryMessage);json.addProperty("deliveryReceiptAt",deliveryReceiptAt);json.addProperty("firstItemAt",firstItemAt);
         json.addProperty("emptyBoxTarget",emptyBoxTarget);json.addProperty("looseOnly",looseOnly);
+        json.addProperty("requestId",requestId);json.addProperty("trackedRequest",trackedRequest);json.addProperty("statusNeedsReview",statusNeedsReview);json.addProperty("replayCount",replayCount);
+        json.add("verifiedDelta",new Gson().toJsonTree(ids(lastReceived)));json.addProperty("waitReason",status());
+        if(hasServerReceipt)json.add("serverDelivered",new Gson().toJsonTree(ids(serverDelivered)));
         if(looseOnly)json.add("receiptBaseline",new Gson().toJsonTree(receiptBefore==null?Map.of():ids(receiptBefore)));
         return json;
     }
@@ -105,6 +118,11 @@ public final class GhastSupply {
         saved.getAsJsonObject("baseline").entrySet().forEach(e->supply.before.put(item(e.getKey()),e.getValue().getAsLong()));
         supply.started=HubCloudApi.number(saved,"started",System.currentTimeMillis());
         supply.receiptBot=HubCloudApi.text(saved,"receiptBot","");
+        supply.requestId=HubCloudApi.text(saved,"requestId","");supply.trackedRequest=HubCloudApi.flag(saved,"trackedRequest");
+        if(supply.trackedRequest&&!supply.requestId.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))throw new IllegalStateException("原取货单编号无效");
+        supply.statusNeedsReview=HubCloudApi.flag(saved,"statusNeedsReview");
+        supply.replayCount=(int)Math.clamp(HubCloudApi.number(saved,"replayCount",0),0,1);
+        if(saved.has("serverDelivered")){supply.hasServerReceipt=true;saved.getAsJsonObject("serverDelivered").entrySet().forEach(e->supply.serverDelivered.put(item(e.getKey()),e.getValue().getAsLong()));}
         if(saved.has("deliveryKind"))try{supply.deliveryKind=HubDeliveryReply.Kind.valueOf(saved.get("deliveryKind").getAsString());}catch(RuntimeException invalid){throw new IllegalStateException("原单交货回执类型无效",invalid);}
         supply.deliveryMessage=HubCloudApi.text(saved,"deliveryMessage","");supply.deliveryReceiptAt=HubCloudApi.number(saved,"deliveryReceiptAt",0);supply.firstItemAt=HubCloudApi.number(saved,"firstItemAt",0);
         if(saved.has("partialBatches")) {
@@ -135,7 +153,12 @@ public final class GhastSupply {
         catch(RuntimeException invalid){throw new IllegalStateException("原单空盒计划无效",invalid);}
         if(supply.emptyBoxTarget<0||supply.emptyBoxTarget>4)throw new IllegalStateException("原单空盒计划无效");
         supply.stage=HubCloudApi.text(saved,"stage","uncertain").equals("receive")?"receive":"uncertain";
-        return supply;
+        supply.resumeOriginal();return supply;
+    }
+    void resumeOriginal(){
+        if(!submitted||!trackedRequest||hasServerReceipt)return;
+        reviewStarted=System.currentTimeMillis();
+        if(statusNeedsReview){fatal="";statusNeedsReview=false;stage="uncertain";next=0;}
     }
     public void message(String raw) {
         if(!submitted)return;String reply=HubCraftReply.trustedMessage(raw,cloud.selfName(),List.of(receiptBot,cloud.effectiveBot()));
@@ -187,7 +210,7 @@ public final class GhastSupply {
         if(!cloud.loggedIn() || !owner.equals(cloud.owner()) || !owner.equals(cloud.defaultOwner()))throw new IllegalStateException("云仓登录或默认仓库已变化");
         if(!GhastBuilder.onBack())throw new IllegalStateException("补货必须站在本任务乐魂背顶");
         if(submitted&&(stage.equals("receive")||stage.equals("uncertain"))){observeDelivery(now);if(inventoryComplete)stage="receive";}
-        if(!fatal.isEmpty()&&!(submitted&&stage.equals("receive")&&inventoryComplete))throw new IllegalStateException(fatal);
+        if(!fatal.isEmpty()&&!(submitted&&stage.equals("receive")&&inventoryComplete&&(!trackedRequest||hasServerReceipt&&receiptMatches())))throw new IllegalStateException(fatal);
         if(stage.equals("craft")){
             var receipt=cloud.lastCraftNotice();if(receipt.sequence()>craftSequence&&receipt.item().equals(craftItem)&&receipt.owner().equals(owner)){
                 if(receipt.kind().error()){craftFailure(receipt.message());return;}
@@ -241,7 +264,7 @@ public final class GhastSupply {
             case "craftReconcile" -> {
                 if(now-recoveryStarted>300000)throw new IllegalStateException("原合成任务五分钟内未结清，已停止重试 · "+craftItem);
                 request("/api/me",null,r -> {
-                    if(!taskIdle(r)){recoveryStarted=System.currentTimeMillis();next=recoveryStarted+3000;return;}
+                    if(!taskIdle(r)){next=System.currentTimeMillis()+3000;return;}
                     craftRetries++;
                     GhastBuilder.record("craft_retry_reconciled",Map.of("item",craftItem,"retry",craftRetries,"reply",recoveryReceipt));
                     stage="stock";next=System.currentTimeMillis()+1000;
@@ -256,23 +279,23 @@ public final class GhastSupply {
                 }
                 if(!HubCloudApi.array(r,"shortages").isEmpty() || !HubCloudApi.array(r,"shortage").isEmpty())
                     throw new IllegalStateException("云仓在补货前出现缺货 "+r.get("shortage"));
-                stage="submit";
+                trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;stage="submit";
             });
             case "submit" -> {
+                reviewStarted=now;statusNeedsReview=false;requestId=UUID.randomUUID().toString();replayCount=0;serverDelivered.clear();hasServerReceipt=false;
                 receivedCount=0;receiptBot="";taskPhase=taskMessage="";
                 before=carried();started=now;submitted=true;delivery=true;lastReceived=Map.of();receivedAt=firstItemAt=deliveryReceiptAt=0;fullWakeIssued=false;deliveryKind=HubDeliveryReply.Kind.OTHER;deliveryMessage="";deliveryWindow.reset();
                 receiptBefore=looseOnly?GhastInventory.counts(true):before;
-                GhastBuilder.record("withdraw_intent",Map.of("batch",serial,"order",order,"expected",ids(expected),"baseline",ids(before)));
-                GhastBuilder.persistIntent();
-                request("/api/action/withdraw",body(),r -> {
-                    GhastBuilder.record("withdraw_accepted",Map.of("batch",serial,"response",r));stage="receive";next=System.currentTimeMillis()+1000;
-                });
+                GhastBuilder.record("withdraw_intent",Map.of("batch",serial,"requestId",requestId,"order",order,"expected",ids(expected),"baseline",ids(before)));
+                GhastBuilder.persistIntent();submissions++;
+                submitOriginal();
             }
             case "receive" -> receive(now);
             case "uncertain" -> {
                 if(inventoryComplete) {
                     stage="receive";return;
                 }
+                if(trackedRequest){lookupOriginal(now);return;}
                 request("/api/me",null,r -> {
                     if(r.has("active") && r.get("active").isJsonObject())stage="receive";
                     else fatal="订单响应不明确，保留原单等待核对，尚未补发";
@@ -280,6 +303,43 @@ public final class GhastSupply {
             }
             default -> throw new IllegalStateException("未知补货阶段 "+stage);
         }
+    }
+    private void submitOriginal(){
+        var payload=body();if(trackedRequest)payload.addProperty("requestId",requestId);
+        request("/api/action/withdraw",payload,r->{
+            GhastBuilder.record("withdraw_accepted",Map.of("batch",serial,"requestId",requestId,"response",r));
+            stage="receive";next=System.currentTimeMillis()+1000;
+        });
+    }
+    private void lookupOriginal(long now){
+        var query=new JsonObject();query.addProperty("ownerUuid",owner);query.addProperty("requestId",requestId);
+        request("/api/action/withdraw/status",query,r->{
+            var result=r.getAsJsonObject("withdrawal");
+            if(result==null||!requestId.equals(HubCloudApi.text(result,"requestId","")))throw new IllegalStateException("原取货单编号无法核实");
+            String state=HubCloudApi.text(result,"status","");
+            switch(state){
+                case "not_started","not_found" -> {
+                    if(receivedCount!=0||!taskIdle(r)||replayCount>0)throw new IllegalStateException("仓库查无原单且实收或任务状态仍需核对");
+                    replayCount++;GhastBuilder.persistIntent();submitOriginal();
+                }
+                case "queued","running" -> {
+                    if(now-Math.max(reviewStarted,started)>300000){statusNeedsReview=true;throw new IllegalStateException("原取货单超过五分钟仍未结清 · "+requestId);}
+                    stage="uncertain";next=now+3000;
+                }
+                case "no_delivery","delivered" -> {
+                    var receipt=result.getAsJsonObject("receipt");serverDelivered.clear();
+                    for(var value:HubCloudApi.array(receipt,"delivered")){
+                        var row=value.getAsJsonObject();var id=item(HubCloudApi.text(row,"itemId","minecraft:air"));long n=HubCloudApi.number(row,"amount",-1);
+                        if(n<=0 || !expected.containsKey(id))throw new IllegalStateException("原单实物交付明细无效");
+                        serverDelivered.merge(id,n,Math::addExact);
+                    }
+                    hasServerReceipt=true;deliveryKind=state.equals("no_delivery")?HubDeliveryReply.Kind.UNAVAILABLE:HubDeliveryReply.Kind.PARTIAL;
+                    deliveryMessage="仓库原单回执 "+requestId;stage="receive";next=now+1000;
+                    GhastBuilder.persistIntent();
+                }
+                default -> {statusNeedsReview=true;throw new IllegalStateException("原取货单需要现场核对 · "+requestId+" · "+state);}
+            }
+        });
     }
     private void allocateEmptyBoxes(JsonObject inventory){
         int left=Math.min(emptyBoxTarget,Math.max(0,GhastInventory.emptySlots()-6));expected.clear();order.clear();
@@ -307,6 +367,9 @@ public final class GhastSupply {
             GhastBuilder.record("stock_quote_expired",Map.of("quotedRequests",HubCloudApi.array(stock,"quotedRequests"),
                 "demand",ids(demand),"inventory",ids(have)));
             stage="stock";next=System.currentTimeMillis()+500;return;
+        }
+        if(requiredNow!=null){
+            demand.replaceAll((item,n)->Math.min(n,Math.max(requiredNow.getOrDefault(item,0L),have.getOrDefault(item,0L)+available.getOrDefault(item,0L))));
         }
         for(var e:demand.entrySet()) {
             long missing=e.getValue()-have.getOrDefault(e.getKey(),0L)-available.getOrDefault(e.getKey(),0L);
@@ -420,18 +483,24 @@ public final class GhastSupply {
         GhastBuilder.record("batch_planned",Map.of("batch",serial,"order",order,"contents",ids(expected),"freeAfter",free));
         stage="quote";
     }
+    private boolean receiptMatches(){
+        return expected.keySet().stream().allMatch(i->lastReceived.getOrDefault(i,0L).equals(serverDelivered.getOrDefault(i,0L)));
+    }
     private void receive(long now) {
         if(inventoryComplete&&!deliveryWindow.fullStable(now)){next=now+250;return;}
         if(inventoryComplete) {
+            if(trackedRequest&&!hasServerReceipt){lookupOriginal(now);return;}
+            if(trackedRequest&&!receiptMatches())throw new IllegalStateException("原取货单的实物交付明细与背包增量不一致，已保留原单");
             request("/api/me",null,r -> {
                 long checked=System.currentTimeMillis();observeDelivery(checked);boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);
-                if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked))finishDelivery(checked);else next=checked+3000;
+                if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)&&(!trackedRequest||hasServerReceipt&&receiptMatches()))finishDelivery(checked);else next=checked+3000;
             });return;
         }
+        if(trackedRequest&&!hasServerReceipt&&now-started>15000){lookupOriginal(now);return;}
         if(now-started>15000)request("/api/me",null,r -> {
             long checked=System.currentTimeMillis();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);observeDelivery(checked);
-            if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)){finishDelivery(checked);return;}
-            if(idle && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE)) {
+            if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)&&(!trackedRequest||hasServerReceipt&&receiptMatches())){finishDelivery(checked);return;}
+            if(idle && (!hasServerReceipt || receiptMatches()) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE)) {
                 var actual=carried();
                 var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,n-lastReceived.getOrDefault(type,0L))));
                 boolean missing=false;

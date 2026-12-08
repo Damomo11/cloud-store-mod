@@ -29,6 +29,21 @@ public final class GhastProjectionPlan {
     private final Minecraft mc = Minecraft.getInstance();
     private final Level world = mc.level, preview = SchematicWorldHandler.getSchematicWorld();
     private final SchematicPlacement placement = DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement();
+    final MapArtWork map;
+    private final BuildProjectData.Project mapProject;
+    private final Map<Long,List<BlockPos>> sourceChunks=new HashMap<>();
+    private Set<BlockPos> pending=Set.of();
+    void requireEcho(Set<BlockPos> positions){pending=positions;}
+    static long chunkKey(int x,int z){return ((long)x<<32)^(z&0xffffffffL);}
+    List<BlockPos> chunkTargets(int x,int z){return sourceChunks.getOrDefault(chunkKey(x,z),List.of());}
+    BlockState wantedAt(BlockPos p){
+        var row=targets.get(p.getY());var planned=row==null?null:row.get(p);
+        if(planned!=null || map!=null)return planned;
+        if(!done||boxes.stream().noneMatch(b->b.contains(p)))return null;
+        var state=projected.getBlockState(p);return state.isAir()?null:state;
+    }
+    void markNeeded(BlockPos p,BlockState state){targets.computeIfAbsent(p.getY(),k->new LinkedHashMap<>()).put(p.immutable(),state);}
+    private final Set<BlockPos> obstructed=new HashSet<>();
     private final GhastTargetWorld targetWorld;
     private final fi.dy.masa.litematica.world.WorldSchematic projected;
     private final List<Bounds> boxes, others;
@@ -46,7 +61,15 @@ public final class GhastProjectionPlan {
     private String route = "";
     private List<String> batch = List.of();
 
-    public GhastProjectionPlan() {
+    public GhastProjectionPlan(){this(null);}
+    public GhastProjectionPlan(BuildProjectData.Project project){this(project,null);}
+    GhastProjectionPlan(BuildProjectData.Project project,MapArtWork previous) {
+        mapProject=project!=null&&project.type()==BuildProjectData.Type.MAP_ART?project:null;
+        map=mapProject==null?null:previous!=null?previous:new MapArtWork(mapProject);
+        if(map!=null){
+            if(mc.player==null||world==null)throw new IllegalStateException("等待进入地图画所在世界");
+            targetWorld=new GhastTargetWorld(mc,null);projected=targetWorld.world();boxes=List.of();others=otherBounds();transform=project.fingerprint();return;
+        }
         if (mc.player == null || world == null || preview == null) throw new IllegalStateException("等待进入投影所在的世界");
         if (placement == null || !placement.isEnabled()) throw new IllegalStateException("请在 Litematica 中选中已启用的投影");
         targetWorld=new GhastTargetWorld(mc,placement);projected=targetWorld.world();
@@ -63,9 +86,20 @@ public final class GhastProjectionPlan {
                     new BlockPos(Math.max(a.getX(),b.getX()), Math.max(a.getY(),b.getY()), Math.max(a.getZ(),b.getZ()))); }).toList();
     }
 
+    void window(Map<BlockPos,BlockState> blocks){
+        var obstacles=otherBounds();
+        if(blocks.keySet().stream().anyMatch(p->obstacles.stream().anyMatch(b->b.contains(p))))throw new IllegalStateException("地图画当前施工段与其他投影重叠");
+        for(var state:new LinkedHashSet<>(blocks.values())){
+            var items=costs.computeIfAbsent(state,v->List.copyOf(MaterialCache.getInstance().getItems(v)));
+            if(items.isEmpty()||items.stream().allMatch(ItemStack::isEmpty))throw new IllegalStateException("地图画方块没有已知放置材料 · "+state);
+            for(var stack:items)if(!stack.isEmpty())buildItems.add(stack.getItem());
+        }
+        targetWorld.window(blocks);targets.clear();blocks.forEach((p,b)->targets.computeIfAbsent(p.getY(),k->new LinkedHashMap<>()).put(p,b));
+    }
+    boolean obstructed(BlockPos p){return obstructed.contains(p);}
     private List<Bounds> otherBounds() {
         return DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().stream()
-            .filter(p -> p != placement && p.isEnabled()).flatMap(p -> bounds(p).stream()).toList();
+            .filter(p -> (map!=null ? !BuildProjects.samePlacement(mapProject,p) : p!=placement) && p.isEnabled()).flatMap(p -> bounds(p).stream()).toList();
     }
     public net.minecraft.world.phys.AABB enclosingBox(){
         int minX=Integer.MAX_VALUE,minY=minX,minZ=minX,maxX=Integer.MIN_VALUE,maxY=maxX,maxZ=maxX;
@@ -92,9 +126,25 @@ public final class GhastProjectionPlan {
 
     public void tick() {
         if (done) return;
+        if(map!=null){
+            if(!current())throw new IllegalStateException("地图画工程或维度已变化");
+            if(!map.prepare(world))return;
+            map.advance();
+            var blocks=map.window(world,128,false,0,0,true);window(blocks);targetCells=map.total();
+            for(var e:blocks.entrySet())for(var item:costs.get(e.getValue()))if(!item.isEmpty()){
+                layers.computeIfAbsent(e.getKey().getY(),k->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(item),(long)item.getCount(),Long::sum);
+            }
+            done=true;return;
+        }
         if (mc.level != world || mc.player == null || preview != SchematicWorldHandler.getSchematicWorld() || !placement.isEnabled()
                 || DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement() != placement || !signature().equals(transform))
             throw new IllegalStateException("投影或世界发生变化，请重新核算");
+        if(boxIndex==-1){
+            for(var b:boxes){
+                long volume=Math.multiplyExact(Math.multiplyExact(1L+b.max.getX()-b.min.getX(),1L+b.max.getY()-b.min.getY()),1L+b.max.getZ()-b.min.getZ());
+                if(volume>Integer.MAX_VALUE)throw new IllegalArgumentException("单个投影区域超过普通建筑的 32 位索引范围，请选择立体地图画或拆分原理图");
+            }
+        }
         long until = System.nanoTime() + 2_500_000L;
         for (int n=0; n<4096; n++) {
             if ((n & 63) == 0 && System.nanoTime() >= until) return;
@@ -117,22 +167,23 @@ public final class GhastProjectionPlan {
 
     private void inspect(BlockPos p) {
         visited++;
-        if (others.stream().anyMatch(b -> b.contains(p)) || !world.hasChunkAt(p)) { unknown++; return; }
         targetWorld.prepare(p);
         var wanted=projected.getBlockState(p);
         if (wanted.isAir()) return;
         targetCells++;
+        sourceChunks.computeIfAbsent(chunkKey(p.getX()>>4,p.getZ()>>4),k->new ArrayList<>()).add(p.immutable());
+        if (others.stream().anyMatch(b -> b.contains(p)) || !world.hasChunkAt(p)) { unknown++; return; }
         var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
         for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
         boolean matched=matchesAt(p,wanted,actual);
         if(matched || wanted.is(actual.getBlock()))highestPlaced=Math.max(highestPlaced,p.getY());
-        if (matched) return;
+        if (matched){if(pending.contains(p))addTarget(p);return;}
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
             var above=p.above(); var cover=world.getBlockState(above);
             if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
                 // Exposed grass covered by an extra block must be revisited after the cover clears.
-                if (!projected.getBlockState(above).is(cover.getBlock())) wrongState++;
+                if (!projected.getBlockState(above).is(cover.getBlock())) {wrongState++;obstructed.add(p.immutable());addTarget(p);}
                 return;
             }
         }
@@ -235,8 +286,8 @@ public final class GhastProjectionPlan {
     }
 
     public boolean done() { return done; }
-    public String name() { return placement.getName(); }
-    public String progress() { return done ? "目标 "+targetCells+" 格  ·  缺块 "+missing+"  ·  状态待核 "+wrongState
+    public String name() { return map!=null?mapProject.name():placement.getName(); }
+    public String progress() { if(map!=null)return !done?"正在读取并校验地图画高度场":"地图画 "+map.location()+" · 全图 "+map.total()+" 格";return done ? "目标 "+targetCells+" 格  ·  缺块 "+missing+"  ·  状态待核 "+wrongState
         : "核算中，已检查 "+visited+" 格"; }
     public String route() { return route; }
     public List<String> batch() { return batch; }
@@ -284,9 +335,10 @@ public final class GhastProjectionPlan {
     public long totalTargets(){return targetCells;}
     public Set<net.minecraft.world.item.Item> buildItems(){return Collections.unmodifiableSet(buildItems);}
     public fi.dy.masa.litematica.world.WorldSchematic projectedWorld(){return projected;}
-    public String fingerprint() { return placement.getSchematicFile()+"|"+transform; }
+    public String fingerprint() { return map!=null?transform:placement.getSchematicFile()+"|"+transform; }
     public static String fingerprint(SchematicPlacement placement){return placement.getSchematicFile()+"|"+signature(placement);}
     public boolean current() {
+        if(map!=null){var p=BuildProjects.selected();return mc.level==world&&p!=null&&p.id().equals(mapProject.id())&&p.type()==BuildProjectData.Type.MAP_ART;}
         return mc.level==world && DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement()==placement
             && placement.isEnabled() && placement.isRenderingEnabled() && DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(placement)
             && placement.getEnabledRelativeSubRegionPlacements().values().stream().allMatch(p->p.isRenderingEnabled())
@@ -305,6 +357,7 @@ public final class GhastProjectionPlan {
     }
     /** Client-thread check: covered grass naturally decays beneath the planned floor. */
     public boolean matchesAt(BlockPos p,BlockState wanted,BlockState actual) {
+        if(map!=null)return wanted.equals(actual);
         if(!wanted.is(Blocks.GRASS_BLOCK) || !actual.is(Blocks.DIRT))return matches(wanted,actual);
         var above=p.above();var cover=world.getBlockState(above);
         return matches(wanted,actual,cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)

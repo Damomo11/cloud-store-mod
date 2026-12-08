@@ -5,5 +5,5 @@ import org.spongepowered.asm.mixin.*;import org.spongepowered.asm.mixin.injectio
 @Pseudo @Mixin(targets="me.aleksilassila.litematica.printer.utils.LitematicaUtils",remap=false)
 public abstract class NativePrinterSelectionMixin {
  @Inject(method="isSchematicBlock(Lnet/minecraft/core/BlockPos;)Z",at=@At("HEAD"),cancellable=true)
- private static void flightConsole$selection(BlockPos pos,CallbackInfoReturnable<Boolean> result){if(GhastBuilder.active()&&!GhastBuilder.contains(pos))result.setReturnValue(false);}
+ private static void flightConsole$selection(BlockPos pos,CallbackInfoReturnable<Boolean> result){if(GhastBuilder.stripActive()){result.setReturnValue(GhastBuilder.contains(pos));return;}if(GhastBuilder.active()&&!GhastBuilder.contains(pos))result.setReturnValue(false);}
 }

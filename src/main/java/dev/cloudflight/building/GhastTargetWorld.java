@@ -27,7 +27,7 @@ public final class GhastTargetWorld {
     public GhastTargetWorld(Minecraft mc,SchematicPlacement placement) {
         this.placement=placement;
         actual=mc.level;
-        boxes=placement.getSubRegionBoxes(fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled.PLACEMENT_ENABLED)
+        boxes=placement==null?List.of():placement.getSubRegionBoxes(fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled.PLACEMENT_ENABLED)
             .values().stream().map(box->{var a=box.getPos1();var b=box.getPos2();return new AABB(
                 Math.min(a.getX(),b.getX()),Math.min(a.getY(),b.getY()),Math.min(a.getZ(),b.getZ()),
                 Math.max(a.getX(),b.getX())+1,Math.max(a.getY(),b.getY())+1,Math.max(a.getZ(),b.getZ())+1);}).toList();
@@ -44,6 +44,16 @@ public final class GhastTargetWorld {
         world=new WorldSchematic(mc.level.getLevelData(),mc.level.registryAccess(),mc.level.dimensionTypeRegistration(),renderer);
     }
     public WorldSchematic world(){return world;}
+    public void window(java.util.Map<BlockPos,net.minecraft.world.level.block.state.BlockState> cells){
+        if(placement!=null)throw new IllegalStateException("只有地图画使用局部投影");
+        for(long key:loaded)world.getChunkSource().unloadChunk((int)(key>>32),(int)key);
+        loaded.clear();
+        cells.forEach((p,state)->{
+            int x=p.getX()>>4,z=p.getZ()>>4;
+            if(loaded.add(((long)x<<32)^(z&0xffffffffL)))world.getChunkSource().loadChunk(x,z);
+            world.setBlock(p,state,0);
+        });
+    }
     public void prepare(BlockPos pos) {
         int x=pos.getX()>>4,z=pos.getZ()>>4;long key=((long)x<<32)^(z&0xffffffffL);
         if(loaded.contains(key))return;

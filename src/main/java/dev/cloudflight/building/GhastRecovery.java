@@ -2,7 +2,15 @@ package dev.cloudflight.building;
 
 /** Retry explicit, reconciled transient failures only, with a fixed limit. */
 public final class GhastRecovery {
+    enum Cause { FLIGHT_BLOCKED, CHUNK_UNLOADED, SEARCH_BUDGET }
+    static final class Transient extends IllegalStateException {
+        final Cause cause;
+        Transient(Cause cause,String message){super(message);this.cause=cause;}
+    }
     private GhastRecovery() {}
+    static boolean flight(Throwable failure,int attempts){
+        return attempts<3 && failure instanceof Transient t && t.cause==Cause.FLIGHT_BLOCKED;
+    }
     public static boolean retryFlight(String reason,int routeRound) {
         return routeRound>=0 && routeRound<3 && ("乐魂前方通道被方块遮挡".equals(reason)
             || reason!=null && reason.startsWith("乐魂飞行工位停滞，目标 "));

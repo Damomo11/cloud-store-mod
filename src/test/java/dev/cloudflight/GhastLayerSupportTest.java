@@ -83,8 +83,8 @@ public final class GhastLayerSupportTest {
         var target=GhastBuilder.class.getDeclaredMethod("targetAt",BlockPos.class);target.setAccessible(true);
         check(target.invoke(controller,lower)==null && target.invoke(controller,active)!=null && target.invoke(controller,above)==null,
             "printing window lost pending lower work or admitted a future layer");
-        var visible=GhastBuilder.class.getDeclaredMethod("visibleTargets");visible.setAccessible(true);
-        try(var entries=(java.util.stream.Stream<?>)visible.invoke(controller)){
+        var visible=GhastBuilder.class.getDeclaredMethod("nearby",net.minecraft.world.phys.Vec3.class,net.minecraft.world.phys.Vec3.class,double.class);visible.setAccessible(true);
+        try(var entries=(java.util.stream.Stream<?>)visible.invoke(controller,net.minecraft.world.phys.Vec3.atCenterOf(active),null,6.2)){
             check(entries.count()==1,"visible receipt bookkeeping did not cover lower and active layers");
         }
         @SuppressWarnings("unchecked")var deferred=(Set<BlockPos>)field(controller,"deferredPlacement");

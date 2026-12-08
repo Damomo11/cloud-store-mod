@@ -76,12 +76,26 @@ public final class GhastFlight {
     private boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to,double margin){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
         boolean stationary=delta.lengthSqr()<1e-12;
-        // A supporting floor must not become an obstruction merely through vertical inflation.
-        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:margin,0,stationary?0:margin);
-        var rider=riderSpace(mount).move(shift).expandTowards(delta).inflate(stationary?0:margin,0,stationary?0:margin);
-        var area=body.minmax(rider);
-        pathLoaded=mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(area.minX,area.minY,area.minZ),net.minecraft.core.BlockPos.containing(area.maxX,area.maxY,area.maxZ));
-        return pathLoaded && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
+        var body=mount.getBoundingBox().move(shift).inflate(stationary?0:margin,0,stationary?0:margin);
+        var rider=riderSpace(mount).move(shift).inflate(stationary?0:margin,0,stationary?0:margin);
+        int steps=Math.max(1,(int)Math.ceil(Math.max(Math.abs(delta.x),Math.abs(delta.z)) / 1.5));
+        var step=delta.scale(1.0/steps);
+        for(int i=0;i<steps;i++){
+            var offset=step.scale(i);var b=body.move(offset).expandTowards(step);var r=rider.move(offset).expandTowards(step);
+            var area=b.minmax(r);
+            pathLoaded=mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(area.minX,area.minY,area.minZ),net.minecraft.core.BlockPos.containing(area.maxX,area.maxY,area.maxZ));
+            if(!pathLoaded || !mc.level.noCollision(mount,b) || !mc.level.noCollision(mc.player,r))return false;
+        }
+        return true;
+    }
+    boolean movingBetweenStops(){return !routeSteps.isEmpty();}
+    Vec3 corner(HappyGhast ghast,Vec3 to){
+        var from=ghast.position();
+        for(var bend:List.of(new Vec3(from.x,to.y,to.z),new Vec3(to.x,to.y,from.z))){
+            if(from.distanceToSqr(bend)<.04||to.distanceToSqr(bend)<.04)continue;
+            if(clearPath(ghast,from,bend)&&clearPath(ghast,bend,to))return bend;
+        }
+        return null;
     }
     public boolean move(HappyGhast mount) {
         return move(mount,false,Double.POSITIVE_INFINITY);
@@ -159,7 +173,7 @@ public final class GhastFlight {
             if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
-        if(age>1200 || stalled)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
+        if(age>1200 || stalled)throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂飞行工位停滞，目标 "+goal);
         Vec3 steer=!through && routeStart!=null && Double.isNaN(clearanceY)
             ?routeSteering(pos,routeStart,goal,velocity,wideRoute):steering(delta,velocity,through);
         if(steer.length()<.1){coast();return false;}
@@ -193,7 +207,7 @@ public final class GhastFlight {
                 "mountBlockCollision",mc.level.getBlockCollisions(mount,next).iterator().hasNext(),
                 "playerBlockCollision",mc.level.getBlockCollisions(mc.player,riderNext).iterator().hasNext(),
                 "nearbyEntities",mc.level.getEntities(mount,next).toString()));
-            throw new IllegalStateException("乐魂前方通道被方块遮挡");
+            throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂前方通道被方块遮挡");
         }
         if(fixedCamera) {
             fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit,!through && delta.lengthSqr()<.25);

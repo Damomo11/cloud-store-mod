@@ -798,7 +798,7 @@ public final class HubWarehouse {
     public void buildingRequest(String route, JsonObject body, Consumer<JsonObject> success, Consumer<String> failure) {
         requireLogin();
         if(!route.equals("/api/bots/ready"))buildOwnedRequests=true;
-        if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw").contains(route)
+        if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw/status","/api/action/withdraw").contains(route)
                 && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner)))
             throw new IllegalArgumentException("不支持的建造云仓操作");
         String selected=owner;

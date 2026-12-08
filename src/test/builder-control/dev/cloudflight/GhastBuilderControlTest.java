@@ -52,7 +52,7 @@ public final class GhastBuilderControlTest {
     }
     static GhastBuilder run(Map<BlockPos,BlockState> wanted,boolean retry,State phase)throws Exception{
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);var run=constructor.newInstance();
-        var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());
+        var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());set(plan,"targets",new TreeMap<Integer,Map<BlockPos,BlockState>>());set(plan,"obstructed",new HashSet<>());
         set(plan,"buildItems",new LinkedHashSet<>(wanted.values().stream().map(s->s.getBlock().asItem()).toList()));
         var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
         set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));
@@ -63,6 +63,7 @@ public final class GhastBuilderControlTest {
         set(run,"current",new LinkedHashMap<>(wanted));
         @SuppressWarnings("unchecked")var work=(Map<BlockPos,GhastWorkMaterials.Requirement>)get(run,"workMaterials");
         for(var e:wanted.entrySet()){
+            ((NavigableMap<Integer,Map<BlockPos,BlockState>>)get(plan,"targets")).computeIfAbsent(e.getKey().getY(),k->new LinkedHashMap<>()).put(e.getKey(),e.getValue());
             targets(run).computeIfAbsent(e.getKey().getY(),k->new LinkedHashMap<>()).put(e.getKey(),e.getValue());
             work.put(e.getKey(),GhastWorkMaterials.observe(blocks.getOrDefault(e.getKey(),Blocks.AIR.defaultBlockState()),new Item[]{e.getValue().getBlock().asItem()}));
         }
@@ -184,8 +185,28 @@ public final class GhastBuilderControlTest {
             for(int i=0;i<2;i++){set(r,"age",81);call(r,"confirm");call(r,"choose");check(state(r)==State.CONFIRM,"predicted block could start a replacement order");}
             set(r,"age",81);
             if(lateEcho){echoes(r).put(p,stone);call(r,"confirm");check(state(r)==State.CHOOSE&&current(r).isEmpty(),"late server echo could not resolve the original placement");}
-            else {try{call(r,"confirm");throw new AssertionError("lost echo waited forever");}catch(IllegalStateException expected){check(current(r).size()==1&&ledger(r).entries().isEmpty(),"confirmation timeout discarded physical work");}}
+            else {call(r,"confirm");check(state(r)==State.CHOOSE&&current(r).isEmpty()&&ledger(r).excluded(p)&&targets(r).get(p.getY()).containsKey(p),"lost echo must remain pending while other work continues");}
         }
+        blocks.clear();blocks.put(p,stone);var packets=run(Map.of(p,stone),false,State.CHOOSE);
+        var listener=(net.minecraft.client.multiplayer.ClientPacketListener)memory.allocateInstance(net.minecraft.client.multiplayer.ClientPacketListener.class);
+        set(client.player,"connection",listener);
+        field(GhastBuilder.class,"instance").set(null,packets);field(GhastBuilder.class,"running").setBoolean(null,true);
+        try{
+            var plan=(GhastProjectionPlan)get(packets,"plan");set(plan,"sourceChunks",new HashMap<>(Map.of(0L,List.of(p))));
+            var packet=new net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket(p,stone);
+            var channel=new io.netty.channel.embedded.EmbeddedChannel(GhastPacketTrace.handler(()->true));
+            channel.writeInbound(packet);channel.readInbound();GhastPacketTrace.generation();
+            check(!GhastPacketTrace.applied(listener,packet),"previous projection packet survived rescan");
+            channel.writeInbound(packet);channel.readInbound();check(!GhastPacketTrace.applied(new Object(),packet),"old connection supplied an echo");
+            channel.writeInbound(packet);channel.readInbound();check(GhastPacketTrace.applied(listener,packet)&&!GhastPacketTrace.applied(listener,packet),"duplicate or dropped applied packet");channel.finishAndReleaseAll();
+            ((Set<BlockPos>)get(packets,"pendingEvidence")).add(p);call(packets,"deferPlacement",p,"await receipt");
+            blocks.remove(p);GhastBuilder.blockEcho(p,Blocks.AIR.defaultBlockState());
+            check(current(packets).containsKey(p)&&!ledger(packets).excluded(p),"authoritative rejection did not reopen current stop");
+            blocks.put(p,stone);GhastBuilder.chunkSnapshot(0,0);call(packets,"prune");
+            check(current(packets).isEmpty()&&(long)get(packets,"confirmed")==1,"loaded server chunk did not confirm");
+            GhastBuilder.blockEcho(p,stone);call(packets,"prune");check((long)get(packets,"confirmed")==1,"duplicate confirmation");
+            blocks.remove(p);GhastBuilder.blockEcho(p,Blocks.AIR.defaultBlockState());check(current(packets).containsKey(p)&&(long)get(packets,"confirmed")==0,"server rollback lost a position");
+        }finally{field(GhastBuilder.class,"running").setBoolean(null,false);field(GhastBuilder.class,"instance").set(null,null);set(client.player,"connection",null);}
         blocks.clear();stock(Items.STONE);var hud=run(Map.of(p,stone),true,State.FLY);call(hud,"publishProgress");
         String text=get(hud,"progress").toString();check(text.contains("主施工 Y241")&&text.contains("补放 Y240")&&!text.contains("本层剩"),"HUD labelled a lower-layer retry as current-layer construction");
         blocks.clear();var repaired=run(Map.of(p,stone,p.east(),stone),true,State.FLY);var book=ledger(repaired);book.completed(241);book.retryHeight(242.8);
@@ -257,6 +278,7 @@ public final class GhastBuilderControlTest {
         @SuppressWarnings("unchecked")var work=(Map<BlockPos,GhastWorkMaterials.Requirement>)get(whole,"workMaterials");work.put(upper,GhastWorkMaterials.observe(Blocks.AIR.defaultBlockState(),new Item[]{Items.STONE}));
         call(whole,"nextStop");int placed=0,refills=0,steps=0;
         while((int)get(whole,"layer")==240&&steps++<10000){
+            set(whole,"ticks",steps*5);
             switch(state(whole)){
                 case CHOOSE->call(whole,"choose");
                 case ARM->call(whole,"beginRoute");
@@ -269,11 +291,20 @@ public final class GhastBuilderControlTest {
                     acknowledged(whole,target);placed++;
                     GhastInventory.have=Map.of(Items.STONE,GhastInventory.have.get(Items.STONE)-1);call(whole,"cruise",gear);
                 }
+                case PRINT->{
+                    var eye=client.player.getEyePosition();double reach=client.player.blockInteractionRange()-.25;
+                    long carried=GhastInventory.have.getOrDefault(Items.STONE,0L);
+                    for(var pos:List.copyOf(current(whole).keySet())){
+                        if(carried==0)break;
+                        if(!blocks.containsKey(pos)&&eye.distanceTo(Vec3.atCenterOf(pos))<reach){acknowledged(whole,pos);carried--;placed++;}
+                    }
+                    GhastInventory.have=Map.of(Items.STONE,carried);call(whole,"print",gear);
+                }
                 case BACK->{call(whole,"transition","supply","isolated bot delivery");stock(Items.STONE);refills++;call(whole,"transition","arm","isolated original receipt reconciled");}
                 default->throw new AssertionError("unexpected stage in full-layer replay: "+state(whole));
             }
         }
-        check(placed==539&&refills==8&&(int)get(whole,"layer")==241&&state(whole)==State.ARM&&ledger(whole).entries().isEmpty(),"whole layer failed to finish before advancing after real material batches");
+        check(placed==539&&refills==8&&(int)get(whole,"layer")==241&&state(whole)==State.ARM&&ledger(whole).entries().isEmpty(),"whole layer: placed="+placed+" receipts="+refills+" layer="+get(whole,"layer")+" phase="+state(whole)+" remaining="+current(whole).size()+" steps="+steps);
         journal.flush();check(journal.failure().isEmpty(),journal.failure());
         String events=Files.readString(journal.directory().resolve("events.jsonl"));check(!events.contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");
         System.out.println("Passed actual coordinator replay: all route exits, same-layer support/refill, ranged versus native covered targets, unloaded targets, bounded/individual/later echoes, honest HUD and539 in-reach normal placements with8 refill cycles before Y241");

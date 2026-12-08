@@ -14,6 +14,9 @@ import net.minecraft.world.InteractionHand;
 
 /** Version-specific Minecraft calls; application behavior is shared across both builds. */
 public final class MinecraftCompat {
+    public static int chunkX(net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket p){return p.x();}
+    public static int chunkZ(net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket p){return p.z();}
+
     private MinecraftCompat() {}
     public static InputConstants.Type keyboard() { return InputConstants.Type.KEYBOARD; }
     public static Screen screen(Minecraft mc) { return mc.gui == null ? null : mc.gui.screen(); }

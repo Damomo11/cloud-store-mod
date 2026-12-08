@@ -24,6 +24,10 @@ public final class BuildProjectDataTest {
         var legacy=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacy.remove("interruptions");
         Path legacyFile=root.resolve("legacy.json");Files.writeString(legacyFile,legacy.toString());
         check(new BuildProjectData(legacyFile).warning().isEmpty(),"old project index without interruption metadata failed to load");
+        check(loaded.get(a.id()).type()==BuildProjectData.Type.BUILDING,"old file must select ordinary building");
+        loaded.type(b.id(),BuildProjectData.Type.MAP_ART);
+        check(new BuildProjectData(file).get(b.id()).type()==BuildProjectData.Type.MAP_ART,"map type did not round trip");
+        loaded.type(b.id(),BuildProjectData.Type.BUILDING);
         check(!loaded.directPlacement(SCOPE),"existing projects must retain automatic protocol until explicitly enabled");
         loaded.directPlacement(SCOPE,true);var protocol=new BuildProjectData(file);
         check(protocol.directPlacement(SCOPE) && !protocol.directPlacement(OTHER),"continuous protocol must persist only in the chosen server/player scope");

@@ -30,7 +30,7 @@ public final class BuildCloudEvents {
             detail.addProperty("count",HubCloudApi.number(row,"transitionSequence",0));detail.addProperty("code","fsm_v1");
         }
         if(type.equals("blocks_confirmed")){
-            detail.addProperty("count",HubCloudApi.array(row,"positions").size());
+            if(!row.has("mapPositions"))detail.addProperty("count",HubCloudApi.array(row,"positions").size());
             if(row.has("items")&&row.get("items").isJsonObject()){
                 var items=new JsonObject();for(var e:row.getAsJsonObject("items").entrySet())if(items.size()<2048&&e.getKey().length()<=160&&ITEM.matcher(e.getKey()).matches()){
                     long n=HubCloudApi.number(row.getAsJsonObject("items"),e.getKey(),0);if(n>0)items.addProperty(e.getKey(),n);

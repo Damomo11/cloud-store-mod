@@ -7,7 +7,7 @@ import java.util.*;
 public final class GhastBuildMachine {
     public enum State {
         IDLE, SCAN, PROJECTION, BACK, PREFLIGHT, SUPPLY, CHOOSE, ARM, FLY, CRUISE,
-        SETTLE, RECOVER_FLIGHT, CONFIRM, PRINT, UNPACK, PACKING, VERIFY, PAUSED, COMPLETE;
+        STRIP, SETTLE, RECOVER_FLIGHT, CONFIRM, PRINT, UNPACK, PACKING, VERIFY, PAUSED, COMPLETE;
         public String key(){return name().toLowerCase(Locale.ROOT);}
         public static State read(String key){
             try{return valueOf(key.toUpperCase(Locale.ROOT));}
@@ -16,14 +16,15 @@ public final class GhastBuildMachine {
     }
     private static final Map<State,Set<State>> EDGES=new EnumMap<>(State.class);
     static {
-        edges(State.IDLE,State.SCAN);
+        edges(State.IDLE,State.SCAN,State.BACK);
         edges(State.SCAN,State.BACK,State.COMPLETE);
         edges(State.PROJECTION,State.BACK,State.CHOOSE);
         edges(State.BACK,State.PREFLIGHT,State.SUPPLY);
         edges(State.PREFLIGHT,State.CHOOSE);
         edges(State.SUPPLY,State.PACKING,State.ARM,State.SCAN,State.CHOOSE,State.CONFIRM);
         edges(State.CHOOSE,State.CHOOSE,State.PACKING,State.BACK,State.ARM,State.VERIFY,State.CONFIRM);
-        edges(State.ARM,State.FLY,State.CRUISE,State.PRINT,State.CHOOSE,State.CONFIRM);
+        edges(State.STRIP,State.BACK,State.ARM,State.COMPLETE);
+        edges(State.ARM,State.STRIP,State.FLY,State.CRUISE,State.PRINT,State.CHOOSE,State.CONFIRM);
         edges(State.FLY,State.FLY,State.ARM,State.PRINT,State.RECOVER_FLIGHT,State.CHOOSE,State.CRUISE,State.CONFIRM);
         edges(State.CRUISE,State.CRUISE,State.SETTLE,State.CHOOSE,State.CONFIRM,State.PRINT,State.FLY,State.RECOVER_FLIGHT);
         edges(State.SETTLE,State.BACK,State.UNPACK,State.PACKING,State.ARM,State.PRINT,State.CRUISE,State.CHOOSE,State.CONFIRM,State.FLY);
@@ -42,6 +43,7 @@ public final class GhastBuildMachine {
     private String enteredAt=Instant.now().toString();
     public State state(){return state;}
     public boolean canMove(State next,boolean pendingOrder){
+        if(state==State.IDLE && next==State.BACK)return pendingOrder;
         if(next==State.PAUSED)return true; // Stopping must always release inputs, including failed startup.
         if(pendingOrder&&!Set.of(State.SCAN,State.PROJECTION,State.BACK,State.SUPPLY).contains(next))return false;
         return EDGES.get(state).contains(next)

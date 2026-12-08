@@ -11,7 +11,9 @@ public final class BuildAutoResume {
     private static String projectId="",status="";
     private static final BuildResumeWait wait=new BuildResumeWait();
     private static boolean requested;
-    private static int generation;
+    private static int generation,localRetries;
+    private static String retryProject="";
+    private static long retryProgress=-1;
     private BuildAutoResume(){}
     public static boolean enabled(String id){return HubCloudApi.flag(BuildProjects.data().continuation(id),"enabled");}
     public static String status(){return status;}
@@ -32,6 +34,13 @@ public final class BuildAutoResume {
         var p=BuildProjects.running();if(p==null||!enabled(p.id()))return;
         try{var value=BuildProjects.data().continuation(p.id());value.addProperty("armed",true);value.addProperty("owner",FlightClient.instance().warehouse().owner());BuildProjects.data().continuation(p.id(),value);}
         catch(Exception e){throw new IllegalStateException("无法保存自动续建意图",e);}
+    }
+    static void transientPause(String reason,long confirmed){
+        var p=BuildProjects.running();
+        if(p==null||!enabled(p.id())){paused(reason);return;}
+        if(!p.id().equals(retryProject)||confirmed!=retryProgress){localRetries=0;retryProject=p.id();retryProgress=confirmed;}
+        if(++localRetries>2){paused(reason);return;}
+        generation++;requested=false;projectId=p.id();wait.begin(System.currentTimeMillis());status="等待现场恢复 · "+reason;
     }
     public static void paused(String reason){
         if(reason.equals("客户端连接变化")||reason.equals("客户端退出"))return;

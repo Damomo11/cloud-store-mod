@@ -4,6 +4,8 @@ import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.phys.Vec3;
 /** Input boundary; routes are checked separately by the production geometry fixtures. */
 public final class GhastFlight {
+    boolean movingBetweenStops(){return false;}
+    Vec3 corner(HappyGhast g,Vec3 dest){return null;}
     public List<Vec3> points=List.of();
     public double speedLimit=Double.NaN;
     public boolean stopAtGoal;

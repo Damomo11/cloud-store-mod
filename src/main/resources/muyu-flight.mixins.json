@@ -8,6 +8,7 @@
     "LegacyProjectionSaveMixin",
     "GhastMiningGuardMixin",
     "GhastProjectionWorldMixin",
+    "NativePrinterPacketsMixin",
     "NativePrinterLookMixin",
     "NativePrinterCameraMixin",
     "NativePrinterProtocolMixin",

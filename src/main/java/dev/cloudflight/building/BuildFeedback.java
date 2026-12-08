@@ -62,7 +62,7 @@ public final class BuildFeedback {
     public static String phaseName(String phase){return switch(phase){
         case "idle","start"->"开工检查";case "ready"->"待开工";case "scan"->"扫描现场";case "projection"->"恢复工程投影";case "back"->"站到乐魂背顶";case "preflight"->"核料与合成";
         case "choose"->"规划本层";case "arm"->"回到驾驶位";case "fly","recover_flight"->"移动与避障";
-        case "cruise"->"移动打印";case "settle"->"停稳";case "print","confirm"->"打印与放置确认";
+        case "strip"->"地图画条带施工";case "cruise"->"移动打印";case "settle"->"停稳";case "print","confirm"->"打印与放置确认";
         case "supply"->"背顶补货";case "packing"->"整理背包";case "unpack"->"从盒中取料";case "verify","complete"->"整座复核";
         case "paused"->"已暂停";default->phase;
     };}

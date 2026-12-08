@@ -14,12 +14,21 @@ import net.minecraft.network.chat.Component;
 public final class BuildCreateModal implements ModalDialog {
     private SchematicPlacement choice;
     private String name="",error="";
-    private boolean customName;
+    private boolean customName,map;
+    private String source="",origin="",rotation="NONE",mirror="NONE";
+    private void type(HubShellScreen shell,boolean next){map=next;error="";shell.rebuildPreservingFocus();}
+
     private int page;
     @Override public String title(){return "新建自动建造工程";}
     @Override public int preferredWidth(){return 500;}
     @Override public int preferredHeight(){return 348;}
     @Override public void init(HubShellScreen shell,int x,int y,int w,int h){
+        shell.button("普通建筑",x+12,y+3,(w-28)/2,20,map?HubButton.Variant.SECONDARY:HubButton.Variant.TAB_ACTIVE,()->type(shell,false));
+        shell.button("立体地图画",x+16+(w-28)/2,y+3,(w-28)/2,20,map?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->type(shell,true));
+        if(map){mapForm(shell,x,y+25,w,h-25);return;}
+        ordinary(shell,x,y+25,w,h-25);
+    }
+    private void ordinary(HubShellScreen shell,int x,int y,int w,int h){
         var placements=BuildProjects.placements();
         if(placements.isEmpty()){
             choice=null;
@@ -64,9 +73,34 @@ public final class BuildCreateModal implements ModalDialog {
         });
         create.tooltip("只创建工程并执行只读检查，不会自动取货或开始施工");
     }
+    private void mapForm(HubShellScreen shell,int x,int y,int w,int h){
+        if(origin.isEmpty())origin=BuildProjects.suggestedMapOrigin();
+        shell.editBox("地图画文件","本地 .litematic 文件的完整路径",source,x+12,y+20,w-24,20,4096,text->source=text);
+        shell.editBox("世界原点","X, Y, Z",origin,x+12,y+60,w-24,20,80,text->origin=text);
+        shell.editBox("建筑名称","留空使用文件名",name,x+12,y+100,w-24,20,48,text->name=text);
+        var rotations=List.of("NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90");
+        var mirrors=List.of("NONE","LEFT_RIGHT","FRONT_BACK");
+        shell.button("旋转 "+List.of("0°","90°","180°","270°").get(rotations.indexOf(rotation)),x+12,y+130,(w-28)/2,20,HubButton.Variant.SECONDARY,()->{rotation=rotations.get((rotations.indexOf(rotation)+1)%4);shell.rebuildPreservingFocus();});
+        shell.button("镜像 "+List.of("无","前后（Z）","左右（X）").get(mirrors.indexOf(mirror)),x+16+(w-28)/2,y+130,(w-28)/2,20,HubButton.Variant.SECONDARY,()->{mirror=mirrors.get((mirrors.indexOf(mirror)+1)%3);shell.rebuildPreservingFocus();});
+        shell.button("取消",x+12,y+h-28,76,20,HubButton.Variant.GHOST,shell::closeModal);
+        shell.button("创建并检查",x+w-116,y+h-28,104,20,HubButton.Variant.PRIMARY,()->{
+            try{
+                var xyz=origin.strip().split("[，,\\s]+");if(xyz.length!=3)throw new IllegalArgumentException("世界原点需要 X、Y、Z 三个整数");
+                BuildProjects.createMap(name,java.nio.file.Path.of(source.strip()),Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]),rotation,mirror);
+                shell.closeModal();BuildProjects.prepareCheck();shell.showMessage("正在校验地图画高度场与首段备料",false);
+            }catch(Exception e){error=FlightClient.message(e);shell.rebuildPreservingFocus();}
+        });
+    }
     private static String clipName(String raw){return raw==null?"":raw.substring(0,Math.min(48,raw.length()));}
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int w,int h){
         var font=net.minecraft.client.Minecraft.getInstance().font;
+        y+=25;h-=25;
+        if(map){
+            HubTheme.text(g,font,"地图画源文件",x+12,y+7,w-24,HubTheme.TEXT);
+            HubTheme.text(g,font,"投影原点（世界坐标）",x+12,y+47,w-24,HubTheme.TEXT);
+            HubTheme.text(g,font,"建筑名称",x+12,y+87,w-24,HubTheme.TEXT);
+            if(!error.isEmpty())HubTheme.text(g,font,error,x+12,y+h-44,w-24,HubTheme.DANGER);return;
+        }
         var placements=BuildProjects.placements();
         if(placements.isEmpty()){
             HubTheme.panel(g,x+12,y+10,w-24,Math.max(110,h-54),HubTheme.CARD,HubTheme.BORDER);

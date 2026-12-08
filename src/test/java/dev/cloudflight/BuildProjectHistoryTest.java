@@ -40,6 +40,12 @@ public final class BuildProjectHistoryTest {
         var measured=root.resolve("measured");Files.createDirectories(measured);
         Files.writeString(measured.resolve("events.jsonl"),event(0,"phase",",\"phase\":\"print\"")+"\n"+event(40,"usage_interval",",\"phase\":\"print\",\"activeMillis\":2000,\"unobservedMillis\":36000")+"\n"+event(45,"completed","")+"\n");
         var accurate=BuildProjectHistory.read(List.of(measured));check(accurate.get("activeMillis").getAsLong()==2000&&accurate.get("unobservedMillis").getAsLong()==36000,"local summary inflated a long unobserved gap instead of using measured intervals");
+        var mapHistory=root.resolve("map");Files.createDirectories(mapHistory);
+        var batch=event(1,"blocks_confirmed",",\"mapPositions\":{\"77\":[0,18878469],\"78\":[3]},\"count\":3");
+        Files.writeString(mapHistory.resolve("events.jsonl"),batch+"\n"+batch+"\n");
+        var mapStats=BuildProjectHistory.read(List.of(mapHistory));
+        check(mapStats.get("uniqueConfirmed").getAsLong()==3&&mapStats.get("confirmationEvents").getAsLong()==6&&mapStats.getAsJsonObject("confirmedByLayer").get("77").getAsInt()==2,"map history lost independent bits or counted replays twice");
+        check(dev.cloudflight.BuildCloudEvents.event(batch).getAsJsonObject("detail").get("count").getAsInt()==3,"map count lost from compact cloud facts");
         System.out.println("Passed project history timing, WAL reads, unique placement counts, partial warnings, event ordering and atomic redacted log export");
     }
 }

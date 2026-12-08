@@ -13,7 +13,14 @@ import net.minecraft.network.protocol.game.*;
 /** Construction trace and attack guard. World-dependent packet inspection stays on the client thread. */
 public final class GhastPacketTrace {
     private static final ConcurrentLinkedQueue<Object> incoming=new ConcurrentLinkedQueue<>();
-    private static Object connection;
+    private static volatile Object connection;
+    private static volatile long epoch;
+    private static final java.util.Map<Object,Long> epochs=java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+    public static void generation(){epoch++;incoming.clear();epochs.clear();}
+    public static boolean applied(Object listener,Object packet){
+        Long received=epochs.remove(packet);
+        return received!=null&&received==epoch&&Minecraft.getInstance().getConnection()==listener&&GhastBuilder.active();
+    }
     private GhastPacketTrace() {}
     public static void install() throws Exception {
         var net=Minecraft.getInstance().getConnection().getConnection();
@@ -21,7 +28,7 @@ public final class GhastPacketTrace {
         Field field=net.getClass().getDeclaredField("channel");field.setAccessible(true);
         Channel channel=(Channel)field.get(net);
         channel.eventLoop().submit(() -> {
-            if(channel.pipeline().get("tsl_build_trace")==null)channel.pipeline().addBefore("packet_handler","tsl_build_trace",handler(GhastBuilder::active));
+            if(channel.pipeline().get("tsl_build_trace")==null)channel.pipeline().addBefore("packet_handler","tsl_build_trace",handler(()->GhastBuilder.active()&&connection==net));
         }).sync();
         connection=net;
         incoming.clear();
@@ -30,8 +37,8 @@ public final class GhastPacketTrace {
         return new ChannelDuplexHandler() {
                 private Boolean lastShift;
                 @Override public void channelRead(ChannelHandlerContext ctx,Object msg)throws Exception {
-                    if(active.getAsBoolean() && (msg instanceof ClientboundBlockUpdatePacket || msg instanceof ClientboundSectionBlocksUpdatePacket
-                            || msg instanceof ClientboundContainerSetContentPacket || msg instanceof ClientboundContainerSetSlotPacket
+                    if(active.getAsBoolean() && (msg instanceof ClientboundBlockUpdatePacket || msg instanceof ClientboundSectionBlocksUpdatePacket || msg instanceof ClientboundLevelChunkWithLightPacket) && epochs.size()<65536)epochs.put(msg,epoch);
+                    if(active.getAsBoolean() && (msg instanceof ClientboundContainerSetContentPacket || msg instanceof ClientboundContainerSetSlotPacket
                             || msg instanceof ClientboundSetPassengersPacket || msg instanceof ClientboundRemoveEntitiesPacket
                             || msg instanceof ClientboundDamageEventPacket d && GhastBuilder.tracesEntity(d.entityId())
                             || msg instanceof ClientboundSetEntityDataPacket data && GhastBuilder.tracesEntity(data.id())))incoming.add(msg);
@@ -64,8 +71,6 @@ public final class GhastPacketTrace {
     }
     public static void drain() {
         for(Object p;(p=incoming.poll())!=null;) {
-            if(p instanceof ClientboundBlockUpdatePacket b)GhastBuilder.blockEcho(b.getPos(),b.getBlockState());
-            if(p instanceof ClientboundSectionBlocksUpdatePacket s)s.runUpdates(GhastBuilder::blockEcho);
             if(p instanceof ClientboundContainerSetContentPacket c)GhastInventory.acknowledge(c.containerId(),c.stateId());
             if(p instanceof ClientboundContainerSetSlotPacket s)GhastInventory.acknowledge(s.getContainerId(),s.getStateId());
             if(p instanceof ClientboundSetPassengersPacket s)GhastBuilder.record("server_passengers",Map.of("vehicleEntityId",s.getVehicle(),"passengerEntityIds",s.getPassengers()));

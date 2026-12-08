@@ -91,6 +91,30 @@ public final class GhastSupplyDeliveryTest {
         check((long)get(directRecovered,"receivedCount")==0,"moving existing material out of a carried box was credited as a bot delivery");
         GhastInventory.have=Map.of(Items.STONE,192L);directRecovered.tick();stableFull(directRecovered);
         check(directRecovered.ready()&&!directRecovered.pending()&&cloud.mutations==1,"direct physical delivery failed to close or resubmitted its original order");
+        var tracked=directSaved.deepCopy();
+        var id=UUID.randomUUID().toString();tracked.addProperty("trackedRequest",true);tracked.addProperty("requestId",id);
+        tracked.addProperty("stage","uncertain");tracked.addProperty("started",System.currentTimeMillis()-310000);
+        tracked.addProperty("statusNeedsReview",true);tracked.addProperty("fatal","原取货单超过五分钟仍未结清");
+        GhastInventory.have=Map.of(Items.STONE,54L);GhastInventory.boxed=Map.of(Items.STONE,900L);
+        cloud.trackedStatus="running";int mutations=cloud.mutations;
+        var trackedDelivery=GhastSupply.recover(tracked);trackedDelivery.tick();
+        check(trackedDelivery.pending()&&cloud.mutations==mutations,"running original was resubmitted");
+        cloud.trackedStatus="delivered";cloud.delivered=74;set(trackedDelivery,"next",0L);trackedDelivery.tick();
+        check(trackedDelivery.pending()&&trackedDelivery.checkpoint().has("serverDelivered"),"receipt closed before physical pickup");
+        GhastInventory.have=Map.of(Items.STONE,90L);trackedDelivery.tick();check(trackedDelivery.pending(),"partial physical pickup closed full tracked order");
+        GhastInventory.have=Map.of(Items.STONE,128L);trackedDelivery.tick();stableFull(trackedDelivery);
+        check(trackedDelivery.ready()&&!trackedDelivery.pending()&&cloud.mutations==mutations,"verified physical receipt failed to settle original");
+        GhastInventory.have=Map.of(Items.STONE,54L);
+        var early=GhastSupply.recover(tracked);cloud.trackedStatus="running";GhastInventory.have=Map.of(Items.STONE,128L);
+        early.tick();stableFull(early);check(early.pending()&&!early.ready()&&cloud.mutations==mutations,"physical items closed an active tracked original");
+        set(early,"next",0L);cloud.trackedStatus="delivered";cloud.delivered=25;early.tick();set(early,"next",0L);
+        try{early.tick();throw new AssertionError("unrelated pickup covered a conflicting physical receipt");}
+        catch(IllegalStateException mismatch){check(early.pending()&&mismatch.getMessage().contains("不一致"),"receipt mismatch lost original");}
+        GhastInventory.have=Map.of(Items.STONE,54L);
+        cloud.trackedStatus="not_found";var absent=GhastSupply.recover(tracked);absent.tick();
+        check(cloud.mutations==mutations+1&&cloud.submittedIds.equals(List.of(id)),"ambiguous submit was retried with a new key");
+        var replay=absent.checkpoint();replay.addProperty("stage","uncertain");var again=GhastSupply.recover(replay);again.tick();
+        check(again.pending()&&cloud.mutations==mutations+1,"same original was submitted a second time after restart");
         var noTotal=directSaved.deepCopy();noTotal.remove("receiptBaseline");
         try{GhastSupply.recover(noTotal);throw new AssertionError("direct original order without a total baseline could be falsely reconciled");}catch(IllegalStateException expected){}
         directSaved.addProperty("looseOnly","true");
