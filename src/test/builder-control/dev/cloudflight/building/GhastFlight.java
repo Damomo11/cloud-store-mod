@@ -19,5 +19,6 @@ public final class GhastFlight {
         return goal!=null&&work.stream().anyMatch(p->goal.add(offset).distanceToSqr(p)<reach*reach);
     }
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){return true;}
+    public net.minecraft.world.phys.AABB riderSpace(HappyGhast mount){return net.minecraft.client.Minecraft.getInstance().player.getBoundingBox();}
     public boolean pathLoaded(){return true;}
 }

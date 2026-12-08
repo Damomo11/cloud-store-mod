@@ -772,6 +772,10 @@ public final class GhastBuilder {
                     supplyWindow=Map.of();printAfterSupply=false;
                     transition(current.isEmpty()?"choose":"confirm","补料前已完成当前层放置，先核对服务端确认");return;
                 }
+                if(!hasPlaceableTarget()){
+                    supplyWindow=Map.of();printAfterSupply=false;
+                    transition("choose","剩余位置当前不可施工，先核对放置条件而非重复补货");return;
+                }
             }
             if(supplyWindow.isEmpty())supplyWindow=windowDemand();
             if(supplyWindow.isEmpty())throw new IllegalStateException("当前路线没有可补充的用料，请重新核对现场");
@@ -873,12 +877,14 @@ public final class GhastBuilder {
         }
         for(var e:List.copyOf(current.entrySet())){
             if(!MC.level.hasChunkAt(e.getKey())){status="等待当前工位区块加载";if(age>200)throw new IllegalStateException(status);return;}
-            if(retryingLayer && !placeable(e.getKey(),e.getValue()))deferPlacement(e.getKey(),"上层完成后仍不满足支撑或放置条件");
+            if(retryingLayer && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))
+                    && !placeable(e.getKey(),e.getValue()))deferPlacement(e.getKey(),"上层完成后仍不满足支撑或放置条件");
         }
         if(current.isEmpty()){transition("choose","本批无法放置位置已记录，继续向上");return;}
         if(awaitingConfirmation()){printer.pause();flight.coast();transition("confirm","本层已放置，等待服务端确认");return;}
-        if(current.entrySet().stream().noneMatch(e->placeable(e.getKey(),e.getValue()))){
-            for(var e:List.copyOf(current.entrySet()))deferPlacement(e.getKey(),"本层施工后仍不满足支撑或放置条件");
+        if(!hasPlaceableTarget()){
+            for(var e:List.copyOf(current.entrySet()))if(!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
+                deferPlacement(e.getKey(),"本层施工后仍不满足支撑或放置条件");
             transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
         var loose=GhastInventory.counts(false);
@@ -905,6 +911,10 @@ public final class GhastBuilder {
     }
     private boolean hasLayerMaterial(Map<Item,Long> loose){
         return current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue()) && hasWorkMaterial(e,loose)
+            && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
+    }
+    private boolean hasPlaceableTarget(){
+        return current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue())
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
     }
     private boolean awaitingConfirmation(){
@@ -1153,6 +1163,9 @@ public final class GhastBuilder {
         }
         if(awaitingConfirmation()){
             printer.pause();flight.coast();transition("confirm","最后一批已放置，等待服务端确认后继续");return;
+        }
+        if(!hasPlaceableTarget()){
+            printer.pause();flight.coast();transition("choose","剩余位置当前不可施工，重新核对支撑与放置条件");return;
         }
         if(!GhastFlight.printHeight(mount().getY(),workY)) {
             if(flight.glide(mount(),.25))nextStop();

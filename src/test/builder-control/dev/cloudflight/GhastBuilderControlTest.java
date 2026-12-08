@@ -76,7 +76,7 @@ public final class GhastBuilderControlTest {
     static void boot()throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
         var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
-        for(var block:List.of(Blocks.AIR,Blocks.STONE))bind.invoke(block.builtInRegistryHolder(),Set.of());
+        for(var block:List.of(Blocks.AIR,Blocks.STONE,Blocks.DARK_OAK_FENCE))bind.invoke(block.builtInRegistryHolder(),Set.of());
         var uf=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");uf.setAccessible(true);memory=(sun.misc.Unsafe)uf.get(null);
         client=(Minecraft)memory.allocateInstance(Minecraft.class);field(Minecraft.class,"instance").set(null,client);
         var world=GhastPlacementTest.class.getDeclaredMethod("world");world.setAccessible(true);client.level=(net.minecraft.client.multiplayer.ClientLevel)world.invoke(null);
@@ -144,6 +144,40 @@ public final class GhastBuilderControlTest {
         call(completedCache,"choose");check(state(completedCache)==State.CHOOSE&&current(completedCache).isEmpty(),"an already resolved retry could not remain in planning");
         call(completedCache,"choose");check(state(completedCache)==State.ARM&&(int)get(completedCache,"layer")==266,"an empty resolved retry prevented upper-layer work");
         System.out.println("Passed captured Y264 unsupported-button replan: eight cached targets, next-layer work, empty heights, single retry and resolved-cache continuation");
+
+        // Captured Y285 loop: four unsupported buttons with eight already in the backpack.
+        for(boolean carried:new boolean[]{false,true})for(boolean atSupply:new boolean[]{false,true}){
+            blocks.clear();move(new Vec3(-78963.9,286.8,-37800.9));
+            GhastInventory.have=carried?Map.of(Items.POLISHED_BLACKSTONE_BUTTON,8L,Items.STONE,64L):Map.of(Items.STONE,64L);
+            var buttons=new LinkedHashMap<BlockPos,BlockState>();
+            var floor=Blocks.POLISHED_BLACKSTONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.FLOOR);
+            for(int x:new int[]{-78970,-78954})for(int z:new int[]{-37818,-37802}){
+                var pos=new BlockPos(x,285,z);buttons.put(pos,floor);blocks.put(pos.below(),Blocks.DARK_OAK_FENCE.defaultBlockState());
+            }
+            var r=run(buttons,false,atSupply?State.CHOOSE:State.CRUISE);var upper=new BlockPos(-78964,286,-37801);
+            targets(r).put(286,new LinkedHashMap<>(Map.of(upper,stone)));
+            if(atSupply){
+                call(r,"transition","back","existing refill cycle");call(r,"transition","supply","back already stable");
+                set(r,"supplyPosition",mount.position());set(r,"supplyLayer",285);set(r,"printAfterSupply",true);
+                set(r,"supplyWindow",Map.of(Items.POLISHED_BLACKSTONE_BUTTON,4L));call(r,"supply");
+            }else call(r,"cruise",gear);
+            check(state(r)==State.CHOOSE&&get(r,"supply")==null&&current(r).size()==4,
+                "unsupported Y285 targets re-entered a refill despite their placement condition: carried="+carried+", supply="+atSupply);
+            check(!atSupply||!(boolean)get(r,"printAfterSupply")&&((Map<?,?>)get(r,"supplyWindow")).isEmpty(),"cancelled empty refill retained its cruise continuation");
+            call(r,"choose");check(current(r).isEmpty()&&ledger(r).entries().size()==4&&ledger(r).failures()==0,"unsupported targets were discarded instead of cached");
+            call(r,"choose");check(state(r)==State.ARM&&(int)get(r,"layer")==286,"unsupported targets prevented the next layer after leaving refill");
+        }
+        blocks.clear();stock(Items.POLISHED_BLACKSTONE_BUTTON);move(new Vec3(0,241.8,0));
+        var pending=p.east();blocks.put(pending,stone);
+        var mixedEcho=run(Map.of(p,Blocks.POLISHED_BLACKSTONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.FLOOR),pending,stone),false,State.CRUISE);
+        call(mixedEcho,"cruise",gear);check(state(mixedEcho)==State.CHOOSE,"unconfirmed prediction hid the unsupported remainder");
+        call(mixedEcho,"choose");check(current(mixedEcho).size()==1&&current(mixedEcho).containsKey(pending)&&ledger(mixedEcho).entries().size()==1,"support classification discarded an unconfirmed placement");
+        call(mixedEcho,"choose");check(state(mixedEcho)==State.CONFIRM&&get(mixedEcho,"supply")==null,"an unconfirmed placement triggered a duplicate refill");
+        echoes(mixedEcho).put(pending,stone);call(mixedEcho,"confirm");check(current(mixedEcho).isEmpty()&&state(mixedEcho)==State.CHOOSE,"late receipt could not leave support classification");
+        blocks.clear();GhastInventory.have=Map.of();
+        var realShortage=run(Map.of(p,stone),false,State.CRUISE);call(realShortage,"cruise",gear);
+        check(state(realShortage)==State.SETTLE&&get(realShortage,"afterSettle").equals("supply")&&(boolean)get(realShortage,"resumeCruise"),"real material shortage lost the stable original-position refill flow");
+        System.out.println("Passed captured Y285 refill loop: support versus stock, cruise and pre-order supply entry, upper-layer continuation, mixed delayed receipt and genuine shortage");
 
         for(boolean lateEcho:new boolean[]{false,true}){
             blocks.clear();blocks.put(p,stone);stock(Items.STONE);var r=run(Map.of(p,stone),false,State.FLY);call(r,"nextStop");
