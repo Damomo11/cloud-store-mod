@@ -96,6 +96,7 @@ public final class UniversalLinkSmoke {
    }
    if(game.equals("26.1.2") || game.equals("26.3")) {
     Class.forName("dev.cloudflight.GhastPrinterStopTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
+    Class.forName("dev.cloudflight.GhastPlacementTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[]{"printer"});
     releasedMouse(loader);
    }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");

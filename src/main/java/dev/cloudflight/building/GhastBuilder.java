@@ -54,7 +54,7 @@ public final class GhastBuilder {
     private final Map<BlockPos,BlockState> echoed=new HashMap<>();
     private final Map<BlockPos,Integer> placeAttempts=new HashMap<>();
     private final Set<BlockPos> nativePlacement=new HashSet<>();
-    private final Set<net.minecraft.world.level.block.Block> nativePlacementBlocks=new HashSet<>();
+    private final Set<BlockState> nativePlacementStates=new HashSet<>();
     private final Map<BlockPos,GhastWorkMaterials.Requirement> workMaterials=new HashMap<>();
     private final Set<BlockPos> deferredPlacement=new HashSet<>();
     private Map<BlockPos,BlockState> current=Map.of();
@@ -303,8 +303,10 @@ public final class GhastBuilder {
             ?run.observedMount.getDeltaMovement():null;
     }
     public static boolean nativePlacement(BlockPos pos,BlockState state) {
-        return GhastPrinter.requiresLook(state) || instance!=null
-            && (instance.nativePlacement.contains(pos) || instance.nativePlacementBlocks.contains(state.getBlock()));
+        return GhastPlacement.support(state)!=null && MC!=null && (!MC.isSameThread()
+                || MC.level!=null && GhastPlacement.supportAt(MC.level,pos,state)!=null)
+            || GhastPrinter.requiresLook(state) || instance!=null
+            && (instance.nativePlacement.contains(pos) || instance.nativePlacementStates.contains(state));
     }
     public static boolean contains(BlockPos p) {
         var run=instance;
@@ -312,7 +314,8 @@ public final class GhastBuilder {
         var wanted=run.targetAt(p);
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted))
             && !(run.continuous && run.phase().equals("cruise")
-                && (nativePlacement(p,wanted) || MC.isSameThread() && run.stationaryPlacement(p,wanted)));
+                && (nativePlacement(p,wanted) && !GhastPlacement.faceOnly(wanted)
+                    || MC.isSameThread() && run.stationaryPlacement(p,wanted)));
     }
     private BlockState targetAt(BlockPos p) {
         if(p.getY()>layer)return null;
@@ -323,7 +326,7 @@ public final class GhastBuilder {
         return !deferredPlacement.contains(p) && GhastProjectionPlan.canWork(MC.level,p,wanted);
     }
     private boolean rememberNative(BlockPos pos,BlockState wanted) {
-        nativePlacementBlocks.add(wanted.getBlock());
+        nativePlacementStates.add(wanted);
         return nativePlacement.add(pos.immutable());
     }
     public static void observeWorkItems(BlockPos pos,BlockState actual,Item[] items) {
@@ -665,8 +668,7 @@ public final class GhastBuilder {
         return demand;
     }
     private Map<Item,Long> windowDemand() {
-        var candidates=visibleTargets().filter(e->placeable(e.getKey(),e.getValue())
-            && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
+        var candidates=visibleTargets().filter(e->!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();double reach=MC.player.blockInteractionRange()-.25;
         int slots=Math.max(1,GhastMaterialWindow.receiptSlots(GhastInventory.workingSlots(plan.buildItems())));
         int blockLimit=Math.multiplyExact(slots,plan.buildItems().stream().mapToInt(i->i.getDefaultInstance().getMaxStackSize()).max().orElse(64));
@@ -689,11 +691,16 @@ public final class GhastBuilder {
         if(futureRoute.isEmpty() || blocks.isEmpty())candidates.stream().filter(e->!blocks.containsKey(e.getKey()))
             .sorted(Comparator.comparingDouble(e->MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(e.getKey()))))
             .limit(blockLimit-blocks.size()).forEach(e->blocks.putIfAbsent(e.getKey(),e.getValue()));
+        int routeBlocks=blocks.size();
+        // Support readiness controls execution, not supplies: reserve this layer's later attachments too.
+        current.forEach((pos,state)->{
+            if(!plan.matchesAt(pos,state,MC.level.getBlockState(pos)))blocks.putIfAbsent(pos,state);
+        });
         var needed=layerDemand(blocks);var demand=new LinkedHashMap<Item,Long>();
         GhastWorkBatch.plan(needed,needed,slots,i->i.getDefaultInstance().getMaxStackSize())
             .forEach((item,n)->demand.put(item,n.longValue()));
         recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",0,"throughStop",plannedStops,
-            "blocks",blocks.size(),"blockLimit",blockLimit,"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
+            "blocks",routeBlocks,"layerTargets",current.size(),"blockLimit",blockLimit,"workingSlots",slots,"pickupSlots",GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots()),"demand",GhastSupply.ids(demand)));
         return demand;
     }
     private void seedNativeRepairs(){
@@ -968,7 +975,7 @@ public final class GhastBuilder {
     }
     private boolean stationaryPlacement(BlockPos pos,BlockState wanted){
         var actual=MC.level.getBlockState(pos);
-        return !actual.isAir() && !actual.canBeReplaced() || nativePlacement(pos,wanted);
+        return GhastPlacement.stationary(wanted,actual,nativePlacement(pos,wanted));
     }
     private void cruise(GhastEquipment equipment) {
         if(!equipment.driver()) {

@@ -2,6 +2,7 @@ package dev.cloudflight;
 
 import dev.cloudflight.building.GhastProjectionPlan;
 import dev.cloudflight.building.GhastPrinter;
+import dev.cloudflight.building.GhastPlacement;
 import dev.cloudflight.building.GhastBuilder;
 import dev.cloudflight.building.GhastBuildMachine;
 import dev.cloudflight.building.GhastMiningGuard;
@@ -28,9 +29,9 @@ public final class GhastLayerSupportTest {
             throw new UnsupportedOperationException(method.getName());
         });
         var lantern=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
-        check(GhastPrinter.requiresLook(lantern),"hanging lantern kept a protocol hit below its clicked support");
-        check(GhastPrinter.requiresLook(Blocks.SOUL_LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true)),"soul hanging lantern missed native support clicks");
-        check(!GhastPrinter.requiresLook(Blocks.LANTERN.defaultBlockState()),"standing lantern unnecessarily changed its placement path");
+        check(GhastPlacement.support(lantern)==net.minecraft.core.Direction.UP && GhastPlacement.faceOnly(lantern),"hanging lantern lost its real upper support click");
+        check(GhastPlacement.support(Blocks.SOUL_LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true))==net.minecraft.core.Direction.UP,"soul hanging lantern missed native support clicks");
+        check(GhastPlacement.support(Blocks.LANTERN.defaultBlockState())==net.minecraft.core.Direction.DOWN,"standing lantern lost its lower support click");
         for(var chest:List.of(Blocks.CHEST,Blocks.TRAPPED_CHEST))
             check(GhastPrinter.requiresLook(chest.defaultBlockState()),"a client version omitted native chest orientation and joining");
         NavigableMap<Integer,Map<BlockPos,BlockState>> remaining=new TreeMap<>();
@@ -96,9 +97,11 @@ public final class GhastLayerSupportTest {
         var running=GhastBuilder.class.getDeclaredField("running");running.setAccessible(true);boolean wasRunning=running.getBoolean(null);
         try {
             instance.set(null,controller);
-            @SuppressWarnings("unchecked")var kinds=(Set<net.minecraft.world.level.block.Block>)field(controller,"nativePlacementBlocks");
-            kinds.add(Blocks.OAK_STAIRS);
-            check(GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.OAK_STAIRS.defaultBlockState()),"a known rejected block repeated protocol placement at another position");
+            var rejected=Blocks.OAK_STAIRS.defaultBlockState();
+            var remember=GhastBuilder.class.getDeclaredMethod("rememberNative",BlockPos.class,BlockState.class);remember.setAccessible(true);
+            remember.invoke(controller,new BlockPos(41,80,40),rejected);
+            check(GhastBuilder.nativePlacement(new BlockPos(40,80,40),rejected),"a known rejected state repeated protocol placement at another position");
+            check(!GhastBuilder.nativePlacement(new BlockPos(40,80,40),rejected.cycle(BlockStateProperties.HORIZONTAL_FACING)),"one rejected orientation forced the entire block type into fallback");
             check(!GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.STONE.defaultBlockState()),"protocol fallback affected unrelated ordinary blocks");
             running.setBoolean(null,true);
             var machine=(GhastBuildMachine)field(controller,"machine");

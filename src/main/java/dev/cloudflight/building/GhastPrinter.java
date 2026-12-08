@@ -18,8 +18,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
     public static boolean requiresLook(BlockState state) {
-        return state.getBlock() instanceof LadderBlock || state.getBlock() instanceof ChestBlock
-            || state.getBlock() instanceof LanternBlock && state.getValue(LanternBlock.HANGING);
+        return state.getBlock() instanceof ChestBlock;
     }
     public static boolean protocolRejected(BlockState wanted,BlockState actual) {
         return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)
@@ -53,6 +52,7 @@ public final class GhastPrinter {
             option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
             option(Configs.Print.PRINT_SELECTION_TYPE,SelectionType.LITEMATICA_RENDER_LAYER);
             bool(Configs.Print.PLACE_IN_AIR,true);bool(Configs.Print.BREAK_EXTRA_BLOCK,false);
+            option(Configs.Print.PLACE_DEFAULT_DIRECTION,DefaultPlaceDirectionType.NONE);
             bool(Configs.Print.BREAK_WRONG_BLOCK,true);bool(Configs.Print.BREAK_WRONG_STATE_BLOCK,true);
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
             integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));

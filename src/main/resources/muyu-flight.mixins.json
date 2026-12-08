@@ -11,6 +11,7 @@
     "NativePrinterLookMixin",
     "NativePrinterCameraMixin",
     "NativePrinterProtocolMixin",
+    "NativePrinterSupportMixin",
     "NativePrinterTrapdoorMixin",
     "NativePrinterMaterialMixin",
     "NativePrinterAirShiftMixin",

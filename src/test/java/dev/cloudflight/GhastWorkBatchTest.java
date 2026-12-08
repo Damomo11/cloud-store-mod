@@ -32,6 +32,20 @@ public final class GhastWorkBatchTest {
         }
         check(GhastWorkBatch.plan(Map.of("white_concrete",800L),Map.of("white_concrete",6000L),24,GhastWorkBatchTest::size).get("white_concrete")==800,"bulk refill exceeded the remaining floor demand");
         check(GhastWorkBatch.plan(Map.of("white_concrete",6000L),Map.of("white_concrete",127L),24,GhastWorkBatchTest::size).get("white_concrete")==127,"bulk refill exceeded stock");
+        var layer222=new LinkedHashMap<String,Long>();
+        layer222.put("sandstone_wall",26L);layer222.put("sandstone",26L);layer222.put("black_concrete",62L);
+        layer222.put("blackstone",538L);layer222.put("dark_oak_trapdoor",20L);layer222.put("dark_oak_fence",10L);layer222.put("dark_oak_button",18L);
+        var captured=GhastWorkBatch.plan(layer222,layer222,27,GhastWorkBatchTest::size);
+        check(captured.size()==7&&captured.get("dark_oak_button")==18&&captured.values().stream().mapToInt(i->i).sum()==700,
+            "captured Y222 palette did not carry the late-supported attachments in the first batch");
+        var bigLayer=new LinkedHashMap<String,Long>();bigLayer.put("stone",6000L);bigLayer.put("button",18L);bigLayer.put("lantern",4L);bigLayer.put("bed",2L);
+        var reserved=GhastWorkBatch.plan(bigLayer,bigLayer,27,GhastWorkBatchTest::size);
+        check(reserved.get("button")==18&&reserved.get("lantern")==4&&reserved.get("bed")==2&&reserved.get("stone")==23*64,
+            "bulk body material consumed slots reserved for later support-dependent work");
+        var many=new LinkedHashMap<String,Long>();for(int i=0;i<40;i++)many.put("material"+i,2L);
+        var limited=GhastWorkBatch.plan(many,many,27,GhastWorkBatchTest::size);
+        check(limited.size()==27&&limited.containsKey("material0")&&limited.containsKey("material26")&&!limited.containsKey("material27"),
+            "a palette larger than the backpack exceeded capacity or reordered immediate route priorities");
         var first=new LinkedHashMap<String,Long>();first.put("glass",1L);first.put("stone",100L);
         check(GhastWorkBatch.plan(first,stock,1,GhastWorkBatchTest::size).keySet().equals(Set.of("glass")),"immediate missing material lost priority");
         check(GhastWorkBatch.plan(Map.of("absent",10L),stock,20,GhastWorkBatchTest::size).isEmpty(),"planner invented boxed stock");

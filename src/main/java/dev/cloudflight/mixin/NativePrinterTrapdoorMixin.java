@@ -7,9 +7,9 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Let the printer's normal guarded break/rebuild path handle intrinsic door and gate errors. */
+/** Let the printer's guarded break/rebuild path handle intrinsic placement errors. */
 @Pseudo
-@Mixin(targets={"me.aleksilassila.litematica.printer.guide.guides.TrapDoorGuide","me.aleksilassila.litematica.printer.guide.guides.DoorGuide","me.aleksilassila.litematica.printer.guide.guides.FenceGateGuide"},remap=false)
+@Mixin(targets={"me.aleksilassila.litematica.printer.guide.guides.TrapDoorGuide","me.aleksilassila.litematica.printer.guide.guides.DoorGuide","me.aleksilassila.litematica.printer.guide.guides.FenceGateGuide","me.aleksilassila.litematica.printer.guide.guides.LeverGuide"},remap=false)
 public abstract class NativePrinterTrapdoorMixin {
     @Inject(method="onBuildActionWrongState",at=@At("HEAD"),cancellable=true)
     private void flightConsole$rebuild(BlockMatchResult match,CallbackInfoReturnable<Result> ci){
@@ -17,6 +17,7 @@ public abstract class NativePrinterTrapdoorMixin {
         if(GhastBuilder.permits() && GhastBuilder.contains(guide.blockPos)
                 && (GhastBuildTools.trapdoorRebuild(guide.requiredState,guide.currentState)
                     || GhastBuildTools.doorRebuild(guide.requiredState,guide.currentState)
-                    || GhastBuildTools.fenceGateRebuild(guide.requiredState,guide.currentState)))ci.setReturnValue(Result.PASS);
+                    || GhastBuildTools.fenceGateRebuild(guide.requiredState,guide.currentState)
+                    || GhastPlacement.rebuild(guide.requiredState,guide.currentState)))ci.setReturnValue(Result.PASS);
     }
 }

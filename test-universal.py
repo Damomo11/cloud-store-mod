@@ -52,7 +52,7 @@ def check(game):
    # This fault injection needs EMT's actual ConfigExtension mixin, not untransformed classpath classes.
    tests=work/'stop-test';tests.mkdir(exist_ok=True)
    native=WORK/'native'/game;test_cp=str(native/'classes')+':'+(native/'classpath.txt').read_text()
-   r=subprocess.run([str(JAVA/'javac'),'--release','25','-cp',test_cp,'-d',str(tests),str(ROOT/'src/test/java/dev/cloudflight/GhastPrinterStopTest.java')],capture_output=True,text=True)
+   r=subprocess.run([str(JAVA/'javac'),'--release','25','-cp',test_cp,'-d',str(tests),*[str(ROOT/'src/test/java/dev/cloudflight'/name) for name in ('GhastPrinterStopTest.java','GhastPlacementTest.java')]],capture_output=True,text=True)
    if r.returncode:raise RuntimeError(r.stderr)
    with zipfile.ZipFile(mods/'building-stop-test.jar','w') as test_mod:
     test_mod.writestr('fabric.mod.json',json.dumps({'schemaVersion':1,'id':'building_stop_test','version':'1.0.0','environment':'client'}))

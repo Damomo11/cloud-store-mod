@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Preserve native placement for ladders and positions whose encoded state was rejected. */
+/** Preserve real support clicks and native placement for states rejected by the server. */
 @Pseudo
 @Mixin(targets="me.aleksilassila.litematica.printer.utils.LitematicaUtils",remap=false)
 public abstract class NativePrinterProtocolMixin {
