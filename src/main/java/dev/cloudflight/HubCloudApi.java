@@ -11,6 +11,7 @@ import java.util.zip.GZIPInputStream;
 
 /** Independent implementation of the documented warehouse HTTP contract. */
 public final class HubCloudApi {
+    public static final String DEFAULT_ENDPOINT = "http://tslmc.cc.cd:25555";
     public static final class Rejected extends IOException {
         final boolean unauthorized;
         int status;
@@ -36,10 +37,20 @@ public final class HubCloudApi {
         session = cookie;
     }
     static URI endpoint(String value) {
-        URI uri = URI.create(value.strip());
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null ||
-                uri.getFragment() != null || uri.getQuery() != null) throw new IllegalArgumentException("云仓地址需要使用 HTTPS");
+        String address = value.strip();
+        if (address.matches("(?i)tslmc\\.cc\\.cd:25555/*")) address = "http://" + address;
+        URI uri = URI.create(address);
+        boolean officialHttp = "http".equalsIgnoreCase(uri.getScheme()) && "tslmc.cc.cd".equalsIgnoreCase(uri.getHost()) &&
+            uri.getPort() == 25555 && (uri.getPath().isEmpty() || uri.getPath().equals("/"));
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || officialHttp) || uri.getHost() == null || uri.getUserInfo() != null ||
+                uri.getFragment() != null || uri.getQuery() != null) throw new IllegalArgumentException("云仓地址需要使用 HTTPS，或官方直连入口 " + DEFAULT_ENDPOINT);
         return URI.create(uri.toString().replaceAll("/+$", "") + "/");
+    }
+    static boolean officialEndpoint(String value) {
+        URI uri = endpoint(value);
+        return "tslmc.cc.cd".equalsIgnoreCase(uri.getHost()) && uri.getPath().equals("/") &&
+            ("http".equalsIgnoreCase(uri.getScheme()) && uri.getPort() == 25555 ||
+                "https".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() == -1 || uri.getPort() == 443));
     }
     JsonObject request(String route, JsonObject body) throws IOException, InterruptedException {
         if (!route.startsWith("/api/")) throw new IllegalArgumentException("无效的云仓接口");

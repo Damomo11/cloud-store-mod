@@ -162,11 +162,13 @@ public final class BuildMaterialsModal implements ModalDialog {
         public String title(){return "核对上次合成任务";}public int preferredWidth(){return 430;}public int preferredHeight(){return 220;}
         public void init(HubShellScreen host,int x,int y,int w,int h){
             host.button("取消",x+10,y+h-28,76,20,HubButton.Variant.GHOST,BuildMaterialsModal.this::back);
-            host.button("确认原任务已结束",x+w-132,y+h-28,122,20,HubButton.Variant.PRIMARY,()->{try{BuildProjects.acknowledgeMaterial(id);error="";BuildMaterialsModal.this.back();}catch(Exception e){error=FlightClient.message(e);}});
+            var verify=host.button("查询并核对原任务",x+w-132,y+h-28,122,20,HubButton.Variant.PRIMARY,()->{try{BuildProjects.acknowledgeMaterial(id);error="";BuildMaterialsModal.this.back();}catch(Exception e){error=FlightClient.message(e);}});
+            verify.active=FlightClient.instance().warehouse().loggedIn()&&!BuildProjects.materialBusy();
+            verify.tooltip(FlightClient.instance().warehouse().loggedIn()?"重新查询本人任务与库存，不依赖旧检查缓存":"请先登录云仓，登录失败时无法核对原单");
         }
         public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int w,int h){
             int at=y+10;
-            String body="请先刷新材料，确认机器人已经没有运行中的原合成任务。若仍缺料，解除等待后才可重新下单。\n\n注意：此按钮仅解除本地等待状态，不会取消服务器已有任务。";
+            String body=FlightClient.instance().warehouse().loggedIn()?"将重新查询本人任务和云仓库存，确认原任务已经结束后解除本地等待。任务仍在运行或恢复时会继续等待；查询失败会保留原单。\n\n不会取消服务器任务，也不会重复合成。若库存仍有缺口，请核对后再下单。":"云仓尚未登录，当前无法查询原任务。请先恢复云仓登录，再回来核对；原单已保留，不会重复合成。";
             if(!error.isEmpty())body+="\n\n"+error;
             for(var line:hostFont().split(Component.literal(body),w-24)){if(at>y+h-40)break;g.text(hostFont(),line,x+12,at,HubTheme.TEXT);at+=13;}
         }

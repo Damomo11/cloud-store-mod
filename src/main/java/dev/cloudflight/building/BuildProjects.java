@@ -422,7 +422,7 @@ public final class BuildProjects {
     public static void checked(BuildProjectData.Project project,JsonObject result){
         if(data().get(project.id())==null)return;result=BuildCheckCache.preserve(data().check(project.id()),result);data().check(project.id(),result);dirty=true;flush();
         log(project,"check_completed","开工检测完成",Map.of("result",result));
-        try{reconcileMaterial(project,result,false);}catch(Exception e){GhastBuilder.report("合成原单核对失败 · "+FlightClient.message(e));}
+        try{reconcileMaterial(project,result);}catch(Exception e){GhastBuilder.report("合成原单核对失败 · "+FlightClient.message(e));}
     }
     public static boolean materialBusy(){return materialWork!=null&&!materialWork.done();}
     public static boolean materialPending(String id){var action=data().action(id);return action.has("pending")&&action.get("pending").getAsBoolean();}
@@ -479,18 +479,25 @@ public final class BuildProjects {
         materialWork=new BuildMaterialWork(p,check,onlyItem);log(p,"material_queue_started","玩家发起建材合成队列",Map.of("onlyItem",onlyItem));
     }
     public static void stopMaterialWork(){if(materialBusy())materialWork.stop();}
-    public static void acknowledgeMaterial(String id)throws Exception {var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");reconcileMaterial(p,data().check(id),true);}
-    private static void reconcileMaterial(BuildProjectData.Project p,JsonObject check,boolean manual)throws Exception {
+    public static void acknowledgeMaterial(String id)throws Exception {
+        var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");
+        if(!materialPending(id))return;
+        if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先结束当前施工或合成核对");
+        if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("材料正在查询，请等待结果");
+        materialWork=BuildMaterialWork.verifyPending(p,data().check(id),true);
+        log(p,"material_reconcile_requested","玩家发起原合成任务与库存核对",Map.of("requestId",HubCloudApi.text(data().action(id),"requestId","")));
+    }
+    private static void reconcileMaterial(BuildProjectData.Project p,JsonObject check)throws Exception {
         if(!materialPending(p.id()))return;if(materialBusy())throw new IllegalStateException("请等待合成队列核对结束");
         var action=data().action(p.id());var cloud=FlightClient.instance().warehouse();
-        if(!manual&&HubCloudApi.text(action,"outcome","").equals("recovery_required"))return;
+        if(HubCloudApi.text(action,"outcome","").equals("recovery_required"))return;
         if(!BuildCheckCache.stock(check,scope(),cloud.owner())||!check.has("serverTask")||!check.get("serverTask").isJsonNull()||!action.get("owner").getAsString().equals(cloud.owner())||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))throw new IllegalStateException("请在原仓库重新查询，确认云仓当前无任务");
         if(java.time.Duration.between(java.time.Instant.parse(check.get("materialsQueriedAt").getAsString()),java.time.Instant.now()).toSeconds()>60)throw new IllegalStateException("核对结果超过一分钟，请重新查询");
         if(Instant.parse(check.get("materialsQueriedAt").getAsString()).isBefore(Instant.parse(action.get("at").getAsString())))throw new IllegalStateException("材料查询早于原合成提交，请重新查询");
         String item=action.get("itemId").getAsString();boolean covered=materialRows(p.id()).stream().anyMatch(r->r.itemId().equals(item)&&r.missing()==0);
-        if(!covered&&!manual)return;
-        action.addProperty("pending",false);action.addProperty("outcome",covered?"covered_after_reconnect":"manually_acknowledged");action.addProperty("resolvedAt",Instant.now().toString());data().action(p.id(),action);
-        if(!cloud.craftPending().isEmpty())cloud.endCraftWait();log(p,"material_craft_resolved",covered?"查询确认原任务需求已覆盖":"玩家确认原合成任务已结束，未自动补单",Map.of("action",action));
+        if(!covered)return;
+        action.addProperty("pending",false);action.addProperty("outcome","covered_after_reconnect");action.addProperty("resolvedAt",Instant.now().toString());data().action(p.id(),action);
+        cloud.reconcileCraftWait(item,cloud.owner());log(p,"material_craft_resolved","查询确认原任务需求已覆盖",Map.of("action",action));
     }
     public static void log(BuildProjectData.Project project,String type,String message,Map<String,?> details){
         if(FlightClient.instance()!=null)FlightClient.instance().records().track(project,type.equals("project_deleted"));

@@ -3,6 +3,7 @@ package dev.cloudflight.ui.settings;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.cloudflight.FlightClient;
 import dev.cloudflight.FlightOptions;
+import dev.cloudflight.HubCloudApi;
 import dev.cloudflight.HubUpdater;
 import dev.cloudflight.HubWarehouse;
 import dev.cloudflight.ui.shell.HubSessionState;
@@ -189,7 +190,7 @@ public final class SettingsView implements HubView {
 
     private void initCloud(int x, int y, int w, int h) {
         HubWarehouse cloud = app.warehouse();
-        shell.editBox("set-ep", "云仓 HTTPS 服务地址，例如 https://tslmc.cc.cd", cloudEndpoint, x + 12, y + 40, w - 24, 20, 512, v -> cloudEndpoint = v);
+        shell.editBox("set-ep", "云仓服务地址，例如 " + HubCloudApi.DEFAULT_ENDPOINT, cloudEndpoint, x + 12, y + 40, w - 24, 20, 512, v -> cloudEndpoint = v);
         shell.editBox("set-bot", "指定机器人 ID（留空使用云仓自动分配的机器人）", cloudBot, x + 12, y + 84, w - 24, 20, 32, v -> cloudBot = v);
 
         HubButton save = shell.button("保存连接设置", x + 12, y + 114, 112, 22, HubButton.Variant.PRIMARY, () -> {
@@ -338,7 +339,7 @@ public final class SettingsView implements HubView {
     private void renderCloud(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
         HubWarehouse cloud = app.warehouse();
         HubTheme.card(g, font, x, y, w, h, "云端仓库连接设置", cloud.loggedIn() ? "状态：已登录" : "状态：未登录");
-        HubTheme.text(g, font, "云仓 HTTPS 服务地址（按当前服务器与角色独立保存）", x + 12, y + 28, w - 24, HubTheme.MUTED);
+        HubTheme.text(g, font, "云仓服务地址（按当前服务器与角色独立保存）", x + 12, y + 28, w - 24, HubTheme.MUTED);
         HubTheme.text(g, font, "自定义机器人 ID（可选，留空自动使用云仓分配机器人）", x + 12, y + 72, w - 24, HubTheme.MUTED);
         HubTheme.text(g, font, "仓库物品图标大小：", x + 12, y + 156, 98, HubTheme.TEXT);
         HubTheme.text(g, font, "当前生效机器人：" + (cloud.effectiveBot().isEmpty() ? "未获取" : cloud.effectiveBot())

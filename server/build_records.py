@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 SCHEMA = 1
 ZONE = ZoneInfo("Asia/Shanghai")
-AUTH_URL = "https://tslmc.cc.cd/api/me"
+AUTH_URL = "http://tslmc.cc.cd:25555/api/me"
 TEXT_FIELDS = {"phase": 80, "step": 120, "item": 160, "clientVersion": 64, "minecraft": 32,
                "code": 80, "protocol": 80, "outcome": 80}
 NUMBER_FIELDS = {"count", "placed", "amount", "itemTypes", "elapsedMs", "receiptToPickupMs", "retry",

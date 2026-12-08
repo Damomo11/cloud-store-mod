@@ -52,9 +52,40 @@ public final class WarehouseLoginTest {
             check(restored.sessionCookie.equals("cs_sid=retained_fixture")&&restored.favorites.contains("minecraft:stone"),"Grid settings reload lost the account session or favorites");
         }
     }
+    private static void endpointMigration(Path directory)throws Exception {
+        check(HubCloudApi.endpoint("tslmc.cc.cd:25555").toString().equals(HubCloudApi.DEFAULT_ENDPOINT+"/"),"official host:port was not normalized to its current HTTP entry");
+        check(HubCloudApi.officialEndpoint(HubCloudApi.DEFAULT_ENDPOINT)&&!HubCloudApi.officialEndpoint("https://other.invalid"),"official integrations accept another warehouse");
+        for(String value:new String[]{"http://other.invalid:25555","http://tslmc.cc.cd","http://tslmc.cc.cd:25556","http://tslmc.cc.cd:25555/other","http://tslmc.cc.cd:25555@other.invalid","http://tslmc.cc.cd:25555?next=other","http://tslmc.cc.cd:25555#other"}){
+            try{HubCloudApi.endpoint(value);throw new AssertionError("Unexpected insecure endpoint accepted: "+value);}catch(IllegalArgumentException expected){checks++;}
+        }
+        var file=directory.resolve("migration.json");String scope="a".repeat(24)+"/fixtureplayer",other="b".repeat(24)+"/fixtureplayer";
+        for(String legacy:new String[]{"https://tslmc.cc.cd","https://tslmc.cc.cd/","https://tslmc.cc.cd:443"}){
+            var saved=new HubCloudSettings(file);var profile=saved.get(scope);profile.endpoint=legacy;profile.sessionCookie="cs_sid=legacy_fixture";profile.tileSize=36;profile.favorites.add("minecraft:stone");
+            saved.get(other).endpoint=endpoint;saved.get(other).sessionCookie="cs_sid=other_fixture";saved.save();
+            var loaded=new HubCloudSettings(file);var migrated=loaded.get(scope);
+            check(loaded.warning().isEmpty()&&migrated.endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT)&&migrated.sessionCookie.isEmpty(),"old official entry did not migrate without forwarding its old cookie");
+            check(migrated.tileSize==36&&migrated.favorites.contains("minecraft:stone"),"endpoint migration lost UI preferences");
+            check(loaded.get(other).endpoint.equals(endpoint)&&loaded.get(other).sessionCookie.equals("cs_sid=other_fixture"),"endpoint migration touched a custom server");
+            loaded.save();check(new HubCloudSettings(file).get(scope).endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT),"migrated entry did not survive reload");
+        }
+    }
+    private static void officialHttpLogin(String proxy)throws Exception {
+        var address=java.net.URI.create(proxy);var previous=java.net.ProxySelector.getDefault();
+        java.net.ProxySelector.setDefault(java.net.ProxySelector.of(new java.net.InetSocketAddress(address.getHost(),address.getPort())));
+        try{
+            MC.server=new Object();
+            var directory=Files.createTempDirectory("warehouse-http-fixture-");var settings=new HubCloudSettings(directory.resolve("warehouse.json"));
+            var old=settings.get("a".repeat(24)+"/fixtureplayer");old.endpoint="https://tslmc.cc.cd";old.sessionCookie="cs_sid=legacy_must_not_be_forwarded";settings.save();
+            var warehouse=new HubWarehouse(new FlightClient(),directory);reconnect(warehouse);awaitReady(warehouse);
+            check(warehouse.preferences().endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT),"actual login still used the stopped HTTPS entry");
+            check(MC.connection.commands.size()==1&&!warehouse.preferences().sessionCookie.isEmpty()&&!warehouse.preferences().sessionCookie.equals("cs_sid=legacy_must_not_be_forwarded"),"migrated HTTP entry did not complete a fresh game-identity challenge");
+            check(warehouse.recordsSession()!=null,"new official entry lost construction archive authentication");
+        }finally{java.net.ProxySelector.setDefault(previous);}
+    }
     public static void main(String[] args) throws Exception {
         endpoint = args[0];
         Path directory = Files.createTempDirectory("warehouse-login-fixture-");
+        endpointMigration(directory);
         gridSettings(directory);
         mode("normal"); HubWarehouse warehouse = make(directory);
         MC.connection = new Minecraft.Connection(); warehouse.tick();
@@ -106,7 +137,7 @@ public final class WarehouseLoginTest {
         String originalCookie = ((HubCloudApi)get(warehouse, "api")).session();
         var bridgeApi = new HubCloudApi(endpoint, java.time.Duration.ofSeconds(30), java.net.URI.create(endpoint + "/bridge/restock"));
         bridgeApi.session(originalCookie); set(warehouse, "api", bridgeApi);
-        warehouse.preferences().endpoint = "https://tslmc.cc.cd";
+        warehouse.preferences().endpoint = HubCloudApi.DEFAULT_ENDPOINT;
         String restockId = java.util.UUID.randomUUID().toString();
         warehouse.remindRestock("minecraft:stone", "Stone", "fixture-item", null, "item", restockId);
         await(warehouse, () -> oldCache.restockSent(restockId));
@@ -182,7 +213,8 @@ public final class WarehouseLoginTest {
         long started = System.nanoTime();
         try { new HubCloudApi(endpoint, java.time.Duration.ofMillis(400)).request("/api/slow-body", null); throw new AssertionError("Slow bodies must time out"); }
         catch (java.io.IOException expected) { check((System.nanoTime() - started) / 1_000_000 < 1500, "The deadline covers the body after headers arrive"); }
-        System.out.println("Passed " + checks + " warehouse login checks using local HTTPS, without a game client");
+        officialHttpLogin(args[1]);
+        System.out.println("Passed " + checks + " warehouse login checks using local HTTPS and isolated official-HTTP proxy fixture, without a game client");
     }
     private static String requestsUnchecked() {
         try { return requests(); } catch (Exception error) { throw new RuntimeException(error); }

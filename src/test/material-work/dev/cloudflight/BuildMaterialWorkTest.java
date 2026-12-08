@@ -12,6 +12,7 @@ public final class BuildMaterialWorkTest {
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
     }
     static void steps(BuildMaterialWork work,int n){for(int i=0;i<n;i++)work.tick();}
+    static JsonObject savedCheck(){var check=json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"materialsFresh\":false,\"materialsQueriedAt\":\"2020-01-01T00:00:00Z\"}");check.addProperty("scope",BuildProjects.project.scope());check.addProperty("sourceSha256",BuildProjects.project.sourceSha256());return check;}
     public static void main(String[] args)throws Exception {
         var cloud=FlightClient.instance().cloud;
         var normal=start();steps(normal,2);check(cloud.commands==1&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"intent and one command must be present before completion");
@@ -48,14 +49,36 @@ public final class BuildMaterialWorkTest {
         other=new HubCraftReply.Notice(cloud.receipt+1,java.time.Instant.now().toString(),cloud.craftedItem,"other-owner",HubCraftReply.Kind.FAILED,"操作失败：other");check(!BuildMaterialReply.record(BuildProjects.project,other),"another warehouse's reply closed this intent");
         steps(late,10);check(cloud.commands==1,"late recovery reply caused automatic resubmission");
         cloud.complete("合成完成：石头 ×8");check(BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice())&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"late success must still require stock verification");
-        cloud.quote=quote(0);var verifyLate=BuildMaterialWork.verifyPending(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8}}"));steps(verifyLate,3);
+        cloud.quote=quote(0);var verifyLate=BuildMaterialWork.verifyPending(BuildProjects.project,savedCheck());steps(verifyLate,3);
         check(verifyLate.done()&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"late completion did not close the original intent without another craft command");
         var longOrder=start();steps(longOrder,2);cloud.active=true;deadline.setLong(longOrder,System.currentTimeMillis()+1000);longOrder.tick();
         check(!longOrder.done()&&deadline.getLong(longOrder)>System.currentTimeMillis()+290000,"confirmed running task did not renew the bounded status-observation window");
         cloud.active=false;cloud.quote=quote(0);poll.setLong(longOrder,0);steps(longOrder,3);
         check(longOrder.done()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"idle task with delivered stock required a chat receipt or replayed the order");
+        manualReconciliation();
         BuildMaterialVerificationTest.run();
         BuildMaterialDependenciesTest.run();
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");
+    }
+    static void manualReconciliation()throws Exception {
+        var cloud=FlightClient.instance().cloud;
+        var original=start();steps(original,2);var stale=savedCheck();cloud.quote=quote(4);cloud.readRoutes.clear();
+        var verify=BuildMaterialWork.verifyPending(BuildProjects.project,stale,true);steps(verify,2);
+        check(verify.done()&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.commands==1,"manual reconciliation required fresh geometry cache, lost shortage acknowledgement, or recrafted");
+        check(cloud.readRoutes.equals(List.of("/api/me","/api/inventory/query")),"manual acknowledgement did not independently read current task and inventory");
+        check(BuildProjects.store.action(BuildProjects.project.id()).get("outcome").getAsString().equals("manually_acknowledged"),"manual acknowledgement falsely reported stock coverage");
+        original=start();steps(original,2);cloud.active=true;cloud.readRoutes.clear();verify=BuildMaterialWork.verifyPending(BuildProjects.project,savedCheck(),true);steps(verify,2);
+        check(!verify.done()&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.readRoutes.equals(List.of("/api/me")),"running or recovering server task was acknowledged as finished");
+        original=start();steps(original,2);cloud.stockFailures=4;verify=BuildMaterialWork.verifyPending(BuildProjects.project,savedCheck(),true);steps(verify,2);
+        for(int i=0;i<3;i++)BuildMaterialVerificationTest.retryNow(verify);
+        check(verify.done()&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.commands==1,"failed inventory query cleared or repeated the original order");
+        original=start();steps(original,2);cloud.logged=false;
+        try{BuildMaterialWork.verifyPending(BuildProjects.project,savedCheck(),true);throw new AssertionError("offline manual reconciliation accepted");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains("登录"),"login failure was misreported as stale materials");}
+        cloud.logged=true;var wrong=savedCheck();wrong.addProperty("owner","other-owner");
+        try{BuildMaterialWork.verifyPending(BuildProjects.project,wrong,true);throw new AssertionError("another warehouse acknowledged the original");}catch(IllegalStateException expected){}
+        wrong=savedCheck();wrong.addProperty("sourceSha256","b".repeat(64));
+        try{BuildMaterialWork.verifyPending(BuildProjects.project,wrong,true);throw new AssertionError("another blueprint acknowledged the original");}catch(IllegalStateException expected){}
+        System.out.println("Passed fresh manual reconciliation: stale cache, idle shortage, active recovery, read failure, login and original warehouse/blueprint guards");
     }
 }

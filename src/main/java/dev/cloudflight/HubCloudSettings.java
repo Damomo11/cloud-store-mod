@@ -9,7 +9,7 @@ import java.util.*;
 /** Preferences and verified sessions, isolated by game server, player and endpoint. */
 public final class HubCloudSettings {
     public static final class Server {
-        public String endpoint = "https://tslmc.cc.cd";
+        public String endpoint = HubCloudApi.DEFAULT_ENDPOINT;
         public String bot = "";
         public String sessionCookie = "";
         public int tileSize = 48;
@@ -30,7 +30,11 @@ public final class HubCloudSettings {
             for (var entry : state.servers.entrySet()) {
                 if (!entry.getKey().matches("[a-f0-9]{24}/[A-Za-z0-9_-]{3,36}")) throw new IOException("无效的账户配置");
                 Server server = Objects.requireNonNull(entry.getValue());
-                HubCloudApi.endpoint(server.endpoint);
+                var endpoint = HubCloudApi.endpoint(server.endpoint);
+                if ("https".equalsIgnoreCase(endpoint.getScheme()) && HubCloudApi.officialEndpoint(server.endpoint)) {
+                    server.endpoint = HubCloudApi.DEFAULT_ENDPOINT;
+                    server.sessionCookie = "";
+                }
                 if (server.bot == null || (!server.bot.isEmpty() && !server.bot.matches("[A-Za-z0-9_]{3,16}")) || server.favorites == null)
                     throw new IOException("云仓配置格式错误");
                 if (server.sessionCookie == null || (!server.sessionCookie.isEmpty() && !server.sessionCookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")))

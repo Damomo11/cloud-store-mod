@@ -117,9 +117,9 @@ public final class HubWarehouse {
     public void configure(String endpoint, String botName) throws Exception {
         cancelInventoryRequest();
         if (busy) throw new IllegalStateException("请等待当前云仓请求结束");
-        HubCloudApi.endpoint(endpoint);
+        var address = HubCloudApi.endpoint(endpoint);
         if (!botName.isBlank()) player(botName);
-        String normalized = endpoint.strip().replaceAll("/+$", "");
+        String normalized = address.toString().replaceAll("/+$", "");
         HubCloudSettings.Server p = preferences();
         String oldEndpoint = p.endpoint, oldBot = p.bot, oldSession = p.sessionCookie;
         p.endpoint = normalized; p.bot = botName.strip();
@@ -142,7 +142,7 @@ public final class HubWarehouse {
     RecordsSession recordsSession(){
         var mc=Minecraft.getInstance();
         if(!loggedIn||api==null||api.session().isEmpty()||mc.player==null||mc.level==null||mc.getConnection()!=connection)return null;
-        if(!preferences().endpoint.replaceAll("/+$","").equals("https://tslmc.cc.cd"))return null;
+        if(!HubCloudApi.officialEndpoint(preferences().endpoint))return null;
         return new RecordsSession(self,app.serverScope()+"/"+mc.player.getUUID(),preferences().endpoint,api.session());
     }
     public boolean canBrowse() { return loggedIn || !items.isEmpty(); }
@@ -650,7 +650,7 @@ public final class HubWarehouse {
     }
     public void remindRestock(String itemId,String name,String itemKey,Long amount,String source,String requestId,Runnable onSent) {
         requireLogin();
-        if (!preferences().endpoint.replaceAll("/+$", "").equals("https://tslmc.cc.cd"))
+        if (!HubCloudApi.officialEndpoint(preferences().endpoint))
             throw new IllegalStateException("当前云仓服务尚未接入 QQ 补货提醒");
         if (!itemId.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || itemId.length() > 180)
             throw new IllegalArgumentException("物品 ID 格式错误");

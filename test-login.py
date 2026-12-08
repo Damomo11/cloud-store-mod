@@ -9,6 +9,7 @@ import ssl
 import subprocess
 import threading
 import time
+import urllib.parse
 
 root = Path(__file__).resolve().parent
 work = root / 'build/login-test'
@@ -46,6 +47,9 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_api()
 
     def handle_api(self):
+        if self.path.startswith('http://'):
+            target = urllib.parse.urlsplit(self.path)
+            self.path = target.path + ('?' + target.query if target.query else '')
         cls = type(self)
         raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
         body = json.loads(raw) if raw else {}
@@ -177,6 +181,8 @@ context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(work / 'cert.pem', work / 'key.pem')
 server.socket = context.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
+http_server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+threading.Thread(target=http_server.serve_forever, daemon=True).start()
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 target = os.environ.get('HUB_MC_TARGET', '26.3')
 compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
@@ -194,7 +200,8 @@ try:
                     '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
     subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
                     '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
-                    'dev.cloudflight.WarehouseLoginTest', f'https://localhost:{server.server_port}'], check=True)
+                    'dev.cloudflight.WarehouseLoginTest', f'https://localhost:{server.server_port}',
+                    f'http://127.0.0.1:{http_server.server_port}'], check=True)
     subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
                     '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
                     'dev.cloudflight.WarehouseImportTest', f'https://localhost:{server.server_port}'], check=True)
@@ -202,3 +209,4 @@ try:
                     'dev.cloudflight.WarehouseReceiptTest'], check=True)
 finally:
     server.shutdown()
+    http_server.shutdown()

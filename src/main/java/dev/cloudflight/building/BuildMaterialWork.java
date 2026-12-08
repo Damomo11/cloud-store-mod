@@ -13,7 +13,7 @@ public final class BuildMaterialWork {
     private final Set<String> completedItems=new HashSet<>();
     private final BuildCraftDependencies dependencies=new BuildCraftDependencies();
     private Map<String,Long> plannedInputs=Map.of(),missingBefore=Map.of();
-    private boolean done,requested,stopRequested;
+    private boolean done,requested,stopRequested,manualAcknowledgement;
     private long nextPoll,deadline,receiptSequence,observedReceipt;
     private int readRetries;
     private String status="正在重新核对材料",stage="me",item="",lastVerifiedItem="";
@@ -26,6 +26,15 @@ public final class BuildMaterialWork {
     }
     public String projectId(){return project.id();}
     public static BuildMaterialWork verifyPending(BuildProjectData.Project project,JsonObject check) {
+        return verifyPending(project,check,false);
+    }
+    public static BuildMaterialWork verifyPending(BuildProjectData.Project project,JsonObject check,boolean manual) {
+        var cloud=FlightClient.instance().warehouse();
+        if(!cloud.loggedIn())throw new IllegalStateException("请先登录云仓，再核对原合成任务");
+        if(!project.scope().equals(BuildProjects.scope())||!project.scope().equals(HubCloudApi.text(check,"scope",""))||
+            !cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!cloud.owner().equals(cloud.defaultOwner())||
+            !project.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))
+            throw new IllegalStateException("请切回原建筑和原默认仓库核对");
         var intent=BuildProjects.data().action(project.id());String item=HubCloudApi.text(intent,"itemId","");
         var work=new BuildMaterialWork(project,check,item);
         if(!intent.has("pending")||!intent.get("pending").getAsBoolean()||!work.owner.equals(HubCloudApi.text(intent,"owner",""))||
@@ -34,8 +43,9 @@ public final class BuildMaterialWork {
         work.intent=intent;
         work.item=item;
         work.stopRequested=true;
+        work.manualAcknowledgement=manual;
         work.observedReceipt=FlightClient.instance().warehouse().craftReceiptSequence();
-        work.status="正在自动核对原合成库存";return work;
+        work.status="正在查询本人任务并核对原合成库存";return work;
     }
     public boolean done(){return done;}
     public String status(){return status;}
@@ -104,10 +114,10 @@ public final class BuildMaterialWork {
         if(intent!=null){
             var target=rows.stream().filter(r->r.itemId().equals(item)).findFirst().orElseThrow();
             boolean receipt=HubCloudApi.text(intent,"outcome","").equals("completion_unverified");
-            if(target.missing()>0&&!receipt){stage="receipt";nextPoll=System.currentTimeMillis()+3000;status="原单成品尚未到账，继续核对云仓状态";return;}
-            resolve(target.missing()==0?"covered":"completed_with_shortage",receipt?HubCloudApi.text(intent,"message",""):"云仓需求已覆盖，未推断实际合成数量");
+            if(target.missing()>0&&!receipt&&!manualAcknowledgement){stage="receipt";nextPoll=System.currentTimeMillis()+3000;status="原单成品尚未到账，继续核对云仓状态";return;}
+            resolve(target.missing()==0?"covered":receipt?"completed_with_shortage":"manually_acknowledged",receipt?HubCloudApi.text(intent,"message",""):target.missing()==0?"云仓需求已覆盖，未推断实际合成数量":"玩家发起核对，已重新查询确认本人无运行或恢复任务；未自动补单");
             completedItems.add(item);
-            if(target.missing()>0){end("合成已结束但库存仍不足，请重新查询；未重复提交");return;}
+            if(target.missing()>0){end("原任务已核对结束，库存仍不足，请重新查询；未重复提交");return;}
             lastVerifiedItem=item;
             for(var row:rows)if(row.missing()>0&&completedItems.contains(row.itemId())){
                 long increase=row.missing()-missingBefore.getOrDefault(row.itemId(),0L),budget=plannedInputs.getOrDefault(row.itemId(),0L);
