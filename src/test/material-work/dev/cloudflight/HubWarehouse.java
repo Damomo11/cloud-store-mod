@@ -7,6 +7,7 @@ public final class HubWarehouse {
     public String owner(){return "owner-a";}public String defaultOwner(){return owner();}public String selfName(){return "Fixture";}
     public boolean loggedIn(){return logged;}public boolean busy(){return busyFlag;}public String craftPending(){return pending;}
     public long craftReceiptSequence(){return receipt;}public String lastCraftReceipt(){return reply;}public void buildingStopped(){}
+    public void reconcileCraftWait(String item,String warehouse){if(item.equals(craftedItem)&&warehouse.equals(owner()))pending="";}
     public HubCraftReply.Notice lastCraftNotice(){return new HubCraftReply.Notice(receipt,receiptAt,craftedItem,owner(),HubCraftReply.kind(reply),reply);}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         readRoutes.add(route);

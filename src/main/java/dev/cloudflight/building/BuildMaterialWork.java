@@ -25,6 +25,18 @@ public final class BuildMaterialWork {
         deadline=System.currentTimeMillis()+300000;
     }
     public String projectId(){return project.id();}
+    public static BuildMaterialWork verifyPending(BuildProjectData.Project project,JsonObject check) {
+        var intent=BuildProjects.data().action(project.id());String item=HubCloudApi.text(intent,"itemId","");
+        var work=new BuildMaterialWork(project,check,item);
+        if(!intent.has("pending")||!intent.get("pending").getAsBoolean()||!work.owner.equals(HubCloudApi.text(intent,"owner",""))||
+            !project.sourceSha256().equals(HubCloudApi.text(intent,"sourceSha256",""))||!work.demand.containsKey(item))
+            throw new IllegalStateException("原合成记录与当前建筑或仓库不一致");
+        work.intent=intent;
+        work.item=item;
+        work.stopRequested=true;
+        work.observedReceipt=FlightClient.instance().warehouse().craftReceiptSequence();
+        work.status="正在自动核对原合成库存";return work;
+    }
     public boolean done(){return done;}
     public String status(){return status;}
     public void stop(){stopRequested=true;if(intent==null)end("合成队列已停止");else status="正在核对当前合成；核对后停止，不再提交下一项";}
@@ -50,15 +62,14 @@ public final class BuildMaterialWork {
             if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
             if(requested||cloud.busy()||now<nextPoll)return;
             if(stage.equals("receipt")){
-                if(!cloud.craftPending().isEmpty()){nextPoll=now+1000;return;}
-                else stage="me"; // The command may have failed before dispatch; verify stock before any further action.
+                stage="me";
             }
             if(stage.equals("me")){
                 requested=true;
                 cloud.buildingRequest("/api/me",null,result->{
                     requested=false;if(done)return;readRetries=0;
                     try{serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;
-                        if(!serverTask.isJsonNull()){status="等待云仓当前任务结束";nextPoll=System.currentTimeMillis()+5000;return;}
+                        if(!serverTask.isJsonNull()){status="云仓正在处理本人任务，等待合成或恢复回仓";deadline=System.currentTimeMillis()+300000;stage="receipt";nextPoll=System.currentTimeMillis()+3000;return;}
                         stage=intent==null?"quote":"verify";
                     }catch(Exception e){fail(e);}
                 },reason->{requested=false;readFailed(reason);});return;
@@ -93,7 +104,7 @@ public final class BuildMaterialWork {
         if(intent!=null){
             var target=rows.stream().filter(r->r.itemId().equals(item)).findFirst().orElseThrow();
             boolean receipt=HubCloudApi.text(intent,"outcome","").equals("completion_unverified");
-            if(target.missing()>0&&!receipt)throw new IllegalStateException("未收到完成回执，库存仍有缺口；请在原料页核对原任务");
+            if(target.missing()>0&&!receipt){stage="receipt";nextPoll=System.currentTimeMillis()+3000;status="原单成品尚未到账，继续核对云仓状态";return;}
             resolve(target.missing()==0?"covered":"completed_with_shortage",receipt?HubCloudApi.text(intent,"message",""):"云仓需求已覆盖，未推断实际合成数量");
             completedItems.add(item);
             if(target.missing()>0){end("合成已结束但库存仍不足，请重新查询；未重复提交");return;}
@@ -130,6 +141,7 @@ public final class BuildMaterialWork {
     private void resolve(String outcome,String message)throws Exception {
         var completed=intent.deepCopy();completed.addProperty("pending",false);completed.addProperty("outcome",outcome);completed.addProperty("resolvedAt",Instant.now().toString());completed.addProperty("message",message);
         BuildProjects.data().action(project.id(),completed);BuildProjects.log(project,"material_craft_resolved",message,Map.of("action",completed));intent=null;
+        FlightClient.instance().warehouse().reconcileCraftWait(item,owner);
     }
     private void fail(Exception e){
         boolean received=intent!=null&&HubCloudApi.text(intent,"outcome","").equals("completion_unverified");

@@ -33,6 +33,7 @@ public final class BuildProjects {
     private static BuildStartCheck checkJob;
     private static BuildMaterialWork materialWork;
     private static long materialReceiptSequence;
+    private static String materialReconcileRequest="";
     private static Path root(){return storageRoot==null?FabricLoader.getInstance().getConfigDir().resolve("flight-console"):storageRoot;}
     private static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
     private BuildProjects() {}
@@ -433,6 +434,19 @@ public final class BuildProjects {
             for(var p:pending)if(!materialBusy()||!materialWork.projectId().equals(p.id()))try{
                 if(BuildMaterialReply.record(p,receipt))GhastBuilder.report("收到原合成任务的后续回执 · "+receipt.message()+(receipt.kind().error()?" · "+dev.cloudflight.HubCraftReply.advice(receipt.kind()):" · 请查询原料核对库存"));
             }catch(Exception e){problem="原合成回执保存失败："+FlightClient.message(e);GhastBuilder.report(problem);}
+        }
+        if(!materialBusy()&&!GhastBuilder.active()&&pending.size()==1){
+            var project=pending.getFirst();var action=data().action(project.id());var check=data().check(project.id());
+            String request=HubCloudApi.text(action,"requestId","");
+            if(!request.isEmpty()&&!request.equals(materialReconcileRequest)&&project.scope().equals(scope())&&
+                cloud.owner().equals(HubCloudApi.text(action,"owner",""))&&cloud.owner().equals(cloud.defaultOwner())&&
+                cloud.owner().equals(HubCloudApi.text(check,"owner",""))&&
+                HubCloudApi.text(action,"outcome","").equals("completion_unverified")&&check.has("materials")&&
+                project.sourceSha256().equals(HubCloudApi.text(action,"sourceSha256",""))){
+                materialReconcileRequest=request;
+                try{materialWork=BuildMaterialWork.verifyPending(project,check);}
+                catch(Exception e){problem="原合成自动核对失败 · "+FlightClient.message(e);GhastBuilder.report(problem);}
+            }
         }
         if(!materialBusy()&&!GhastBuilder.active()&&pending.size()==1&&materialPending(pending.getFirst().id())){var action=data().action(pending.getFirst().id());cloud.watchCraftReceipt(HubCloudApi.text(action,"itemId",""),HubCloudApi.text(action,"owner",""),HubCloudApi.number(action,"amount",0),HubCloudApi.text(action,"outcome","").equals("recovery_required")?HubCloudApi.text(action,"message",""):"");}
     }

@@ -671,6 +671,7 @@ public final class HubWarehouse {
         });
     }
     public void endCraftWait() { craftPending = craftBot = craftItem = craftOwner = craftProblem = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
+    public void reconcileCraftWait(String item,String warehouse) { if(item.equals(craftItem)&&warehouse.equals(craftOwner))endCraftWait(); }
     private void resetCraftObservation(){craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");}
     boolean expectsDelivery(TeleportRequests.Request request) {
         if (!loggedIn || request.direction() != TeleportRequests.Direction.COME || System.currentTimeMillis() > deliveryUntil ||

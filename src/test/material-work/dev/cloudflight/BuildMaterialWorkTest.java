@@ -48,6 +48,12 @@ public final class BuildMaterialWorkTest {
         other=new HubCraftReply.Notice(cloud.receipt+1,java.time.Instant.now().toString(),cloud.craftedItem,"other-owner",HubCraftReply.Kind.FAILED,"操作失败：other");check(!BuildMaterialReply.record(BuildProjects.project,other),"another warehouse's reply closed this intent");
         steps(late,10);check(cloud.commands==1,"late recovery reply caused automatic resubmission");
         cloud.complete("合成完成：石头 ×8");check(BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice())&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"late success must still require stock verification");
+        cloud.quote=quote(0);var verifyLate=BuildMaterialWork.verifyPending(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8}}"));steps(verifyLate,3);
+        check(verifyLate.done()&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"late completion did not close the original intent without another craft command");
+        var longOrder=start();steps(longOrder,2);cloud.active=true;deadline.setLong(longOrder,System.currentTimeMillis()+1000);longOrder.tick();
+        check(!longOrder.done()&&deadline.getLong(longOrder)>System.currentTimeMillis()+290000,"confirmed running task did not renew the bounded status-observation window");
+        cloud.active=false;cloud.quote=quote(0);poll.setLong(longOrder,0);steps(longOrder,3);
+        check(longOrder.done()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"idle task with delivered stock required a chat receipt or replayed the order");
         BuildMaterialVerificationTest.run();
         BuildMaterialDependenciesTest.run();
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");

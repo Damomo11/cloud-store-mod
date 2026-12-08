@@ -218,7 +218,13 @@ public final class GhastSupply {
             });
             case "check" -> checkStock();
             case "craft" -> {
-                if(!cloud.craftPending().isEmpty()) { next=now+1000;return; }
+                if(!cloud.craftPending().isEmpty()) {
+                    request("/api/me",null,r->{
+                        if(taskIdle(r)){stage="craftStock";craftStockStarted=System.currentTimeMillis();}
+                        else next=System.currentTimeMillis()+3000;
+                    });
+                    return;
+                }
                 // Receipt is followed by a fresh inventory query. Never infer completion from a chat message alone.
                 stage="craftStock";craftStockStarted=now;
             }
@@ -235,7 +241,7 @@ public final class GhastSupply {
             case "craftReconcile" -> {
                 if(now-recoveryStarted>300000)throw new IllegalStateException("原合成任务五分钟内未结清，已停止重试 · "+craftItem);
                 request("/api/me",null,r -> {
-                    if(!taskIdle(r)){next=System.currentTimeMillis()+3000;return;}
+                    if(!taskIdle(r)){recoveryStarted=System.currentTimeMillis();next=recoveryStarted+3000;return;}
                     craftRetries++;
                     GhastBuilder.record("craft_retry_reconciled",Map.of("item",craftItem,"retry",craftRetries,"reply",recoveryReceipt));
                     stage="stock";next=System.currentTimeMillis()+1000;
