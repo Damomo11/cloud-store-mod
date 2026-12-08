@@ -3,7 +3,7 @@ package dev.cloudflight.building;
 import dev.cloudflight.*;
 import java.util.*;
 
-/** Persist late/failed replies on the original intent. Completion still requires stock verification. */
+/** Persist completion/failed replies on the original intent. Completion still requires stock verification. */
 public final class BuildMaterialReply {
     private BuildMaterialReply() {}
     public static com.google.gson.JsonObject intent(BuildProjectData.Project project,String owner,String item,long amount,String origin){
@@ -17,6 +17,6 @@ public final class BuildMaterialReply {
         boolean pending=receipt.kind()!=HubCraftReply.Kind.FAILED;
         action.addProperty("pending",pending);action.addProperty("outcome",receipt.kind()==HubCraftReply.Kind.RECOVERY?"recovery_required":receipt.kind()==HubCraftReply.Kind.FAILED?"failed":"completion_unverified");action.addProperty("message",receipt.message());action.addProperty("receiptAt",receipt.at());
         if(!pending)action.addProperty("resolvedAt",receipt.at());BuildProjects.data().action(project.id(),action);
-        BuildProjects.log(project,receipt.kind()==HubCraftReply.Kind.RECOVERY?"material_craft_recovery_required":receipt.kind().error()?"material_queue_failed":"material_late_receipt",receipt.message(),Map.of("receipt",receipt,"action",action));return true;
+        BuildProjects.log(project,receipt.kind()==HubCraftReply.Kind.RECOVERY?"material_craft_recovery_required":receipt.kind().error()?"material_queue_failed":"material_craft_completion_received",receipt.message(),Map.of("receipt",receipt,"action",action));return true;
     }
 }

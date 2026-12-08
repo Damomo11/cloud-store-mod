@@ -27,7 +27,7 @@ public final class BuildMaterialDependenciesTest {
         var saved=new JsonObject();saved.addProperty("owner","owner-a");saved.add("materials",new Gson().toJsonTree(need));saved.add("inventoryBaseline",new JsonObject());return new BuildMaterialWork(BuildProjects.project,saved,only);
     }
     static void dispatch(BuildMaterialWork work){BuildMaterialWorkTest.steps(work,2);}
-    static void complete(BuildMaterialWork work,Map<String,Long> have,Set<String> craftable){cloud.complete("合成完成：fixture");cloud.quote=quote(have,craftable);dispatch(work);}
+    static void complete(BuildMaterialWork work,Map<String,Long> have,Set<String> craftable){cloud.complete("合成完成：fixture");cloud.quote=quote(have,craftable);BuildMaterialWorkTest.steps(work,3);}
     public static void run()throws Exception {
         var fixture=JsonParser.parseString(Files.readString(Path.of("src/test/resources/build-materials/templo-craft-dependencies.json"))).getAsJsonObject();
         for(var row:fixture.getAsJsonArray("craft"))recipes.put(row.getAsJsonObject().get("itemId").getAsString(),row.getAsJsonObject());

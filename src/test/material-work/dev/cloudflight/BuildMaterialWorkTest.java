@@ -8,7 +8,7 @@ public final class BuildMaterialWorkTest {
     static BuildMaterialWork start()throws Exception {
         file=Files.createTempDirectory("material-work").resolve("projects.json");BuildProjects.store=new BuildProjectData(file);BuildProjects.project=BuildProjects.store.create("Fixture","a".repeat(24)+"/11111111-1111-4111-8111-111111111111","minecraft:overworld","fixture",json("{}"),"a".repeat(64),"");
         var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.submitted.clear();cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
-        cloud.meFailures=cloud.planFailures=0;cloud.readError="云仓连接失败：request timed out";
+        cloud.meFailures=cloud.planFailures=cloud.stockFailures=0;cloud.readRoutes.clear();cloud.readError="云仓连接失败：request timed out";
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
     }
     static void steps(BuildMaterialWork work,int n){for(int i=0;i<n;i++)work.tick();}
@@ -27,7 +27,7 @@ public final class BuildMaterialWorkTest {
         var poll=BuildMaterialWork.class.getDeclaredField("nextPoll");poll.setAccessible(true);check(poll.getLong(retryMe)>System.currentTimeMillis(),"transient read retry has no backoff");
         cloud.meFailures=1;retryMe.tick();check(cloud.meFailures==1,"backoff allowed an immediate repeated HTTP call");cloud.meFailures=0;poll.setLong(retryMe,0);steps(retryMe,3);
         check(retryMe.done()&&cloud.commands==1&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"retried status read failed to close exactly one original craft");
-        var retryPlan=start();steps(retryPlan,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.planFailures=1;steps(retryPlan,2);
+        var retryPlan=start();steps(retryPlan,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.stockFailures=1;steps(retryPlan,2);
         check(!retryPlan.done()&&cloud.commands==1,"transient stock verification replayed the mutation or stopped immediately");poll.setLong(retryPlan,0);retryPlan.tick();check(retryPlan.done()&&cloud.commands==1,"stock read retry did not reconcile the existing command");
         var exhausted=start();steps(exhausted,2);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);cloud.meFailures=4;
         for(int i=0;i<4;i++){poll.setLong(exhausted,0);exhausted.tick();}
@@ -48,6 +48,7 @@ public final class BuildMaterialWorkTest {
         other=new HubCraftReply.Notice(cloud.receipt+1,java.time.Instant.now().toString(),cloud.craftedItem,"other-owner",HubCraftReply.Kind.FAILED,"操作失败：other");check(!BuildMaterialReply.record(BuildProjects.project,other),"another warehouse's reply closed this intent");
         steps(late,10);check(cloud.commands==1,"late recovery reply caused automatic resubmission");
         cloud.complete("合成完成：石头 ×8");check(BuildMaterialReply.record(BuildProjects.project,cloud.lastCraftNotice())&&BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean(),"late success must still require stock verification");
+        BuildMaterialVerificationTest.run();
         BuildMaterialDependenciesTest.run();
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");
     }
