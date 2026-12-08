@@ -3,6 +3,10 @@ package dev.cloudflight.building;
 /** Retry explicit, reconciled transient failures only, with a fixed limit. */
 public final class GhastRecovery {
     private GhastRecovery() {}
+    public static boolean retryFlight(String reason,int routeRound) {
+        return routeRound>=0 && routeRound<3 && ("乐魂前方通道被方块遮挡".equals(reason)
+            || reason!=null && reason.startsWith("乐魂飞行工位停滞，目标 "));
+    }
     public static boolean retryCraft(String receipt,int retries) {
         return retries>=0 && retries<2 && (receipt.startsWith("操作失败")
             && receipt.contains("合成取料目标木桶记录已按稳定重读刷新")

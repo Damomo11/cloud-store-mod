@@ -24,7 +24,7 @@ public record GhastEquipment(UUID mount, boolean driver, boolean onBack, boolean
         ItemStack gear = ghast == null ? ItemStack.EMPTY : ghast.getItemBySlot(EquipmentSlot.BODY);
         boolean harness = gear.is(ItemTags.HARNESSES) && level(gear,"tsl:serenity") >= 1 && level(gear,"tsl:juvenile_form") >= 3;
         boolean chest = (armor.is(ItemTags.CHEST_ARMOR) || armor.is(Items.ELYTRA)) && level(armor,"nova_structures:outreach") >= 4;
-        String pose = driver ? "驾驶位" : onBack ? "站在乐魂背顶" : player.isPassenger() ? "其他乘客位" : "未站在乐魂背顶";
+        String pose = driver ? "驾驶位" : onBack ? "站在乐魂背顶" : player.isPassenger() ? "其他乘客位" : "未坐上乐魂驾驶位";
         return new GhastEquipment(ghast == null ? null : ghast.getUUID(), driver, onBack, harness, chest, pose);
     }
 

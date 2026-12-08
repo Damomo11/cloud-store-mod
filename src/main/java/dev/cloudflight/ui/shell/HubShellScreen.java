@@ -217,8 +217,10 @@ public final class HubShellScreen extends Screen {
             releaseNoticeOffered = true; modal = new UpdateNoticeModal(app.updater());
         }
         if (modal != null) {
-            modalW = Math.min(modal.preferredWidth(), shellW - 28);
-            modalH = Math.min(modal.preferredHeight(), shellH - 28);
+            int padW = shellW < 540 ? 10 : 28;
+            int padH = shellH < 320 ? 10 : 28;
+            modalW = Math.min(modal.preferredWidth(), Math.max(180, shellW - padW));
+            modalH = Math.min(modal.preferredHeight(), Math.max(150, shellH - padH));
             modalX = shellX + (shellW - modalW) / 2;
             modalY = shellY + (shellH - modalH) / 2;
             button("×", modalX + modalW - 24, modalY + 5, 19, 18, HubButton.Variant.GHOST, this::closeModal);
@@ -355,15 +357,16 @@ public final class HubShellScreen extends Screen {
         boolean isErr = resolveStatusError();
         int dotColor = isErr ? HubTheme.DANGER : (app.flying() || app.repairing() ? HubTheme.WARN : HubTheme.ACCENT);
         g.fill(shellX + 9, fy + 9, shellX + 14, fy + 14, dotColor);
-        int rightReserve = (app.flying() || app.repairing()) ? 164 : 156;
-        HubTheme.text(g, font, status, shellX + 19, fy + 7, Math.max(40, shellW - rightReserve - 24), isErr ? HubTheme.WARN : HubTheme.MUTED);
-
+        int rightReserve;
         if (!app.flying() && !app.repairing()) {
-            String rightMeta = app.dimensionLabel() + " · V 面板 · F8 停止 · by Muyu";
+            String rightMeta = shellW < 460 ? (app.dimensionLabel() + " · V/F8") : (app.dimensionLabel() + " · V 面板 · F8 停止 · by Muyu");
+            rightReserve = font.width(rightMeta) + 14;
             HubTheme.textRight(g, font, rightMeta, shellX + shellW - 8, fy + 7, HubTheme.FAINT);
         } else {
+            rightReserve = 164;
             HubTheme.textRight(g, font, "by Muyu", shellX + shellW - 110, fy + 7, HubTheme.FAINT);
         }
+        HubTheme.text(g, font, status, shellX + 19, fy + 7, Math.max(40, shellW - rightReserve - 24), isErr ? HubTheme.WARN : HubTheme.MUTED);
 
         if (modal == null) {
             currentView().render(g, mx, my, partialTick, viewX, viewY, viewW, viewH);

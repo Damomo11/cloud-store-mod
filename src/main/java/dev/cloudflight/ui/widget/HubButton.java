@@ -13,7 +13,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** Unified flat styled button supporting variants, icons, pills, and alert dots. */
 public final class HubButton extends AbstractButton {
-    public enum Variant { PRIMARY, SECONDARY, DANGER, GHOST, TAB, TAB_ACTIVE }
+    public enum Variant { PRIMARY, SECONDARY, DANGER, WARN, GHOST, TAB, TAB_ACTIVE }
 
     private final Variant variant;
     private final Runnable onClick;
@@ -26,8 +26,13 @@ public final class HubButton extends AbstractButton {
     private boolean showChevron;
     private String tileItem;
     private long tileCount;
+    private String tilePrefix = "";
+    private String tileTag = "";
+    private int tileTagBg;
+    private int tileTagFg;
 
-    public HubButton materialTile(String itemId,long count){tileItem=itemId;tileCount=count;return this;}
+    public HubButton materialTile(String itemId,long count){return materialTile(itemId,count,"","",0,0);}
+    public HubButton materialTile(String itemId,long count,String prefix,String tag,int tagBg,int tagFg){tileItem=itemId;tileCount=count;tilePrefix=prefix==null?"":prefix;tileTag=tag==null?"":tag;tileTagBg=tagBg;tileTagFg=tagFg;return this;}
 
     public HubButton(String label, int x, int y, int w, int h, Variant variant, Runnable onClick) {
         super(x, y, Math.max(16, w), Math.max(14, h), Component.literal(label));
@@ -94,6 +99,11 @@ public final class HubButton extends AbstractButton {
                     border = hovered ? HubTheme.DANGER : HubTheme.DANGER_BORDER;
                     fg = HubTheme.DANGER_TEXT;
                 }
+                case WARN -> {
+                    bg = hovered ? 0xFF473617 : HubTheme.WARN_BG;
+                    border = hovered ? HubTheme.WARN : HubTheme.WARN_BORDER;
+                    fg = HubTheme.WARN;
+                }
                 case GHOST -> {
                     bg = hovered ? HubTheme.BTN_BG : HubTheme.CARD_ALT;
                     border = hovered ? HubTheme.BTN_BORDER : HubTheme.BORDER_SUBTLE;
@@ -115,11 +125,18 @@ public final class HubButton extends AbstractButton {
         HubTheme.panel(g, x, y, w, h, bg, border);
         if(tileItem!=null){
             if(icon.isEmpty())icon=dev.cloudflight.ui.warehouse.WarehouseCatalog.icon(tileItem);
-            int size=Math.max(16,Math.min(30,Math.min(w-6,h-13)));
-            HubTheme.icon(g,icon,x+(w-size)/2,y+3,size);
-            Font font=Minecraft.getInstance().font;String count=HubTheme.compactCount(tileCount);
-            float scale=Math.min(1f,(w-5f)/Math.max(1,font.width(count)));
-            g.pose().pushMatrix();g.pose().translate(x+w-3-font.width(count)*scale,y+h-11);g.pose().scale(scale,scale);
+            int size=Math.max(16,Math.min(24,Math.min(w-10,h-18)));
+            HubTheme.icon(g,icon,x+(w-size)/2,y+7,size);
+            Font font=Minecraft.getInstance().font;
+            if(!tileTag.isEmpty()){
+                int tw=font.width(tileTag)+4;
+                int th=10;
+                g.fill(x+2,y+2,x+2+tw,y+2+th,tileTagBg);
+                g.text(font,tileTag,x+4,y+3,tileTagFg);
+            }
+            String count=tilePrefix+HubTheme.compactCount(tileCount);
+            float scale=Math.min(1f,(w-6f)/Math.max(1,font.width(count)));
+            g.pose().pushMatrix();g.pose().translate(x+w-3-font.width(count)*scale,y+h-10);g.pose().scale(scale,scale);
             g.text(font,Component.literal(count),0,0,fg);g.pose().popMatrix();return;
         }
         if (variant == Variant.TAB_ACTIVE) {
@@ -135,8 +152,8 @@ public final class HubButton extends AbstractButton {
         if (dot) extraRight += 9;
         if (showChevron) extraRight += 12;
 
-        int innerPad = 6;
-        int availText = Math.max(8, w - innerPad * 2 - (hasIcon ? iconSize + 4 : 0) - extraRight);
+        int innerPad = w <= 28 ? 2 : 6;
+        int availText = Math.max(10, w - innerPad * 2 - (hasIcon ? iconSize + 4 : 0) - extraRight);
         String clipped = HubTheme.clip(font, label, availText);
         int textW = font.width(clipped);
         int contentW = (hasIcon ? iconSize + 4 : 0) + textW + extraRight;

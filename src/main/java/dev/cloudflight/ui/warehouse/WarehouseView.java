@@ -56,7 +56,8 @@ public final class WarehouseView implements HubView {
     private WarehouseScrollGrid scrollGrid;
     private int inspectorX, inspectorW, inspectorCardH, quickCardY, quickCardH;
     private int quotaX, quotaMaxW, topBarY, pickerY, toolbarHeight;
-    private int cartPage = 0, infoPage = 0;
+    private boolean inspectorCompact, narrowCartBar, infoBarWrapped;
+    private int cartPage = 0, cartPageCount = 1, infoPage = 0, infoPageCount = 1;
 
     private final List<HubButton> mutationButtons = new ArrayList<>();
     private HubButton inspectorCraftBtn;
@@ -85,41 +86,42 @@ public final class WarehouseView implements HubView {
             return;
         }
 
-        // SINGLE compact top bar: [库存与合成] [取货清单] [账本与信息] [仓库选择 ▾] [容量] ... [回执] [存货] [刷新]
-        int pad = 8;
+        // SINGLE compact top bar when possible; only wrap warehouse picker on ultra-narrow widths
+        int pad = w < 460 ? 5 : 8;
         int cx = x + pad;
         int cw = w - pad * 2;
-        topBarY = y + 5;
+        topBarY = y + (h < 220 ? 3 : 5);
 
-        boolean narrowToolbar = cw < 620;
-        toolbarHeight = narrowToolbar ? 48 : 24;
-        pickerY = topBarY + (narrowToolbar ? 24 : 0);
+        boolean compactTabs = cw < 600;
+        boolean tightTabs = cw < 420;
         int sx = cx;
-        int tabStockW = narrowToolbar ? 42 : 74;
-        int tabCartW = narrowToolbar ? 52 : 78;
-        int tabInfoW = narrowToolbar ? 42 : 74;
-        sx += addSubTab(narrowToolbar ? "库存" : "库存与合成", HubSessionState.WarehouseSubTab.STOCK, sx, topBarY, tabStockW) + 3;
-        String cartLabel = "清单" + (cloud.cart().isEmpty() ? "" : " (" + cloud.cart().size() + ")");
-        sx += addSubTab(cw < 560 ? cartLabel : ("取货" + cartLabel), HubSessionState.WarehouseSubTab.CART, sx, topBarY, tabCartW) + 3;
-        sx += addSubTab(narrowToolbar ? "账本" : "账本与信息", HubSessionState.WarehouseSubTab.INFO, sx, topBarY, tabInfoW) + 6;
+        int tabStockW = compactTabs ? (tightTabs ? 34 : 40) : 74;
+        String cartLabel = (cw < 560 ? "清单" : "取货清单") + (cloud.cart().isEmpty() ? "" : (tightTabs ? "(" + cloud.cart().size() + ")" : " (" + cloud.cart().size() + ")"));
+        int tabCartW = compactTabs ? (cloud.cart().isEmpty() ? (tightTabs ? 34 : 42) : (tightTabs ? 48 : 56)) : 78;
+        int tabInfoW = compactTabs ? (tightTabs ? 34 : 40) : 74;
+        sx += addSubTab(compactTabs ? "库存" : "库存与合成", HubSessionState.WarehouseSubTab.STOCK, sx, topBarY, tabStockW) + 3;
+        sx += addSubTab(cartLabel, HubSessionState.WarehouseSubTab.CART, sx, topBarY, tabCartW) + 3;
+        sx += addSubTab(compactTabs ? "账本" : "账本与信息", HubSessionState.WarehouseSubTab.INFO, sx, topBarY, tabInfoW) + 5;
 
         // Right-aligned quick actions
         int rightCursor = cx + cw;
-        HubButton refreshBtn = shell.button(cloud.loggedIn() ? "刷新" : "登录", rightCursor - 36, topBarY, 36, 19,
+        int refW = tightTabs ? 32 : 36;
+        HubButton refreshBtn = shell.button(cloud.loggedIn() ? "刷新" : "登录", rightCursor - refW, topBarY, refW, 19,
             HubButton.Variant.GHOST, () -> runCloud(cloud.loggedIn() ? cloud::refresh : cloud::login));
         if (!cloud.loggedIn()) loginButton = refreshBtn;
         mutationButtons.add(refreshBtn);
-        rightCursor -= 39;
+        rightCursor -= refW + 3;
 
-        HubButton depositBtn = shell.button("存货", rightCursor - 38, topBarY, 38, 19, HubButton.Variant.SECONDARY, () -> runCloud(cloud::deposit));
+        int depW = tightTabs ? 32 : 38;
+        HubButton depositBtn = shell.button("存货", rightCursor - depW, topBarY, depW, 19, HubButton.Variant.SECONDARY, () -> runCloud(cloud::deposit));
         depositBtn.tooltip("呼叫云仓机器人来收取你身上的物品");
         mutationButtons.add(depositBtn);
-        rightCursor -= 41;
+        rightCursor -= depW + 3;
 
         boolean hasReceipts = !cloud.craftPending().isEmpty() || !cloud.replies().isEmpty();
         if (hasReceipts) {
-            int rw = cloud.craftPending().isEmpty()&&cloud.craftProblem().isEmpty() ? 46 : 56;
-            String rLabel = !cloud.craftProblem().isEmpty()?"合成异常":cloud.craftPending().isEmpty() ? ("回执 " + cloud.replies().size()) : "合成中";
+            int rw = cloud.craftPending().isEmpty()&&cloud.craftProblem().isEmpty() ? (tightTabs ? 40 : 46) : (tightTabs ? 46 : 56);
+            String rLabel = !cloud.craftProblem().isEmpty()?(tightTabs?"异常":"合成异常"):cloud.craftPending().isEmpty() ? ("回执 " + cloud.replies().size()) : "合成中";
             HubButton receiptBtn = shell.button(
                 rLabel,
                 rightCursor - rw,
@@ -134,13 +136,18 @@ public final class WarehouseView implements HubView {
             rightCursor -= rw + 3;
         }
 
-        // Warehouse selector + capacity placed directly to the right of 账本与信息
-        if(narrowToolbar){sx=cx;rightCursor=cx+cw;}
-        int midAvail = Math.max(0, rightCursor - sx - 4);
-        int pickerW = Math.min(182, Math.max(82, midAvail - (midAvail >= 220 ? 110 : 0)));
+        // Put Warehouse Picker on Row 1 whenever >= 86px remains; only wrap to Row 2 on ultra-narrow widths
+        boolean wrapPicker = (rightCursor - sx - 4) < 86;
+        toolbarHeight = wrapPicker ? 45 : 23;
+        pickerY = topBarY + (wrapPicker ? 22 : 0);
+        if (wrapPicker) { sx = cx; rightCursor = cx + cw; }
+        int midAvail = Math.max(60, rightCursor - sx - 4);
+        int quotaReserve = midAvail >= 200 ? 96 : (midAvail >= 148 ? 52 : 0);
+        int pickerW = Math.min(182, Math.max(74, midAvail - quotaReserve));
         HubButton picker = shell.button(cloud.ownerLabel(), sx, pickerY, pickerW, 19, HubButton.Variant.SECONDARY,
             () -> shell.openModal(new WarehousePickerModal(cloud)));
-        picker.icon(new ItemStack(Items.SHULKER_BOX)).chevron(true);
+        if (pickerW >= 96) picker.icon(new ItemStack(Items.SHULKER_BOX));
+        picker.chevron(true);
         if (pickerW >= 136 && cloud.owner().equals(cloud.defaultOwner()) && !cloud.owner().isEmpty()) {
             picker.badge("默认", HubTheme.ACCENT_BG, HubTheme.ACCENT);
         }
@@ -148,7 +155,7 @@ public final class WarehouseView implements HubView {
         quotaMaxW = Math.max(0, rightCursor - quotaX - 4);
 
         int bodyY = topBarY + toolbarHeight;
-        int bodyH = Math.max(80, (y + h - 5) - bodyY);
+        int bodyH = Math.max(60, (y + h - (h < 220 ? 3 : 5)) - bodyY);
 
         switch (state.warehouseTab) {
             case STOCK -> initStockAndCraft(cx, bodyY, cw, bodyH);
@@ -171,118 +178,140 @@ public final class WarehouseView implements HubView {
     }
 
     private void initLoginCard(int x, int y, int w, int h) {
-        int cardW = Math.min(360, w - 24);
-        int cardH = 166;
+        int cardW = Math.min(360, Math.max(200, w - 16));
+        int cardH = Math.min(166, Math.max(122, h - 10));
         int cx = x + (w - cardW) / 2;
-        int cy = y + Math.max(16, (h - cardH) / 2);
+        int cy = y + Math.max(5, (h - cardH) / 2);
+        boolean compact = cardH < 154;
 
         HubButton loginBtn = shell.button(
             cloud.challengePending() ? "等待游戏私聊确认中…" : "一键登录云端仓库",
-            cx + 16, cy + 94, cardW - 32, 24, HubButton.Variant.PRIMARY,
+            cx + 14, cy + cardH - (compact ? 50 : 72), cardW - 28, compact ? 21 : 24, HubButton.Variant.PRIMARY,
             () -> runCloud(cloud::login)
         );
         loginBtn.active = !cloud.busy();
         loginButton = loginBtn;
         mutationButtons.add(loginBtn);
 
-        shell.button("修改云仓服务器地址", cx + 16, cy + 126, cardW - 32, 20, HubButton.Variant.GHOST,
+        shell.button("修改云仓服务器地址", cx + 14, cy + cardH - (compact ? 25 : 40), cardW - 28, 20, HubButton.Variant.GHOST,
             () -> shell.openSettingsTab(HubSessionState.SettingsSubTab.CLOUD));
     }
 
     private void initStockAndCraft(int x, int y, int w, int h) {
-        inspectorW = w >= 540 ? 216 : 0;
+        inspectorW = (w >= 540 && h >= 216) ? (w >= 640 ? 216 : 196) : 0;
         int gridWidth = inspectorW > 0 ? (w - inspectorW - 8) : w;
         inspectorX = x + gridWidth + 8;
 
-        // Compact Filter Row: [Search] [仅看有货] [盒内展开] [数量序]
+        // Always keep Search + Filters on ONE clean row across all resolutions
         int tileSize = cloud.tileSize();
-        boolean compactFilters = gridWidth < 360;
-        int onlyInStockW = compactFilters ? 50 : 58;
-        int enchantW = compactFilters ? 62 : 96;
-        int boxW = compactFilters ? 50 : 56;
-        int sortW = compactFilters ? 44 : 50;
-        int controlsW = onlyInStockW + enchantW + boxW + sortW + 12;
-        boolean filterWrap = gridWidth < controlsW + 120;
-        int searchW = filterWrap ? gridWidth : gridWidth - controlsW;
-
-        shell.editBox("wh-search", "搜索物品名称 / 拼音 / ID / 别名", state.warehouseSearch, x, y, searchW, 19, 128, val -> {
-            state.warehouseSearch = val;
-            state.warehouseScrollY = 0;
-        });
-
-        int filterY = y + (filterWrap ? 22 : 0);
-        int fx = filterWrap ? x : x + searchW + 3;
-        boolean onlyInStock = !state.warehouseShowZeroStock;
-        HubButton stockOnlyBtn = shell.button(
-            "仅看有货",
-            fx, filterY, onlyInStockW, 19,
-            onlyInStock ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST,
-            () -> {
-                state.warehouseShowZeroStock = !state.warehouseShowZeroStock;
+        boolean collapseFilters = gridWidth < 340;
+        if (collapseFilters) {
+            int filterBtnW = 58;
+            int searchW = Math.max(80, gridWidth - filterBtnW - 3);
+            shell.editBox("wh-search", "搜索物品 / 拼音 / ID", state.warehouseSearch, x, y, searchW, 19, 128, val -> {
+                state.warehouseSearch = val;
                 state.warehouseScrollY = 0;
-                shell.rebuildPreservingFocus();
-            }
-        );
-        stockOnlyBtn.tooltip(onlyInStock
-            ? "当前仅显示仓库有库存的物品；点击关闭以显示全部 Minecraft 物品"
-            : "当前显示全部 Minecraft 物品（含无库存项，可直接合成）；点击开启仅看有货");
-        fx += onlyInStockW + 3;
-        String enchantLabel = compactFilters ? "附魔筛选" : "附魔：" + state.warehouseEnchantmentLabel;
-        HubButton enchantFilter = shell.button(enchantLabel, fx, filterY, enchantW, 19,
-            state.warehouseEnchantment.isEmpty() ? HubButton.Variant.GHOST : HubButton.Variant.PRIMARY,
-            () -> shell.openModal(new WarehouseEnchantmentModal(cloud, state)));
-        enchantFilter.tooltip("当前附魔筛选：" + state.warehouseEnchantmentLabel + "\n按附魔名称筛选附魔书和装备，可叠加搜索及分类");
-        fx += enchantW + 3;
+            });
+            int activeCount = (!state.warehouseShowZeroStock ? 1 : 0) + (!state.warehouseEnchantment.isEmpty() ? 1 : 0)
+                + (!state.warehouseExpandBoxes ? 1 : 0) + (!state.warehouseSortByCount ? 1 : 0);
+            HubButton filterBtn = shell.button("筛选", x + searchW + 3, y, filterBtnW, 19,
+                activeCount > 0 ? HubButton.Variant.PRIMARY : HubButton.Variant.SECONDARY,
+                () -> shell.openModal(new FilterOptionsModal()));
+            if (activeCount > 0) filterBtn.badge(Integer.toString(activeCount), HubTheme.CARD_ALT, HubTheme.ACCENT);
+            filterBtn.chevron(true);
+            filterBtn.tooltip("仅看有货、附魔筛选、盒内展开与排序方式");
+        } else {
+            boolean tight = gridWidth < 430;
+            boolean compact = gridWidth < 515;
+            int onlyInStockW = tight ? 38 : (compact ? 50 : 58);
+            int enchantW = tight ? 44 : (compact ? 56 : 92);
+            int boxW = tight ? 38 : (compact ? 50 : 56);
+            int sortW = tight ? 36 : (compact ? 44 : 50);
+            int controlsW = onlyInStockW + enchantW + boxW + sortW + 12;
+            int searchW = Math.max(76, gridWidth - controlsW);
 
-        HubButton boxBtn = shell.button(
-            state.warehouseExpandBoxes ? "盒内展开" : "原盒模式",
-            fx, filterY, boxW, 19,
-            HubButton.Variant.GHOST,
-            () -> {
-                state.warehouseExpandBoxes = !state.warehouseExpandBoxes;
+            shell.editBox("wh-search", tight ? "搜索物品 / 拼音" : "搜索物品名称 / 拼音 / ID / 别名", state.warehouseSearch, x, y, searchW, 19, 128, val -> {
+                state.warehouseSearch = val;
                 state.warehouseScrollY = 0;
-                shell.rebuildPreservingFocus();
-            }
-        );
-        boxBtn.tooltip("盒内展开：散装与盒内物品合并计数\n原盒模式：显示散装与完整潜影盒");
-        fx += boxW + 3;
+            });
 
-        shell.button(
-            state.warehouseSortByCount ? "数量序" : "名称序",
-            fx, filterY, sortW, 19,
-            HubButton.Variant.GHOST,
-            () -> {
-                state.warehouseSortByCount = !state.warehouseSortByCount;
-                state.warehouseScrollY = 0;
-                shell.rebuildPreservingFocus();
-            }
-        );
+            int fx = x + searchW + 3;
+            boolean onlyInStock = !state.warehouseShowZeroStock;
+            HubButton stockOnlyBtn = shell.button(
+                tight ? "有货" : "仅看有货",
+                fx, y, onlyInStockW, 19,
+                onlyInStock ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST,
+                () -> {
+                    state.warehouseShowZeroStock = !state.warehouseShowZeroStock;
+                    state.warehouseScrollY = 0;
+                    shell.rebuildPreservingFocus();
+                }
+            );
+            stockOnlyBtn.tooltip(onlyInStock
+                ? "当前仅显示仓库有库存的物品；点击关闭以显示全部 Minecraft 物品"
+                : "当前显示全部 Minecraft 物品（含无库存项，可直接合成）；点击开启仅看有货");
+            fx += onlyInStockW + 3;
+            String enchantLabel = compact ? "附魔" : "附魔：" + state.warehouseEnchantmentLabel;
+            HubButton enchantFilter = shell.button(enchantLabel, fx, y, enchantW, 19,
+                state.warehouseEnchantment.isEmpty() ? HubButton.Variant.GHOST : HubButton.Variant.PRIMARY,
+                () -> shell.openModal(new WarehouseEnchantmentModal(cloud, state)));
+            enchantFilter.tooltip("当前附魔筛选：" + state.warehouseEnchantmentLabel + "\n按附魔名称筛选附魔书和装备，可叠加搜索及分类");
+            fx += enchantW + 3;
 
-        // Category icon strip + item size slider on its far right (no text label prefix)
-        int catY = y + (filterWrap ? 44 : 22);
-        int sliderW = gridWidth >= 340 ? 74 : 52;
+            HubButton boxBtn = shell.button(
+                tight ? (state.warehouseExpandBoxes ? "展盒" : "原盒") : (state.warehouseExpandBoxes ? "盒内展开" : "原盒模式"),
+                fx, y, boxW, 19,
+                HubButton.Variant.GHOST,
+                () -> {
+                    state.warehouseExpandBoxes = !state.warehouseExpandBoxes;
+                    state.warehouseScrollY = 0;
+                    shell.rebuildPreservingFocus();
+                }
+            );
+            boxBtn.tooltip("盒内展开：散装与盒内物品合并计数\n原盒模式：显示散装与完整潜影盒");
+            fx += boxW + 3;
+
+            shell.button(
+                tight ? (state.warehouseSortByCount ? "数量" : "名称") : (state.warehouseSortByCount ? "数量序" : "名称序"),
+                fx, y, sortW, 19,
+                HubButton.Variant.GHOST,
+                () -> {
+                    state.warehouseSortByCount = !state.warehouseSortByCount;
+                    state.warehouseScrollY = 0;
+                    shell.rebuildPreservingFocus();
+                }
+            );
+        }
+
+        // Category icon strip + item size slider on its far right (compact height on small resolutions!)
+        boolean compactCat = h < 235 || gridWidth < 460;
+        int catY = y + 22;
+        int sliderW = gridWidth >= 360 ? 68 : 48;
         int sliderX = x + gridWidth - sliderW;
-        int catAreaW = Math.max(46, sliderX - x - 6);
+        int catAreaW = Math.max(40, sliderX - x - 6);
 
         List<WarehouseCatalog.Category> cats = catalog.categories();
-        int catStep = 36;
+        int catW = compactCat ? 26 : 32;
+        int catH = compactCat ? 24 : 30;
+        int catStep = compactCat ? 28 : 36;
         int catCols = Math.max(1, catAreaW / catStep);
         boolean catPaging = cats.size() > catCols;
-        if (catPaging) catCols = Math.max(1, (catAreaW - 42) / catStep);
+        if (catPaging) catCols = Math.max(1, (catAreaW - 40) / catStep);
         int catPages = Math.max(1, (cats.size() + catCols - 1) / catCols);
         state.warehouseCategoryPage = Math.max(0, Math.min(state.warehouseCategoryPage, catPages - 1));
         int catStart = state.warehouseCategoryPage * catCols;
         for (int i = catStart; i < Math.min(cats.size(), catStart + catCols); i++) {
-            shell.widget(new CategoryButton(cats.get(i), x + (i - catStart) * catStep, catY));
+            shell.widget(new CategoryButton(cats.get(i), x + (i - catStart) * catStep, catY, catW, catH));
         }
+        int catCtrlY = catY + (catH - 19) / 2;
         if (catPaging) {
-            int arrowRight = sliderX - 6;
-            HubButton cp = shell.button("‹", arrowRight - 40, catY + 5, 19, 19, HubButton.Variant.GHOST, () -> {
+            int arrowRight = sliderX - 4;
+            HubButton cp = shell.button("‹", arrowRight - 38, catCtrlY, 18, 19, HubButton.Variant.GHOST, () -> {
                 state.warehouseCategoryPage--;
                 shell.rebuildPreservingFocus();
             });
             cp.active = state.warehouseCategoryPage > 0;
-            HubButton cn = shell.button("›", arrowRight - 19, catY + 5, 19, 19, HubButton.Variant.GHOST, () -> {
+            HubButton cn = shell.button("›", arrowRight - 18, catCtrlY, 18, 19, HubButton.Variant.GHOST, () -> {
                 state.warehouseCategoryPage++;
                 shell.rebuildPreservingFocus();
             });
@@ -298,11 +327,13 @@ public final class WarehouseView implements HubView {
         );
         filterItems(merged);
 
-        // Full-height smooth vertically scrollable grid — NO bottom pagination bar!
-        int gridTop = catY + 34;
-        int gridH = Math.max(48, (y + h) - gridTop);
+        // Full-height smooth vertically scrollable grid; reserve compact bottom checkout bar in narrow mode when cart non-empty
+        narrowCartBar = inspectorW == 0 && !cloud.cart().isEmpty();
+        int gridTop = catY + catH + 3;
+        int gridH = Math.max(42, (y + h - (narrowCartBar ? 26 : 0)) - gridTop);
+        int effectiveTile = (gridH < 105 && tileSize > 40) ? 40 : tileSize;
         scrollGrid = shell.widget(new WarehouseScrollGrid(
-            x, gridTop, gridWidth, gridH, tileSize,
+            x, gridTop, gridWidth, gridH, effectiveTile,
             cloud, state, shown,
             () -> selected,
             this::selectItem
@@ -311,23 +342,36 @@ public final class WarehouseView implements HubView {
         // Mount slider on far right of category strip, updating scrollGrid live while dragging
         shell.widget(new CompactSlider(
             sliderX,
-            catY + 5,
+            catCtrlY,
             sliderW,
             19,
             WarehouseScrollGrid.MIN_TILE_SIZE,
             WarehouseScrollGrid.MAX_TILE_SIZE,
-            tileSize,
+            effectiveTile,
             val -> { if (scrollGrid != null) scrollGrid.setTileSize(val); },
             cloud::setTileSize,
             val -> "图标大小：" + val + " px"
         ));
 
-        // Compact upper-right Inspector + lower-right Quick Withdraw card (with 开始取货 button!)
+        if (narrowCartBar) {
+            int barY = y + h - 22;
+            int goW = Math.min(86, gridWidth / 3);
+            int viewW = Math.min(62, gridWidth / 4);
+            HubButton goBtn = shell.button("开始取货", x + gridWidth - goW - 3, barY + 2, goW, 18, HubButton.Variant.PRIMARY,
+                () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, false)));
+            mutationButtons.add(goBtn);
+            shell.button("查看清单", x + gridWidth - goW - viewW - 7, barY + 2, viewW, 18, HubButton.Variant.GHOST, () -> {
+                state.warehouseTab = HubSessionState.WarehouseSubTab.CART;
+                shell.rebuildPreservingFocus();
+            });
+        }
+
+        // Compact upper-right Inspector + lower-right Quick Withdraw card
         if (inspectorW > 0) {
-            int maxQuickH = Math.max(66, Math.min(112, h / 3));
+            int maxQuickH = Math.max(58, Math.min(110, h / 3));
             inspectorCardH = Math.min(226, h - maxQuickH - 6);
             quickCardY = y + inspectorCardH + 6;
-            quickCardH = Math.max(58, (y + h) - quickCardY);
+            quickCardH = Math.max(54, (y + h) - quickCardY);
 
             initCompactInspector(inspectorX, y, inspectorW, inspectorCardH);
             initQuickWithdrawCard(inspectorX, quickCardY, inspectorW, quickCardH);
@@ -336,43 +380,47 @@ public final class WarehouseView implements HubView {
 
     private void initCompactInspector(int x, int y, int w, int h) {
         if (selected == null) return;
+        inspectorCompact = h < 208;
         int ix = x + 8;
         int iw = w - 16;
         int stackSize = WarehouseCatalog.maxStackSize(selected.id());
         this.inspectorStackSize = stackSize;
         long perBox = WarehouseQuantity.perBox(stackSize);
 
-        shell.button("补", x + w - 69, y + 5, 19, 17, HubButton.Variant.GHOST,
+        int topBtnY = y + (inspectorCompact ? 4 : 5);
+        shell.button("补", x + w - 70, topBtnY, 20, 17, HubButton.Variant.GHOST,
             () -> openRestock(selected, null, "item")).tooltip("提醒补货：发送至 QQ 群 1036983671，数量可留空");
-        HubButton favBtn = shell.button(cloud.favorite(selected) ? "★" : "☆", x + w - 46, y + 5, 19, 17,
+        HubButton favBtn = shell.button(cloud.favorite(selected) ? "★" : "☆", x + w - 48, topBtnY, 20, 17,
             cloud.favorite(selected) ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST,
             () -> runCloud(() -> cloud.favoriteToggle(selected)));
         favBtn.tooltip(cloud.favorite(selected) ? "取消收藏" : "加入收藏");
 
-        HubButton infoBtn = shell.button("详", x + w - 24, y + 5, 18, 17, HubButton.Variant.GHOST,
+        HubButton infoBtn = shell.button("详", x + w - 26, topBtnY, 20, 17, HubButton.Variant.GHOST,
             () -> shell.openModal(WarehouseDetailModal.forItem(cloud, selected)));
         infoBtn.tooltip("设置个人别名与查看组件 / NBT 元数据");
 
-        // Tight Box / Stack / Single rows tucked up
-        int rowY = y + 66;
-        int labelW = 62;
+        // Box / Stack / Single rows — dynamically tightened on short panels so action buttons NEVER overlap
+        int rowY = y + (inspectorCompact ? 29 : 66);
+        int rowStride = inspectorCompact ? 19 : 20;
+        int rowH = inspectorCompact ? 16 : 17;
+        int labelW = w < 204 ? 54 : 62;
         int btnW = 18;
-        int inputW = Math.max(32, iw - labelW - btnW * 2 - 6);
+        int inputW = Math.max(30, iw - labelW - btnW * 2 - 6);
 
-        shell.button("−", ix + labelW, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("box", -1, stackSize));
-        shell.editBox("qty-boxes", "0", boxesText, ix + labelW + btnW + 2, rowY, inputW, 17, 6, v -> boxesText = v);
-        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("box", 1, stackSize));
-        rowY += 20;
+        shell.button("−", ix + labelW, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("box", -1, stackSize));
+        shell.editBox("qty-boxes", "0", boxesText, ix + labelW + btnW + 2, rowY, inputW, rowH, 6, v -> boxesText = v);
+        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("box", 1, stackSize));
+        rowY += rowStride;
 
-        shell.button("−", ix + labelW, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("stack", -1, stackSize));
-        shell.editBox("qty-stacks", "0", stacksText, ix + labelW + btnW + 2, rowY, inputW, 17, 6, v -> stacksText = v);
-        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("stack", 1, stackSize));
-        rowY += 20;
+        shell.button("−", ix + labelW, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("stack", -1, stackSize));
+        shell.editBox("qty-stacks", "0", stacksText, ix + labelW + btnW + 2, rowY, inputW, rowH, 6, v -> stacksText = v);
+        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("stack", 1, stackSize));
+        rowY += rowStride;
 
-        shell.button("−", ix + labelW, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("single", -1, stackSize));
-        shell.editBox("qty-singles", "0", singlesText, ix + labelW + btnW + 2, rowY, inputW, 17, 8, v -> singlesText = v);
-        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, 17, HubButton.Variant.GHOST, () -> adjustPart("single", 1, stackSize));
-        rowY += 20;
+        shell.button("−", ix + labelW, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("single", -1, stackSize));
+        shell.editBox("qty-singles", "0", singlesText, ix + labelW + btnW + 2, rowY, inputW, rowH, 8, v -> singlesText = v);
+        shell.button("+", ix + labelW + btnW + inputW + 4, rowY, btnW, rowH, HubButton.Variant.GHOST, () -> adjustPart("single", 1, stackSize));
+        rowY += rowStride;
 
         // Presets row
         int qCount = selected.amount() > 0 ? 4 : 3;
@@ -400,26 +448,29 @@ public final class WarehouseView implements HubView {
             });
         }
 
-        // Actions tucked directly below total readout (shrunk upwards!)
-        int actY = y + h - 46;
+        // Actions anchored cleanly below total readout, never colliding with presets
+        int actH = inspectorCompact ? 18 : 19;
+        int actGap = inspectorCompact ? 3 : 3;
+        int actY = Math.max(rowY + 30, y + h - (actH * 2 + actGap + 4));
         long total = currentRequestedTotal(stackSize);
         boolean isDefaultOwner = cloud.owner().equals(cloud.defaultOwner());
         boolean zeroStock = selected.amount() <= 0 || selected.virtual();
+        int remW = iw < 190 ? 54 : 64;
 
         if (zeroStock) {
             if (!isDefaultOwner) {
-                HubButton mkDef = shell.button("设为默认仓（合成必需）", ix, actY, iw, 18, HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault));
+                HubButton mkDef = shell.button("设为默认仓（合成必需）", ix, actY, iw, actH, HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault));
                 mutationButtons.add(mkDef);
-                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + 21, iw - 68, 19, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
+                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + actH + actGap, iw - remW - 4, actH, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
                 mutationButtons.add(craftBtn);
             } else {
-                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + 14, iw - 68, 22, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
+                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + (inspectorCompact ? 8 : 14), iw - remW - 4, 21, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
                 craftBtn.tooltip("向机器人发起 !合成 " + selected.id() + "，原料取自默认仓库散料");
                 mutationButtons.add(craftBtn);
             }
         } else {
             String cartAction = cloud.cart().containsKey(selected.key()) ? "更新取货清单" : "加入取货清单";
-            HubButton addCart = shell.button(cartAction, ix, actY, iw, 19, HubButton.Variant.PRIMARY, () -> {
+            HubButton addCart = shell.button(cartAction, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
                 long req = requireValidQuantity(stackSize, false);
                 if (req < 0) return;
                 runCloud(() -> cloud.cart(selected, req));
@@ -428,8 +479,8 @@ public final class WarehouseView implements HubView {
             mutationButtons.add(addCart);
 
             long shortage = total > selected.amount() ? (total - selected.amount()) : 0L;
-            String craftLabel = shortage > 0 ? ("合成缺口 (" + HubTheme.compactCount(shortage) + ")") : "云端合成此物品";
-            HubButton craftBtn = shell.button(craftLabel, ix, actY + 22, iw - 68, 18, HubButton.Variant.SECONDARY, () -> {
+            String craftLabel = shortage > 0 ? ("合成缺口 (" + HubTheme.compactCount(shortage) + ")") : (iw < 190 ? "云端合成" : "云端合成此物品");
+            HubButton craftBtn = shell.button(craftLabel, ix, actY + actH + actGap, iw - remW - 4, actH, HubButton.Variant.SECONDARY, () -> {
                 long nowTotal = currentRequestedTotal(stackSize);
                 submitCraft(selected, stackSize, nowTotal > selected.amount());
             });
@@ -437,8 +488,8 @@ public final class WarehouseView implements HubView {
             this.inspectorCraftBtn = craftBtn;
             mutationButtons.add(craftBtn);
         }
-        int reminderY = zeroStock ? (isDefaultOwner ? actY + 14 : actY + 21) : actY + 22;
-        shell.button("提醒补货", ix + iw - 64, reminderY, 64, zeroStock && isDefaultOwner ? 22 : 18,
+        int reminderY = zeroStock ? (isDefaultOwner ? actY + (inspectorCompact ? 8 : 14) : actY + actH + actGap) : actY + actH + actGap;
+        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, reminderY, remW, zeroStock && isDefaultOwner ? 21 : actH,
             HubButton.Variant.GHOST, () -> {
                 long missing = Math.max(0, currentRequestedTotal(stackSize) - selected.amount());
                 openRestock(selected, missing == 0 ? null : missing, "craft");
@@ -590,132 +641,211 @@ public final class WarehouseView implements HubView {
 
     private void initCart(int x, int y, int w, int h) {
         boolean split = w >= 540;
-        int leftW = split ? (int) (w * 0.58) : w;
+        if (!split) {
+            // Narrow mode: clean top switcher so small screens can access BOTH Cart List and Shortage Preview!
+            WarehouseResponseParser.PlanSummary plan = WarehouseResponseParser.parsePlan(cloud.lastPlanJson());
+            int half = (w - 4) / 2;
+            HubButton listTab = shell.button("清单列表 (" + cloud.cart().size() + ")", x, y, half, 19,
+                !state.warehouseNarrowCartPreview ? HubButton.Variant.TAB_ACTIVE : HubButton.Variant.GHOST, () -> {
+                    state.warehouseNarrowCartPreview = false;
+                    shell.rebuildPreservingFocus();
+                });
+            HubButton prevTab = shell.button("缺料预览", x + half + 4, y, w - half - 4, 19,
+                state.warehouseNarrowCartPreview ? HubButton.Variant.TAB_ACTIVE : HubButton.Variant.GHOST, () -> {
+                    state.warehouseNarrowCartPreview = true;
+                    shell.rebuildPreservingFocus();
+                });
+            if (!plan.shortages().isEmpty()) {
+                prevTab.badge("缺" + plan.shortages().size(), HubTheme.WARN_BG, HubTheme.WARN);
+            }
+            if (state.warehouseNarrowCartPreview) {
+                initCartPreviewPanel(x, y + 22, w, Math.max(60, h - 22));
+                return;
+            }
+            initCartListPanel(x, y + 22, w, Math.max(60, h - 22), false);
+            return;
+        }
+        int leftW = (int) (w * 0.58);
         int rightX = x + leftW + 8;
         int rightW = w - leftW - 8;
+        initCartListPanel(x, y, leftW, h, true);
+        initCartPreviewPanel(rightX, y, rightW, h);
+    }
 
-        shell.editBox("wh-recipient", "领取玩家（留空为自己）", state.warehouseRecipient, x + 8, y + 8, leftW - 134, 20, 16, v -> state.warehouseRecipient = v);
-        HubButton importBtn = shell.button("导入投影", x + leftW - 122, y + 8, 62, 20, HubButton.Variant.SECONDARY, () -> {
+    private void initCartListPanel(int x, int y, int leftW, int h, boolean split) {
+        boolean tight = leftW < 360;
+        int importW = tight ? 48 : 62;
+        int clearW = tight ? 38 : 48;
+        int recW = Math.max(70, leftW - 16 - importW - clearW - 8);
+        shell.editBox("wh-recipient", tight ? "领取玩家（空=自己）" : "领取玩家（留空为自己）", state.warehouseRecipient, x + 8, y + 6, recW, 19, 16, v -> state.warehouseRecipient = v);
+        HubButton importBtn = shell.button(tight ? "导入" : "导入投影", x + 8 + recW + 4, y + 6, importW, 19, HubButton.Variant.SECONDARY, () -> {
             shell.openModal(new SchematicImportModal());
         });
         importBtn.tooltip("浏览本地原理图并统计材料，无需粘贴路径或上传文件；无需打印器");
         mutationButtons.add(importBtn);
 
-        shell.button("清空", x + leftW - 56, y + 8, 48, 20, HubButton.Variant.DANGER, () -> {
+        shell.button("清空", x + leftW - 8 - clearW, y + 6, clearW, 19, HubButton.Variant.DANGER, () -> {
             cloud.clearCart();
             shell.showMessage("取货清单已清空", false);
             shell.rebuildPreservingFocus();
         });
 
         List<Map.Entry<String, Long>> entries = List.copyOf(cloud.cart().entrySet());
-        int listTop = y + 34;
-        int listH = Math.max(36, h - 72);
-        int rowsPerPage = Math.max(1, listH / 34);
-        int pageCount = Math.max(1, (entries.size() + rowsPerPage - 1) / rowsPerPage);
-        cartPage = Math.max(0, Math.min(cartPage, pageCount - 1));
+        int listTop = y + 30;
+        int rowStride = h < 170 ? 28 : 34;
+        int rowH = rowStride - 4;
+        int listH = Math.max(rowStride, h - 62);
+        int rowsPerPage = Math.max(1, listH / rowStride);
+        cartPageCount = Math.max(1, (entries.size() + rowsPerPage - 1) / rowsPerPage);
+        cartPage = Math.max(0, Math.min(cartPage, cartPageCount - 1));
 
         int start = cartPage * rowsPerPage;
+        int editW = tight ? 30 : 36;
+        int delW = tight ? 20 : 26;
+        int btnYOff = Math.max(2, (rowH - 18) / 2);
         for (int i = start; i < Math.min(entries.size(), start + rowsPerPage); i++) {
             var entry = entries.get(i);
-            int ry = listTop + (i - start) * 34;
+            int ry = listTop + (i - start) * rowStride;
             HubWarehouse.Item item = cloud.itemByKey(entry.getKey());
             int stackSize = item == null ? 64 : WarehouseCatalog.maxStackSize(item.id());
 
-            HubButton editBtn = shell.button("改量", x + leftW - 118, ry + 6, 36, 18, HubButton.Variant.GHOST, () -> {
+            int rx = x + leftW - 10;
+            shell.button("×", rx - delW, ry + btnYOff, delW, 18, HubButton.Variant.DANGER, () -> {
+                cloud.removeCart(entry.getKey());
+                shell.rebuildPreservingFocus();
+            });
+            rx -= delW + 3;
+            shell.button("+", rx - 18, ry + btnYOff, 18, 18, HubButton.Variant.GHOST, () -> {
+                long next = Math.min(WarehouseQuantity.MAX_AMOUNT, entry.getValue() + stackSize);
+                runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
+            });
+            rx -= 20;
+            shell.button("−", rx - 18, ry + btnYOff, 18, 18, HubButton.Variant.GHOST, () -> {
+                long next = Math.max(0L, entry.getValue() - stackSize);
+                runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
+            });
+            rx -= 21;
+            HubButton editBtn = shell.button("改量", rx - editW, ry + btnYOff, editW, 18, HubButton.Variant.GHOST, () -> {
                 if (item != null) {
                     state.warehouseTab = HubSessionState.WarehouseSubTab.STOCK;
                     selectItem(item,true);
                 }
             });
             editBtn.tooltip("在物品检视器中按 盒 / 组 / 件 调整数量");
-
-            shell.button("−", x + leftW - 78, ry + 6, 18, 18, HubButton.Variant.GHOST, () -> {
-                long next = Math.max(0L, entry.getValue() - stackSize);
-                runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
-            });
-            shell.button("+", x + leftW - 58, ry + 6, 18, 18, HubButton.Variant.GHOST, () -> {
-                long next = Math.min(WarehouseQuantity.MAX_AMOUNT, entry.getValue() + stackSize);
-                runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
-            });
-            shell.button("×", x + leftW - 36, ry + 6, 26, 18, HubButton.Variant.DANGER, () -> {
-                cloud.removeCart(entry.getKey());
-                shell.rebuildPreservingFocus();
-            });
         }
 
-        int ay = y + h - 28;
-        int part = (leftW - 16 - 8) / 3;
-        HubButton previewBtn = shell.button("预览缺料", x + 8, ay, part, 20, HubButton.Variant.SECONDARY,
-            () -> runCloud(() -> cloud.preview(state.warehouseRecipient)));
-        HubButton wdDepBtn = shell.button("取后存货", x + 8 + part + 4, ay, part, 20, HubButton.Variant.SECONDARY,
+        int ay = y + h - 26;
+        int pagerW = cartPageCount > 1 ? 46 : 0;
+        if (cartPageCount > 1) {
+            HubButton cp = shell.button("‹", x + 8, ay, 20, 20, HubButton.Variant.GHOST, () -> { cartPage = Math.max(0, cartPage - 1); shell.rebuildPreservingFocus(); });
+            cp.active = cartPage > 0;
+            HubButton cn = shell.button("›", x + 30, ay, 20, 20, HubButton.Variant.GHOST, () -> { cartPage = Math.min(cartPageCount - 1, cartPage + 1); shell.rebuildPreservingFocus(); });
+            cn.active = cartPage + 1 < cartPageCount;
+        }
+        int ax = x + 8 + pagerW;
+        int aw = leftW - 16 - pagerW;
+        int part = (aw - 8) / 3;
+        HubButton previewBtn = shell.button(tight ? "预览缺料" : "预览缺料", ax, ay, part, 20, HubButton.Variant.SECONDARY, () -> {
+            if (!split) state.warehouseNarrowCartPreview = true;
+            runCloud(() -> cloud.preview(state.warehouseRecipient));
+        });
+        HubButton wdDepBtn = shell.button(tight ? "取后存" : "取后存货", ax + part + 4, ay, part, 20, HubButton.Variant.SECONDARY,
             () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, true)));
-        HubButton wdBtn = shell.button("开始取货 (" + cloud.cart().size() + ")", x + 8 + (part + 4) * 2, ay, leftW - 16 - (part + 4) * 2, 20, HubButton.Variant.PRIMARY,
+        HubButton wdBtn = shell.button((tight ? "取货" : "开始取货") + " (" + cloud.cart().size() + ")", ax + (part + 4) * 2, ay, aw - (part + 4) * 2, 20, HubButton.Variant.PRIMARY,
             () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, false)));
         mutationButtons.add(previewBtn);
         mutationButtons.add(wdDepBtn);
         mutationButtons.add(wdBtn);
+    }
 
-        if (split) {
-            if (cloud.lastPlanJson() != null) {
-                shell.button("复制JSON", rightX + rightW - 60, y + 6, 52, 18, HubButton.Variant.GHOST, () -> {
-                    shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastPlanJson()));
-                    shell.showMessage("已复制预览 JSON", false);
+    private void initCartPreviewPanel(int rightX, int y, int rightW, int h) {
+        if (cloud.lastPlanJson() != null) {
+            shell.button("复制JSON", rightX + rightW - 68, y + 5, 60, 18, HubButton.Variant.GHOST, () -> {
+                shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastPlanJson()));
+                shell.showMessage("已复制预览 JSON", false);
+            });
+        }
+        WarehouseResponseParser.PlanSummary plan = WarehouseResponseParser.parsePlan(cloud.lastPlanJson());
+        int sy = y + (plan.notes().isEmpty() ? 40 : 54);
+        int maxShortages = Math.min(plan.shortages().size(), Math.max(1, (h - (sy - y) - 10) / 28));
+        for (int i = 0; i < maxShortages; i++) {
+            WarehouseResponseParser.ShortageEntry s = plan.shortages().get(i);
+            if (!s.itemId().isEmpty() && s.missing() > 0) {
+                HubButton craftShortage = shell.button("合成", rightX + rightW - 46, sy + 3, 36, 18, HubButton.Variant.PRIMARY, () -> {
+                    long amt = Math.min(1_000_000L, s.missing());
+                    runCloud(() -> cloud.craft(s.itemId(), amt));
                 });
+                craftShortage.tooltip("向默认仓库发起 !合成 " + s.itemId() + " " + s.missing());
+                mutationButtons.add(craftShortage);
+                shell.button("补货", rightX + rightW - 88, sy + 3, 38, 18, HubButton.Variant.GHOST,
+                    () -> shell.openModal(new RestockReminderModal(cloud, s.itemId(), s.name(), "", s.missing(), "shortage")))
+                    .tooltip("向 QQ 群提醒补货，缺少数量可以修改或留空");
             }
-            WarehouseResponseParser.PlanSummary plan = WarehouseResponseParser.parsePlan(cloud.lastPlanJson());
-            int sy = y + 54;
-            int maxShortages = Math.min(plan.shortages().size(), Math.max(1, (h - 110) / 30));
-            for (int i = 0; i < maxShortages; i++) {
-                WarehouseResponseParser.ShortageEntry s = plan.shortages().get(i);
-                if (!s.itemId().isEmpty() && s.missing() > 0) {
-                    HubButton craftShortage = shell.button("合成", rightX + rightW - 50, sy + 4, 36, 18, HubButton.Variant.PRIMARY, () -> {
-                        long amt = Math.min(1_000_000L, s.missing());
-                        runCloud(() -> cloud.craft(s.itemId(), amt));
-                    });
-                    craftShortage.tooltip("向默认仓库发起 !合成 " + s.itemId() + " " + s.missing());
-                    mutationButtons.add(craftShortage);
-                    shell.button("补货", rightX + rightW - 96, sy + 4, 42, 18, HubButton.Variant.GHOST,
-                        () -> shell.openModal(new RestockReminderModal(cloud, s.itemId(), s.name(), "", s.missing(), "shortage")))
-                        .tooltip("向 QQ 群提醒补货，缺少数量可以修改或留空");
-                }
-                sy += 30;
-            }
+            sy += 28;
         }
     }
 
     private void initInfo(int x, int y, int w, int h) {
         String[] kinds = {"流水", "组织仓库", "订阅", "在线玩家"};
-        int kx = x;
-        for (String kind : kinds) {
-            boolean active = kind.equals(state.warehouseInfoKind);
-            HubButton b = shell.button(kind, kx, y, 68, 20, active ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST, () -> {
-                state.warehouseInfoKind = kind;
-                infoPage = 0;
-                runCloud(() -> cloud.information(kind));
-            });
-            mutationButtons.add(b);
-            kx += 72;
-        }
-        HubButton ref = shell.button("查询刷新", x + w - 122, y, 58, 20, HubButton.Variant.SECONDARY,
-            () -> runCloud(() -> cloud.information(state.warehouseInfoKind)));
-        mutationButtons.add(ref);
-        shell.button("复制JSON", x + w - 60, y, 60, 20, HubButton.Variant.GHOST, () -> {
-            if (cloud.lastInfoJson() != null) {
-                shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastInfoJson()));
-                shell.showMessage("已复制原始 JSON", false);
+        infoBarWrapped = w < 430;
+        if (infoBarWrapped) {
+            int kw = (w - 9) / 4;
+            for (int i = 0; i < kinds.length; i++) {
+                String kind = kinds[i];
+                boolean active = kind.equals(state.warehouseInfoKind);
+                int bw = i == kinds.length - 1 ? (w - (kw + 3) * i) : kw;
+                HubButton b = shell.button(kind, x + i * (kw + 3), y, bw, 19, active ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST, () -> {
+                    state.warehouseInfoKind = kind;
+                    infoPage = 0;
+                    runCloud(() -> cloud.information(kind));
+                });
+                mutationButtons.add(b);
             }
-        });
+            int row2Y = y + 22;
+            HubButton ref = shell.button("刷新", x + w - 108, row2Y, 48, 18, HubButton.Variant.SECONDARY,
+                () -> runCloud(() -> cloud.information(state.warehouseInfoKind)));
+            mutationButtons.add(ref);
+            shell.button("复制JSON", x + w - 56, row2Y, 56, 18, HubButton.Variant.GHOST, () -> {
+                if (cloud.lastInfoJson() != null) {
+                    shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastInfoJson()));
+                    shell.showMessage("已复制原始 JSON", false);
+                }
+            });
+        } else {
+            int kw = w >= 500 ? 68 : 56;
+            int kx = x;
+            for (String kind : kinds) {
+                boolean active = kind.equals(state.warehouseInfoKind);
+                HubButton b = shell.button(kind, kx, y, kw, 20, active ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST, () -> {
+                    state.warehouseInfoKind = kind;
+                    infoPage = 0;
+                    runCloud(() -> cloud.information(kind));
+                });
+                mutationButtons.add(b);
+                kx += kw + 4;
+            }
+            HubButton ref = shell.button("查询刷新", x + w - 122, y, 58, 20, HubButton.Variant.SECONDARY,
+                () -> runCloud(() -> cloud.information(state.warehouseInfoKind)));
+            mutationButtons.add(ref);
+            shell.button("复制JSON", x + w - 60, y, 60, 20, HubButton.Variant.GHOST, () -> {
+                if (cloud.lastInfoJson() != null) {
+                    shell.setClipboard(new GsonBuilder().setPrettyPrinting().create().toJson(cloud.lastInfoJson()));
+                    shell.showMessage("已复制原始 JSON", false);
+                }
+            });
+        }
 
         List<WarehouseResponseParser.InfoRow> rows = WarehouseResponseParser.parseInfo(state.warehouseInfoKind, cloud.lastInfoJson());
-        int rowsPerPage = Math.max(1, (h - 54) / 28);
-        int pageCount = Math.max(1, (rows.size() + rowsPerPage - 1) / rowsPerPage);
-        infoPage = Math.max(0, Math.min(infoPage, pageCount - 1));
-        if (pageCount > 1) {
+        int topUsed = infoBarWrapped ? 44 : 26;
+        int rowsPerPage = Math.max(1, (h - topUsed - 24) / 26);
+        infoPageCount = Math.max(1, (rows.size() + rowsPerPage - 1) / rowsPerPage);
+        infoPage = Math.max(0, Math.min(infoPage, infoPageCount - 1));
+        if (infoPageCount > 1) {
             int fy = y + h - 20;
-            HubButton prev = shell.button("‹ 上一页", x, fy, 56, 20, HubButton.Variant.GHOST, () -> { infoPage--; shell.rebuildPreservingFocus(); });
+            HubButton prev = shell.button("‹ 上一页", x, fy, 56, 19, HubButton.Variant.GHOST, () -> { infoPage--; shell.rebuildPreservingFocus(); });
             prev.active = infoPage > 0;
-            HubButton next = shell.button("下一页 ›", x + 60, fy, 56, 20, HubButton.Variant.GHOST, () -> { infoPage++; shell.rebuildPreservingFocus(); });
-            next.active = infoPage + 1 < pageCount;
+            HubButton next = shell.button("下一页 ›", x + 60, fy, 56, 19, HubButton.Variant.GHOST, () -> { infoPage++; shell.rebuildPreservingFocus(); });
+            next.active = infoPage + 1 < infoPageCount;
         }
     }
 
@@ -827,11 +957,11 @@ public final class WarehouseView implements HubView {
             }
         }
 
-        int pad = 8;
+        int pad = w < 460 ? 5 : 8;
         int cx = x + pad;
         int cw = w - pad * 2;
         int bodyY = topBarY + toolbarHeight;
-        int bodyH = Math.max(80, (y + h - 5) - bodyY);
+        int bodyH = Math.max(60, (y + h - (h < 220 ? 3 : 5)) - bodyY);
 
         switch (state.warehouseTab) {
             case STOCK -> renderStockAndCraft(g, font, cx, bodyY, cw, bodyH);
@@ -841,25 +971,34 @@ public final class WarehouseView implements HubView {
     }
 
     private void renderLoginCard(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
-        int cardW = Math.min(360, w - 24);
-        int cardH = 166;
+        int cardW = Math.min(360, Math.max(200, w - 16));
+        int cardH = Math.min(166, Math.max(122, h - 10));
         int cx = x + (w - cardW) / 2;
-        int cy = y + Math.max(16, (h - cardH) / 2);
+        int cy = y + Math.max(5, (h - cardH) / 2);
+        boolean compact = cardH < 154;
         HubTheme.panel(g, cx, cy, cardW, cardH, HubTheme.CARD, HubTheme.BORDER);
-        HubTheme.icon(g, new ItemStack(Items.CHEST), cx + 16, cy + 16, 24);
-        HubTheme.text(g, font, "连接云端仓库", cx + 48, cy + 16, cardW - 64, HubTheme.TEXT);
-        HubTheme.text(g, font, "登录后浏览库存、按盒/组/件取货及发起云端合成", cx + 48, cy + 30, cardW - 64, HubTheme.MUTED);
+        HubTheme.icon(g, new ItemStack(Items.CHEST), cx + 14, cy + (compact ? 10 : 16), compact ? 20 : 24);
+        int textX = cx + (compact ? 40 : 48);
+        HubTheme.text(g, font, "连接云端仓库", textX, cy + (compact ? 10 : 16), cardW - (compact ? 52 : 64), HubTheme.TEXT);
+        HubTheme.text(g, font, "登录后浏览库存、按盒/组/件取货及发起云端合成", textX, cy + (compact ? 22 : 30), cardW - (compact ? 52 : 64), HubTheme.MUTED);
 
         String endpoint = cloud.connected() ? cloud.preferences().endpoint : "未连接服务器";
-        HubTheme.panel(g, cx + 16, cy + 50, cardW - 32, 34, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
-        HubTheme.text(g, font, "云仓地址：" + endpoint, cx + 24, cy + 56, cardW - 48, HubTheme.TEXT);
-        HubTheme.text(g, font, "游戏角色：" + (cloud.selfName().isEmpty() ? "—" : cloud.selfName()) + "  ·  会话仅存于内存", cx + 24, cy + 70, cardW - 48, HubTheme.FAINT);
+        int boxY = cy + (compact ? 36 : 50);
+        int boxH = compact ? 30 : 34;
+        HubTheme.panel(g, cx + 14, boxY, cardW - 28, boxH, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
+        HubTheme.text(g, font, "云仓地址：" + endpoint, cx + 22, boxY + (compact ? 4 : 6), cardW - 44, HubTheme.TEXT);
+        HubTheme.text(g, font, "角色：" + (cloud.selfName().isEmpty() ? "—" : cloud.selfName()) + " · 会话仅存内存", cx + 22, boxY + (compact ? 16 : 20), cardW - 44, HubTheme.FAINT);
     }
 
     private void renderStockAndCraft(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
         if (inspectorW > 0) {
             renderCompactInspector(g, font, inspectorX, y, inspectorW, inspectorCardH);
             renderQuickWithdrawCard(g, font, inspectorX, quickCardY, inspectorW, quickCardH);
+        } else if (narrowCartBar) {
+            int barY = y + h - 22;
+            HubTheme.panel(g, x, barY, w, 22, HubTheme.CARD, HubTheme.ACCENT_BORDER);
+            int rightReserve = Math.min(86, w / 3) + Math.min(62, w / 4) + 16;
+            HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + " 项)", x + 8, barY + 7, Math.max(40, w - rightReserve), HubTheme.ACCENT);
         }
     }
 
@@ -869,10 +1008,9 @@ public final class WarehouseView implements HubView {
         int iw = w - 16;
 
         if (selected == null) {
-            HubTheme.icon(g, new ItemStack(Items.CHEST), x + (w - 28) / 2, y + 34, 28);
-            HubTheme.textCenter(g, font, "点击左侧物品", x + w / 2, y + 72, HubTheme.TEXT);
-            HubTheme.textCenter(g, font, "按 盒/组/件 取货或云端合成", x + w / 2, y + 86, HubTheme.MUTED);
-            HubTheme.textCenter(g, font, "支持滚轮上下滑动浏览全部物品", x + w / 2, y + 100, HubTheme.FAINT);
+            HubTheme.icon(g, new ItemStack(Items.CHEST), x + (w - 28) / 2, y + Math.max(16, h / 2 - 40), 28);
+            HubTheme.textCenter(g, font, "点击左侧物品", x + w / 2, y + Math.max(50, h / 2 - 4), HubTheme.TEXT);
+            HubTheme.textCenter(g, font, "按 盒/组/件 取货或云端合成", x + w / 2, y + Math.max(64, h / 2 + 10), HubTheme.MUTED);
             return;
         }
 
@@ -880,38 +1018,58 @@ public final class WarehouseView implements HubView {
         int stackSize = WarehouseCatalog.maxStackSize(selected.id());
         long perBox = WarehouseQuantity.perBox(stackSize);
 
-        HubTheme.icon(g, stack, ix, y + 6, 24);
-        HubTheme.text(g, font, selected.name(), ix + 29, y + 6, iw - 98, HubTheme.TEXT);
-        String subId = selected.virtual() ? selected.id() : ("#" + selected.shortKey() + " · " + selected.id());
-        HubTheme.text(g, font, subId, ix + 29, y + 18, iw - 98, HubTheme.FAINT);
-
-        // Compact stock summary strip
-        HubTheme.panel(g, ix, y + 33, iw, 28, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
-        if (selected.amount() > 0) {
-            HubTheme.text(g, font, "可取 " + String.format(Locale.ROOT, "%,d", selected.amount()) + " 件", ix + 6, y + 37, iw - 12, HubTheme.ACCENT);
-            HubTheme.text(g, font, "散装 " + selected.loose() + " · 盒内 " + selected.boxed(), ix + 6, y + 48, iw - 12, HubTheme.MUTED);
+        if (inspectorCompact) {
+            HubTheme.icon(g, stack, ix, y + 4, 18);
+            HubTheme.text(g, font, selected.name(), ix + 23, y + 4, iw - 86, HubTheme.TEXT);
+            String stockLine = selected.amount() > 0
+                ? ("可取 " + HubTheme.compactCount(selected.amount()) + "（散" + HubTheme.compactCount(selected.loose()) + " 盒" + HubTheme.compactCount(selected.boxed()) + "）")
+                : "库存 0 · 可直接云端合成";
+            HubTheme.text(g, font, stockLine, ix + 23, y + 14, iw - 86, selected.amount() > 0 ? HubTheme.ACCENT : HubTheme.WARN);
         } else {
-            HubTheme.text(g, font, "当前库存 0 · 可直接云端合成", ix + 6, y + 37, iw - 12, HubTheme.WARN);
-            HubTheme.text(g, font, "原料取自默认仓库散装库存", ix + 6, y + 48, iw - 12, HubTheme.MUTED);
+            HubTheme.icon(g, stack, ix, y + 6, 24);
+            HubTheme.text(g, font, selected.name(), ix + 29, y + 6, iw - 96, HubTheme.TEXT);
+            String subId = selected.virtual() ? selected.id() : ("#" + selected.shortKey() + " · " + selected.id());
+            HubTheme.text(g, font, subId, ix + 29, y + 18, iw - 96, HubTheme.FAINT);
+
+            HubTheme.panel(g, ix, y + 33, iw, 28, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
+            if (selected.amount() > 0) {
+                HubTheme.text(g, font, "可取 " + String.format(Locale.ROOT, "%,d", selected.amount()) + " 件", ix + 6, y + 37, iw - 12, HubTheme.ACCENT);
+                HubTheme.text(g, font, "散装 " + selected.loose() + " · 盒内 " + selected.boxed(), ix + 6, y + 48, iw - 12, HubTheme.MUTED);
+            } else {
+                HubTheme.text(g, font, "当前库存 0 · 可直接云端合成", ix + 6, y + 37, iw - 12, HubTheme.WARN);
+                HubTheme.text(g, font, "原料取自默认仓库散装库存", ix + 6, y + 48, iw - 12, HubTheme.MUTED);
+            }
         }
 
-        // Labels for Box / Stack / Single rows
-        int rowY = y + 66;
-        HubTheme.text(g, font, "盒 (×" + perBox + ")", ix, rowY + 4, 60, HubTheme.TEXT);
-        HubTheme.text(g, font, "组 (×" + stackSize + ")", ix, rowY + 24, 60, HubTheme.TEXT);
-        HubTheme.text(g, font, "件 (×1)", ix, rowY + 44, 60, HubTheme.TEXT);
+        int rowY = y + (inspectorCompact ? 29 : 66);
+        int rowStride = inspectorCompact ? 19 : 20;
+        int labelW = w < 204 ? 52 : 60;
+        HubTheme.text(g, font, "盒 (×" + perBox + ")", ix, rowY + 4, labelW, HubTheme.TEXT);
+        HubTheme.text(g, font, "组 (×" + stackSize + ")", ix, rowY + rowStride + 4, labelW, HubTheme.TEXT);
+        HubTheme.text(g, font, "件 (×1)", ix, rowY + rowStride * 2 + 4, labelW, HubTheme.TEXT);
 
-        // Live calculated total summary tightly above action buttons
-        int totalY = rowY + 80;
+        int totalY = rowY + rowStride * 3 + 19;
         long total = currentRequestedTotal(stackSize);
         if (total < 0) {
             HubTheme.text(g, font, "请输入有效的非负整数", ix, totalY, iw, HubTheme.DANGER);
         } else {
-            HubTheme.text(g, font, "总计：" + WarehouseQuantity.formatSummary(total, stackSize), ix, totalY, iw, HubTheme.ACCENT);
+            String extra = "";
+            int color = HubTheme.ACCENT;
             if (selected.amount() > 0 && total > selected.amount()) {
-                HubTheme.text(g, font, "超出库存 · 缺口 " + (total - selected.amount()) + " 件", ix, totalY + 11, iw, HubTheme.WARN);
+                extra = " · 缺 " + HubTheme.compactCount(total - selected.amount());
+                color = HubTheme.WARN;
             } else if (!selected.virtual() && cloud.cart().containsKey(selected.key())) {
-                HubTheme.text(g, font, "清单已选：" + cloud.cart().get(selected.key()) + " 件", ix, totalY + 11, iw, HubTheme.MUTED);
+                extra = " · 已选 " + HubTheme.compactCount(cloud.cart().get(selected.key()));
+            }
+            if (inspectorCompact) {
+                HubTheme.text(g, font, "总计：" + WarehouseQuantity.formatSummary(total, stackSize) + extra, ix, totalY, iw, color);
+            } else {
+                HubTheme.text(g, font, "总计：" + WarehouseQuantity.formatSummary(total, stackSize), ix, totalY, iw, HubTheme.ACCENT);
+                if (selected.amount() > 0 && total > selected.amount()) {
+                    HubTheme.text(g, font, "超出库存 · 缺口 " + (total - selected.amount()) + " 件", ix, totalY + 11, iw, HubTheme.WARN);
+                } else if (!selected.virtual() && cloud.cart().containsKey(selected.key())) {
+                    HubTheme.text(g, font, "清单已选：" + cloud.cart().get(selected.key()) + " 件", ix, totalY + 11, iw, HubTheme.MUTED);
+                }
             }
         }
     }
@@ -927,104 +1085,128 @@ public final class WarehouseView implements HubView {
             HubTheme.text(g, font, "点击下方「开始取货」直接发单", x + 8, listTop + 15, w - 16, HubTheme.FAINT);
             return;
         }
+        boolean overflow = cloud.cart().size() > maxLines;
+        int itemLimit = overflow ? Math.max(0, maxLines - 1) : maxLines;
         int shownCount = 0;
         for (var entry : cloud.cart().entrySet()) {
-            if (shownCount >= maxLines) break;
+            if (shownCount >= itemLimit) break;
             HubWarehouse.Item item = cloud.itemByKey(entry.getKey());
             String name = item == null ? entry.getKey() : item.name();
             String line = "• " + name + " ×" + HubTheme.compactCount(entry.getValue());
             HubTheme.text(g, font, line, x + 8, listTop + shownCount * 13, w - 16, HubTheme.TEXT);
             shownCount++;
         }
-        if (cloud.cart().size() > maxLines) {
-            HubTheme.text(g, font, "… 还有 " + (cloud.cart().size() - maxLines) + " 种物品", x + 8, listTop + maxLines * 13, w - 16, HubTheme.FAINT);
+        if (overflow) {
+            HubTheme.text(g, font, "… 还有 " + (cloud.cart().size() - shownCount) + " 种物品", x + 8, listTop + shownCount * 13, w - 16, HubTheme.FAINT);
         }
     }
 
     private void renderCart(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
         boolean split = w >= 540;
-        int leftW = split ? (int) (w * 0.58) : w;
+        if (!split) {
+            int subY = y + 22, subH = Math.max(60, h - 22);
+            if (state.warehouseNarrowCartPreview) renderCartPreviewPanel(g, font, x, subY, w, subH);
+            else renderCartListPanel(g, font, x, subY, w, subH);
+            return;
+        }
+        int leftW = (int) (w * 0.58);
         int rightX = x + leftW + 8;
         int rightW = w - leftW - 8;
+        renderCartListPanel(g, font, x, y, leftW, h);
+        renderCartPreviewPanel(g, font, rightX, y, rightW, h);
+    }
 
+    private void renderCartListPanel(GuiGraphicsExtractor g, Font font, int x, int y, int leftW, int h) {
         HubTheme.panel(g, x, y, leftW, h, HubTheme.CARD, HubTheme.BORDER);
         List<Map.Entry<String, Long>> entries = List.copyOf(cloud.cart().entrySet());
-        int listTop = y + 34;
-        int listH = Math.max(36, h - 72);
-        int rowsPerPage = Math.max(1, listH / 34);
+        int listTop = y + 30;
+        int rowStride = h < 170 ? 28 : 34;
+        int rowH = rowStride - 4;
+        int listH = Math.max(rowStride, h - 62);
+        int rowsPerPage = Math.max(1, listH / rowStride);
         int start = cartPage * rowsPerPage;
+        boolean tight = leftW < 360;
+        int controlsReserve = (tight ? 104 : 122) + 42;
 
         if (entries.isEmpty()) {
-            HubTheme.text(g, font, "取货清单为空。可在「库存与合成」添加物品，或点击上方「导入投影」。", x + 12, listTop + 14, leftW - 24, HubTheme.MUTED);
+            HubTheme.text(g, font, "取货清单为空。可在「库存」添加物品，或点击「导入」。", x + 10, listTop + 12, leftW - 20, HubTheme.MUTED);
         }
         for (int i = start; i < Math.min(entries.size(), start + rowsPerPage); i++) {
             var entry = entries.get(i);
-            int ry = listTop + (i - start) * 34;
+            int ry = listTop + (i - start) * rowStride;
             HubWarehouse.Item item = cloud.itemByKey(entry.getKey());
             boolean shortage = item != null && entry.getValue() > item.amount();
-            HubTheme.panel(g, x + 8, ry, leftW - 16, 30, shortage ? HubTheme.WARN_BG : HubTheme.CARD_ALT, shortage ? HubTheme.WARN_BORDER : HubTheme.BORDER_SUBTLE);
+            HubTheme.panel(g, x + 8, ry, leftW - 16, rowH, shortage ? HubTheme.WARN_BG : HubTheme.CARD_ALT, shortage ? HubTheme.WARN_BORDER : HubTheme.BORDER_SUBTLE);
+            int textW = Math.max(40, leftW - controlsReserve);
             if (item != null) {
-                HubTheme.icon(g, WarehouseItemInfo.get(item).icon(), x + 13, ry + 5, 20);
+                int iconSize = rowH < 26 ? 16 : 20;
+                HubTheme.icon(g, WarehouseItemInfo.get(item).icon(), x + 12, ry + (rowH - iconSize) / 2, iconSize);
                 int stackSize = WarehouseCatalog.maxStackSize(item.id());
-                String title = item.name() + "  ×" + entry.getValue();
-                String sub = WarehouseQuantity.formatSummary(entry.getValue(), stackSize) + " · 库存 " + item.amount();
-                HubTheme.text(g, font, title, x + 38, ry + 5, leftW - 162, HubTheme.TEXT);
-                HubTheme.text(g, font, sub, x + 38, ry + 17, leftW - 162, shortage ? HubTheme.WARN : HubTheme.MUTED);
+                String title = item.name() + " ×" + HubTheme.compactCount(entry.getValue());
+                String sub = WarehouseQuantity.formatSummary(entry.getValue(), stackSize) + " · 存 " + HubTheme.compactCount(item.amount());
+                int tx = x + 16 + iconSize;
+                HubTheme.text(g, font, title, tx, ry + (rowH < 26 ? 3 : 5), textW, HubTheme.TEXT);
+                HubTheme.text(g, font, sub, tx, ry + (rowH < 26 ? 13 : 17), textW, shortage ? HubTheme.WARN : HubTheme.MUTED);
             } else {
-                HubTheme.text(g, font, entry.getKey() + " ×" + entry.getValue(), x + 14, ry + 10, leftW - 140, HubTheme.TEXT);
+                HubTheme.text(g, font, entry.getKey() + " ×" + entry.getValue(), x + 14, ry + 8, textW, HubTheme.TEXT);
             }
         }
+    }
 
-        if (split) {
-            HubTheme.card(g, font, rightX, y, rightW, h, "取货与缺料预览", null);
-            WarehouseResponseParser.PlanSummary plan = WarehouseResponseParser.parsePlan(cloud.lastPlanJson());
-            HubTheme.text(g, font, plan.headline(), rightX + 10, y + 26, rightW - 20,
-                plan.shortages().isEmpty() ? HubTheme.ACCENT : HubTheme.WARN);
-            int py = y + 40;
-            if (!plan.notes().isEmpty()) {
-                HubTheme.text(g, font, String.join(" · ", plan.notes()), rightX + 10, py, rightW - 20, HubTheme.MUTED);
-                py += 14;
-            }
-            int maxShortages = Math.min(plan.shortages().size(), Math.max(1, (h - 110) / 30));
-            for (int i = 0; i < maxShortages; i++) {
-                WarehouseResponseParser.ShortageEntry s = plan.shortages().get(i);
-                HubTheme.panel(g, rightX + 10, py, rightW - 20, 26, HubTheme.WARN_BG, HubTheme.WARN_BORDER);
-                HubTheme.text(g, font, s.name() + " 缺 " + s.missing(), rightX + 16, py + 4, rightW - 122, HubTheme.WARN);
-                HubTheme.text(g, font, "需 " + s.requested() + " / 有 " + s.available(), rightX + 16, py + 15, rightW - 122, HubTheme.MUTED);
-                py += 30;
-            }
-            if (!plan.ready().isEmpty() && py + 24 < y + h - 8) {
-                HubTheme.text(g, font, "可取项 (" + plan.ready().size() + ")", rightX + 10, py + 2, rightW - 20, HubTheme.SUCCESS);
-                py += 15;
-                for (WarehouseResponseParser.ReadyEntry r : plan.ready()) {
-                    if (py + 12 > y + h - 8) break;
-                    String line = "• " + r.name() + " ×" + r.amount() + (r.note().isEmpty() ? "" : " (" + r.note() + ")");
-                    HubTheme.text(g, font, line, rightX + 12, py, rightW - 24, HubTheme.TEXT);
-                    py += 13;
-                }
+    private void renderCartPreviewPanel(GuiGraphicsExtractor g, Font font, int rightX, int y, int rightW, int h) {
+        HubTheme.card(g, font, rightX, y, rightW, h, "取货与缺料预览", null);
+        WarehouseResponseParser.PlanSummary plan = WarehouseResponseParser.parsePlan(cloud.lastPlanJson());
+        HubTheme.text(g, font, plan.headline(), rightX + 10, y + 25, rightW - 20,
+            plan.shortages().isEmpty() ? HubTheme.ACCENT : HubTheme.WARN);
+        int py = y + 40;
+        if (!plan.notes().isEmpty()) {
+            HubTheme.text(g, font, String.join(" · ", plan.notes()), rightX + 10, py, rightW - 20, HubTheme.MUTED);
+            py += 14;
+        }
+        int maxShortages = Math.min(plan.shortages().size(), Math.max(1, (h - (py - y) - 10) / 28));
+        for (int i = 0; i < maxShortages; i++) {
+            WarehouseResponseParser.ShortageEntry s = plan.shortages().get(i);
+            HubTheme.panel(g, rightX + 10, py, rightW - 20, 24, HubTheme.WARN_BG, HubTheme.WARN_BORDER);
+            HubTheme.text(g, font, s.name() + " 缺 " + s.missing(), rightX + 14, py + 3, Math.max(40, rightW - 110), HubTheme.WARN);
+            HubTheme.text(g, font, "需 " + s.requested() + " / 有 " + s.available(), rightX + 14, py + 13, Math.max(40, rightW - 110), HubTheme.MUTED);
+            py += 28;
+        }
+        if (!plan.ready().isEmpty() && py + 22 < y + h - 8) {
+            HubTheme.text(g, font, "可取项 (" + plan.ready().size() + ")", rightX + 10, py + 2, rightW - 20, HubTheme.SUCCESS);
+            py += 14;
+            for (WarehouseResponseParser.ReadyEntry r : plan.ready()) {
+                if (py + 12 > y + h - 8) break;
+                String line = "• " + r.name() + " ×" + r.amount() + (r.note().isEmpty() ? "" : " (" + r.note() + ")");
+                HubTheme.text(g, font, line, rightX + 12, py, rightW - 24, HubTheme.TEXT);
+                py += 12;
             }
         }
     }
 
     private void renderInfo(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
-        int listY = y + 26;
-        int listH = Math.max(40, h - 50);
+        int listY = y + (infoBarWrapped ? 44 : 26);
+        int bottomReserve = infoPageCount > 1 ? 24 : 2;
+        int listH = Math.max(36, (y + h - bottomReserve) - listY);
+        if (infoBarWrapped) {
+            HubTheme.text(g, font, state.warehouseInfoKind + (infoPageCount > 1 ? (" · " + (infoPage + 1) + "/" + infoPageCount) : ""), x + 2, y + 27, w - 116, HubTheme.MUTED);
+        }
         HubTheme.panel(g, x, listY, w, listH, HubTheme.CARD, HubTheme.BORDER);
         List<WarehouseResponseParser.InfoRow> rows = WarehouseResponseParser.parseInfo(state.warehouseInfoKind, cloud.lastInfoJson());
         if (rows.isEmpty()) {
-            HubTheme.text(g, font, cloud.busy() ? "正在查询 " + state.warehouseInfoKind + "…" : "点击上方「" + state.warehouseInfoKind + "」或「查询刷新」加载数据",
+            HubTheme.text(g, font, cloud.busy() ? "正在查询 " + state.warehouseInfoKind + "…" : "点击上方「" + state.warehouseInfoKind + "」或「刷新」加载数据",
                 x + 12, listY + 14, w - 24, HubTheme.MUTED);
             return;
         }
-        int rowsPerPage = Math.max(1, (listH - 8) / 28);
+        int rowsPerPage = Math.max(1, (listH - 8) / 26);
         int start = infoPage * rowsPerPage;
         for (int i = start; i < Math.min(rows.size(), start + rowsPerPage); i++) {
             WarehouseResponseParser.InfoRow row = rows.get(i);
-            int ry = listY + 6 + (i - start) * 28;
-            HubTheme.panel(g, x + 6, ry, w - 12, 24, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
-            HubTheme.text(g, font, row.primary(), x + 12, ry + 4, w - 90, HubTheme.TEXT);
+            int ry = listY + 5 + (i - start) * 26;
+            HubTheme.panel(g, x + 6, ry, w - 12, 23, HubTheme.CARD_ALT, HubTheme.BORDER_SUBTLE);
+            int badgeW = row.badge().isEmpty() ? 0 : font.width(row.badge()) + 16;
+            HubTheme.text(g, font, row.primary(), x + 12, ry + 3, Math.max(40, w - 24 - badgeW), HubTheme.TEXT);
             if (!row.secondary().isEmpty()) {
-                HubTheme.text(g, font, row.secondary(), x + 12, ry + 14, w - 90, HubTheme.MUTED);
+                HubTheme.text(g, font, row.secondary(), x + 12, ry + 13, Math.max(40, w - 24 - badgeW), HubTheme.MUTED);
             }
             if (!row.badge().isEmpty()) {
                 HubTheme.badgeRight(g, font, row.badge(), x + w - 12, ry + 5,
@@ -1040,6 +1222,14 @@ public final class WarehouseView implements HubView {
         if (vertical == 0 || !cloud.canBrowse()) return false;
         if (state.warehouseTab == HubSessionState.WarehouseSubTab.STOCK && scrollGrid != null && scrollGrid.isMouseOver(mx, my)) {
             return scrollGrid.scrollByWheel(vertical);
+        }
+        if (state.warehouseTab == HubSessionState.WarehouseSubTab.CART && cartPageCount > 1) {
+            int next = Math.max(0, Math.min(cartPageCount - 1, cartPage + (vertical < 0 ? 1 : -1)));
+            if (next != cartPage) { cartPage = next; shell.rebuildPreservingFocus(); return true; }
+        }
+        if (state.warehouseTab == HubSessionState.WarehouseSubTab.INFO && infoPageCount > 1) {
+            int next = Math.max(0, Math.min(infoPageCount - 1, infoPage + (vertical < 0 ? 1 : -1)));
+            if (next != infoPage) { infoPage = next; shell.rebuildPreservingFocus(); return true; }
         }
         return false;
     }
@@ -1066,8 +1256,8 @@ public final class WarehouseView implements HubView {
     private final class CategoryButton extends AbstractButton {
         private final WarehouseCatalog.Category cat;
 
-        CategoryButton(WarehouseCatalog.Category cat, int x, int y) {
-            super(x, y, 32, 30, Component.literal(cat.name()));
+        CategoryButton(WarehouseCatalog.Category cat, int x, int y, int w, int h) {
+            super(x, y, w, h, Component.literal(cat.name()));
             this.cat = cat;
             setTooltip(Tooltip.create(Component.literal(cat.name())));
         }
@@ -1086,7 +1276,8 @@ public final class WarehouseView implements HubView {
             int bg = current ? HubTheme.ACCENT_BG : isHoveredOrFocused() ? HubTheme.SLOT_HOVER : HubTheme.CARD_ALT;
             int border = current ? HubTheme.ACCENT_BORDER : HubTheme.BORDER_SUBTLE;
             HubTheme.panel(g, x, y, width, height, bg, border);
-            HubTheme.icon(g, cat.icon(), x + 4, y + 3, 24);
+            int iconSize = Math.min(24, Math.min(width - 6, height - 6));
+            HubTheme.icon(g, cat.icon(), x + (width - iconSize) / 2, y + (height - iconSize) / 2, iconSize);
             if (current) g.fill(x + 2, y + height - 2, x + width - 2, y + height, HubTheme.ACCENT);
         }
 
@@ -1094,6 +1285,39 @@ public final class WarehouseView implements HubView {
         protected void updateWidgetNarration(NarrationElementOutput output) {
             defaultButtonNarrationText(output);
         }
+    }
+
+    private final class FilterOptionsModal implements dev.cloudflight.ui.widget.ModalDialog {
+        @Override public String title() { return "筛选与排序"; }
+        @Override public int preferredWidth() { return 280; }
+        @Override public int preferredHeight() { return 196; }
+        @Override public void init(HubShellScreen s, int x, int y, int w, int h) {
+            int bw = w - 20;
+            boolean onlyInStock = !state.warehouseShowZeroStock;
+            s.button(onlyInStock ? "仅看有货：开" : "仅看有货：关（含0库存可合成）", x + 10, y + 10, bw, 22,
+                onlyInStock ? HubButton.Variant.PRIMARY : HubButton.Variant.SECONDARY, () -> {
+                    state.warehouseShowZeroStock = !state.warehouseShowZeroStock;
+                    state.warehouseScrollY = 0;
+                    s.rebuildPreservingFocus();
+                });
+            s.button("附魔筛选：" + state.warehouseEnchantmentLabel, x + 10, y + 38, bw, 22,
+                state.warehouseEnchantment.isEmpty() ? HubButton.Variant.SECONDARY : HubButton.Variant.PRIMARY,
+                () -> s.openModal(new WarehouseEnchantmentModal(cloud, state)));
+            s.button(state.warehouseExpandBoxes ? "盒内模式：盒内展开" : "盒内模式：原盒模式", x + 10, y + 66, bw, 22,
+                HubButton.Variant.SECONDARY, () -> {
+                    state.warehouseExpandBoxes = !state.warehouseExpandBoxes;
+                    state.warehouseScrollY = 0;
+                    s.rebuildPreservingFocus();
+                });
+            s.button(state.warehouseSortByCount ? "排序方式：数量优先" : "排序方式：名称排序", x + 10, y + 94, bw, 22,
+                HubButton.Variant.SECONDARY, () -> {
+                    state.warehouseSortByCount = !state.warehouseSortByCount;
+                    state.warehouseScrollY = 0;
+                    s.rebuildPreservingFocus();
+                });
+            s.button("完成", x + w - 76, y + h - 26, 66, 20, HubButton.Variant.PRIMARY, s::closeModal);
+        }
+        @Override public void render(GuiGraphicsExtractor g, int mx, int my, float partialTick, int x, int y, int w, int h) {}
     }
 
     private final class NarrowItemActionModal implements dev.cloudflight.ui.widget.ModalDialog {
@@ -1104,8 +1328,8 @@ public final class WarehouseView implements HubView {
         }
 
         @Override public String title() { return item.name() + " · 数量与合成"; }
-        @Override public int preferredWidth() { return 256; }
-        @Override public int preferredHeight() { return 254; }
+        @Override public int preferredWidth() { return 316; }
+        @Override public int preferredHeight() { return 248; }
 
         @Override
         public void init(HubShellScreen s, int x, int y, int w, int h) {

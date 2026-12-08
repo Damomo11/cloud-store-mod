@@ -289,6 +289,7 @@ public final class GhastBuilder {
             && (equipment.driver() || equipment.onBack());
     }
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
+    public static boolean stationaryPrinting(){return running && instance!=null && instance.phase().equals("print");}
     public static Vec3 cameraMotion() {
         var run=instance;
         if(!running || run==null || !run.continuous || run.inventory.active() || MC.player==null
@@ -305,7 +306,8 @@ public final class GhastBuilder {
         if(!running || run==null)return false;
         var wanted=run.targetAt(p);
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted))
-            && !(run.continuous && run.phase().equals("cruise") && nativePlacement(p,wanted));
+            && !(run.continuous && run.phase().equals("cruise")
+                && (nativePlacement(p,wanted) || MC.isSameThread() && run.stationaryPlacement(p,wanted)));
     }
     private BlockState targetAt(BlockPos p) {
         if(p.getY()>layer)return null;
@@ -593,12 +595,12 @@ public final class GhastBuilder {
             }
         }catch(Throwable failure) {
             if((phase().equals("fly") || phase().equals("cruise")) && failure instanceof IllegalStateException
-                    && "乐魂前方通道被方块遮挡".equals(failure.getMessage()) && routeRound<3) {
+                    && GhastRecovery.retryFlight(failure.getMessage(),routeRound)) {
                 var equipment=GhastEquipment.read(MC.player);
                 if(equipment.driver() && equipment.harness() && equipment.chest() && mountId.equals(equipment.mount())) {
                     flight.release();printer.pause();
                     recordLocal("flight_recovery_wait",Map.of("attempt",routeRound+1,"reason",failure.getMessage(),"layer",layer));
-                    transition("recover_flight","遇到碰撞，停止输入并等待停稳后重规划");return;
+                    transition("recover_flight","通道受阻或移动停滞，停稳后重规划当前层");return;
                 }
             }
             recordLocal("failure",Map.of("exception",failure.getClass().getName(),"reason",FlightClient.message(failure),"trace",Arrays.toString(failure.getStackTrace())));
@@ -943,6 +945,13 @@ public final class GhastBuilder {
         if(goal==null){nextStop();return;}
         flight.continueTo(goal);lastProgress=ticks;localVisibleSince=0;transition("cruise",reason);printer.print();
     }
+    private boolean stationaryPlacement(Map.Entry<BlockPos,BlockState> target){
+        return stationaryPlacement(target.getKey(),target.getValue());
+    }
+    private boolean stationaryPlacement(BlockPos pos,BlockState wanted){
+        var actual=MC.level.getBlockState(pos);
+        return !actual.isAir() && !actual.canBeReplaced() || nativePlacement(pos,wanted);
+    }
     private void cruise(GhastEquipment equipment) {
         if(!equipment.driver()) {
             if(onBack()){settle("arm","交互触发下鞍");return;}
@@ -964,34 +973,39 @@ public final class GhastBuilder {
         var previousGoal=flight.goal();
         if(raiseForPlacement(equipment)){cruiseGoal=previousGoal;resumeCruise=true;return;}
         double reach=MC.player.blockInteractionRange()-.25;var eye=MC.player.getEyePosition();
-        var local=visibleTargets().filter(e->placeable(e.getKey(),e.getValue())
-            && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
-            && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
+        var goal=flight.goal();var eyeOffset=eye.subtract(mount().position());
+        var eyeAtGoal=goal==null?eye:goal.add(eyeOffset);
         var loose=GhastInventory.counts(false);
-        var ready=local.stream().filter(e->hasWorkMaterial(e,loose)).toList();
+        var ready=visibleTargets().filter(e->eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
+                || eyeAtGoal.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach)
+            .filter(e->placeable(e.getKey(),e.getValue())
+                && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && hasWorkMaterial(e,loose)).toList();
         if(ready.isEmpty() && !hasLayerMaterial(loose)){
             settle("supply","本批用料已用完，从云仓批量补充后续材料");return;
         }
-        for(var e:ready){
-            var actual=MC.level.getBlockState(e.getKey());
-            if(!actual.isAir() && !actual.canBeReplaced()){
-                recordLocal("continuous_state_repair",Map.of("position",e.getKey().toShortString(),"wanted",e.getValue().toString(),"actual",actual.toString()));
-                settle("print","需要修正已有方块");return;
-            }
-            if(nativePlacement(e.getKey(),e.getValue())){settle("print","停稳后按打印器原生方式放置");return;}
-        }
-        if(ready.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;
-        if(!ready.isEmpty() && ticks-Math.max(lastProgress,localVisibleSince)>40) {
+        var moving=ready.stream().filter(e->!stationaryPlacement(e)
+            && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach).toList();
+        boolean stopAtGoal=GhastFlight.workAtGoal(goal,eyeOffset,
+            ready.stream().filter(this::stationaryPlacement).map(e->Vec3.atCenterOf(e.getKey())).toList(),reach);
+        if(moving.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;
+        if(!moving.isEmpty() && ticks-Math.max(lastProgress,localVisibleSince)>40) {
             if(++continuousFailures>3) {
-                for(var e:ready)deferPlacement(e.getKey(),"当前范围多次放置未确认");
+                for(var e:moving)deferPlacement(e.getKey(),"当前范围多次放置未确认");
                 printer.pause();flight.coast();transition("choose","跳过暂未确认的方块，继续施工");return;
             }
             settle("print","放置未获确认，停稳重试");return;
         }
         var future=eye.add(mount().getDeltaMovement().scale(10));
-        boolean edgeBacklog=ready.stream().anyMatch(e->future.distanceToSqr(Vec3.atCenterOf(e.getKey()))>(reach-.15)*(reach-.15));
-        double speed=edgeBacklog?0:Math.min(.34,Math.max(.06,routeRadius*4/Math.max(1,ready.size())));
-        if(flight.glide(mount(),speed))nextStop();
+        boolean edgeBacklog=moving.stream().anyMatch(e->future.distanceToSqr(Vec3.atCenterOf(e.getKey()))>(reach-.15)*(reach-.15));
+        double speed=edgeBacklog?0:Math.min(.34,Math.max(.06,routeRadius*4/Math.max(1,moving.size())));
+        if(flight.glide(mount(),speed,stopAtGoal)) {
+            if(stopAtGoal){
+                recordLocal("planned_native_stop",Map.of("layer",layer,"stop",stop,
+                    "targets",ready.stream().filter(this::stationaryPlacement).map(e->e.getKey().toShortString()).toList()));
+                settle("print","到达规划工位，集中处理原生放置与状态修正");
+            }
+            else nextStop();
+        }
     }
     private void print(GhastEquipment equipment) {
         if((!equipment.driver() && !onBack()) || !mountId.equals(equipment.mount()))throw new IllegalStateException("打印时失去绑定乐魂驾驶位或背顶");
@@ -1025,6 +1039,8 @@ public final class GhastBuilder {
                     "attempts",placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",nativePlacement(e.getKey(),e.getValue()))).toList()));
             // A stalled stand does not prove every nearby target failed placement.
             // Keep untried blocks available at the next stand; route and per-block limits remain authoritative.
+            // A failed special stop must advance, rather than resume and immediately stop at the same target.
+            resumeCruise=false;cruiseGoal=null;
             moveAfterPrint(equipment);
         }
     }

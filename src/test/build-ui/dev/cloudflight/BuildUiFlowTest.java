@@ -2,36 +2,91 @@ package dev.cloudflight;
 import dev.cloudflight.building.*;import dev.cloudflight.ui.building.*;import dev.cloudflight.ui.shell.*;import dev.cloudflight.ui.widget.*;import java.nio.file.*;import com.google.gson.*;
 public final class BuildUiFlowTest {
  static void check(boolean v,String why){if(!v)throw new AssertionError(why);}
- static HubButton button(HubShellScreen s,String label){return s.buttons.stream().filter(b->b.label.equals(label)).findFirst().orElseThrow(()->new AssertionError("Missing "+label));}
- static void layout(HubShellScreen s,int width,int height){for(var a:s.buttons){check(a.x>=0&&a.y>=0&&a.w>0&&a.h>0&&a.x+a.w<=width&&a.y+a.h<=height,"offscreen "+a.label);for(var b:s.buttons)if(a!=b)check(!(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h),"overlap "+a.label+" / "+b.label);}}
+ static HubButton button(HubShellScreen s,String label){return s.buttons.stream().filter(b->b.label.equals(label)).findFirst().orElseThrow(()->new AssertionError("Missing "+label+" in "+s.buttons.stream().map(b->b.label).toList()));}
+ static HubButton buttonStartingWith(HubShellScreen s,String prefix){return s.buttons.stream().filter(b->b.label.startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("Missing prefix "+prefix+" in "+s.buttons.stream().map(b->b.label).toList()));}
+ static void layout(HubShellScreen s,int width,int height){for(var a:s.buttons){check(a.x>=0&&a.y>=0&&a.w>0&&a.h>0&&a.x+a.w<=width&&a.y+a.h<=height,"offscreen "+a.label+" at "+width+"x"+height);for(var b:s.buttons)if(a!=b)check(!(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h),"overlap "+a.label+" / "+b.label+" at "+width+"x"+height);}}
  public static void main(String[] args)throws Exception {
   BuildProjects.store=new BuildProjectData(Files.createTempDirectory("build-ui").resolve("projects.json"));var p=BuildProjects.store.create("宝塔","a".repeat(24)+"/"+java.util.UUID.randomUUID(),"minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");BuildProjects.selected="";
-  for(int width:new int[]{320,440,560,720}){var empty=new HubShellScreen();new BuildView().init(empty,0,0,width,300);layout(empty,width,300);var begin=button(empty,"开始建造");check(begin.y==15,"start hidden below details");begin.action.run();check(empty.modal instanceof BuildCreateModal&&BuildProjects.starts==0,"first-use entry missing or auto-started");}
+  for(int width:new int[]{320,440,490,560,720}){
+   var empty=new HubShellScreen();new BuildView().init(empty,0,0,width,300);layout(empty,width,300);
+   var begin=button(empty,"+ 从已放置投影创建建筑");begin.action.run();
+   check(empty.modal instanceof BuildCreateModal&&BuildProjects.starts==0,"first-use entry missing or auto-started");
+  }
   BuildProjects.selected=p.id();
-  for(int width:new int[]{320,440,560,720}){var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,width,300);layout(shell,width,300);check(button(shell,"开始建造").y==15,"start not in toolbar");check(button(shell,"删除建筑").y>45,"delete missing or adjacent to start");for(String tab:new String[]{"总览","材料","条件","任务"}){button(shell,tab).action.run();shell.buttons.clear();view.init(shell,0,0,width,300);layout(shell,width,300);if(shell.state().buildingTab!=0)check(shell.buttons.stream().noneMatch(b->java.util.Set.of("删除建筑","搁置建筑","载入投影","卸载投影").contains(b.label)),"maintenance buttons leaked into another tab");if(shell.state().buildingTab==1)check(shell.buttons.stream().noneMatch(b->b.label.equals("现场复核")||b.label.equals("详情日志")),"unrelated controls leaked into materials");}check(BuildProjects.checks==0&&BuildProjects.refreshes==0&&!BuildProjects.loaded,"browsing tabs queried or loaded a projection");view.removed();var reopened=new BuildView();shell.buttons.clear();reopened.init(shell,0,0,width,300);check(shell.state().buildingTab==3,"reopening lost active tab");}
-  var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,560,300);button(shell,"开始建造").action.run();check(BuildProjects.refreshes==1&&BuildProjects.starts==0&&shell.state().buildingTab==2&&shell.modal==null,"start did not prepare inline conditions");
-  shell.buttons.clear();view.init(shell,0,0,560,300);check(!button(shell,"开始建造").active,"checking allowed duplicate start");button(shell,"取消检测").action.run();check(BuildProjects.job.cancelled,"explicit cancel did not stop detection");
-  BuildProjects.current=true;var pass=new JsonObject();pass.addProperty("canPrepare",true);pass.addProperty("remaining",5);pass.addProperty("materialsComplete",true);pass.addProperty("scope",p.scope());pass.addProperty("owner","owner-a");BuildProjects.store.check(p.id(),pass);shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"开始建造").action.run();check(BuildProjects.starts==1,"passed check did not lead to explicit start");
-  BuildProjects.store.update(p.id(),"complete","完成",100,0,10,false,"",Files.createTempDirectory("ui-journal").toString());BuildProjects.current=false;shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"重新复核建筑").action.run();check(BuildProjects.starts==1&&BuildProjects.checks==1,"completed audit reused old scene or silently repaired");
-  BuildProjects.job=null;BuildProjects.blocked=java.util.List.of("胸甲或鞘翅需要延展 IV");BuildProjects.store.update(p.id(),"ready","待开始",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);int requests=BuildProjects.refreshes;button(shell,"开始建造").action.run();check(BuildProjects.starts==1&&shell.state().buildingTab==2&&BuildProjects.refreshes==requests,"local equipment failure caused cloud query");BuildProjects.blocked=java.util.List.of();
-  BuildProjects.reusable=true;BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:dirt","泥土",56,0,45,11,"unknown","needs_collection","",java.util.Map.of()));shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"开始建造").action.run();check(shell.state().buildingTab==1&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
-  shell.buttons.clear();view.init(shell,0,0,560,300);var tile=button(shell,"泥土");check(tile.style==HubButton.Variant.DANGER&&tile.tileItem.equals("minecraft:dirt")&&tile.tileCount==11,"missing material tile did not show missing count/red background");button(shell,"刷新材料").action.run();check(BuildProjects.refreshes==requests+1&&BuildProjects.checks==1,"material refresh used explicit full scene scan");BuildProjects.job=null;BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:diamond","钻石",5,1,4,0,"sufficient","","",java.util.Map.of()),new BuildMaterialPlan.Material("minecraft:dirt","泥土",56,0,45,11,"unknown","needs_collection","",java.util.Map.of()));shell.buttons.clear();view.init(shell,0,0,560,400);var missingTile=button(shell,"泥土");var enoughTile=button(shell,"钻石");check(missingTile.y<enoughTile.y&&enoughTile.style==HubButton.Variant.SECONDARY&&enoughTile.tileCount==5,"material groups mixed missing/available stock or showed a wrong badge");layout(shell,560,400);BuildProjects.materials=java.util.List.of();BuildProjects.reusable=false;
+  var manualPanel=new BuildView();var manualShell=new HubShellScreen();manualPanel.init(manualShell,0,0,560,300);
+  var mc=net.minecraft.client.Minecraft.getInstance();int screenChanges=mc.screenChanges;
+  GhastBuilder.running=true;
+  try{manualPanel.tick();check(mc.screenChanges==screenChanges,"opening the panel during a run was silently dismissed instead of leaving takeover to the coordinator");}
+  finally{GhastBuilder.running=false;}
+  for(int width:new int[]{320,440,490,560,720}){
+   var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,width,300);layout(shell,width,300);
+   for(String tab:new String[]{"概览","条件","材料"}){
+    button(shell,tab).action.run();shell.buttons.clear();view.init(shell,0,0,width,300);layout(shell,width,300);
+   }
+   check(BuildProjects.checks==0&&BuildProjects.refreshes==0&&!BuildProjects.loaded,"browsing tabs queried or loaded a projection");
+   view.removed();var reopened=new BuildView();shell.buttons.clear();reopened.init(shell,0,0,width,300);check(shell.state().buildingTab==2,"reopening lost active tab");
+  }
+  var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,560,300);
+  button(shell,"检查材料与现场").action.run();check(BuildProjects.refreshes==1&&BuildProjects.starts==0,"check button did not prepare check");
+  shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"取消检查").action.run();check(BuildProjects.job.cancelled,"explicit cancel did not stop detection");
+  BuildProjects.current=true;var pass=new JsonObject();pass.addProperty("canPrepare",true);pass.addProperty("remaining",5);pass.addProperty("materialsComplete",true);pass.addProperty("scope",p.scope());pass.addProperty("owner","owner-a");BuildProjects.store.check(p.id(),pass);
+  shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"开始自动建造").action.run();check(BuildProjects.starts==1,"passed check did not lead to explicit start");
+  BuildProjects.store.update(p.id(),"complete","完成",100,0,10,false,"",Files.createTempDirectory("ui-journal").toString());BuildProjects.current=false;
+  shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"复核是否缺块").action.run();check(BuildProjects.starts==1&&BuildProjects.checks==1,"completed audit reused old scene or silently repaired");
+  BuildProjects.job=null;BuildProjects.blocked=java.util.List.of("胸甲或鞘翅需要延展 IV");BuildProjects.store.update(p.id(),"ready","待开始",0,0,0,false,"","");
+  shell.buttons.clear();view.init(shell,0,0,560,300);int requests=BuildProjects.refreshes;
+  buttonStartingWith(shell,"去处理条件").action.run();check(BuildProjects.starts==1&&shell.state().buildingTab==1&&BuildProjects.refreshes==requests,"local equipment failure caused cloud query");
+  BuildProjects.blocked=java.util.List.of();
+  BuildProjects.reusable=true;BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:dirt","泥土",56,0,45,11,"unknown","needs_collection","",java.util.Map.of()));
+  shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,560,300);
+  button(shell,"查看缺料并通知补货").action.run();check(shell.state().buildingTab==2&&shell.state().buildingOnlyMissing&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
+  shell.state().buildingOnlyMissing=false;shell.buttons.clear();view.init(shell,0,0,560,340);
+  var tile=button(shell,"泥土");check(tile.style==HubButton.Variant.DANGER&&tile.tileItem.equals("minecraft:dirt")&&tile.tileCount==11&&tile.tilePrefix.equals("-"),"missing material tile did not show missing count/red background");
+  button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==requests+1&&BuildProjects.checks==1,"material refresh used explicit full scene scan");
+  BuildProjects.job=null;
+  BuildProjects.materials=java.util.List.of(
+   new BuildMaterialPlan.Material("minecraft:diamond","钻石",5,1,4,0,"sufficient","","",java.util.Map.of()),
+   new BuildMaterialPlan.Material("minecraft:dirt","泥土",56,0,45,11,"unknown","needs_collection","",java.util.Map.of()),
+   new BuildMaterialPlan.Material("minecraft:bookshelf","书架",48,0,0,48,"planned","","owner-a",java.util.Map.of())
+  );
+  shell.buttons.clear();view.init(shell,0,0,560,420);layout(shell,560,420);
+  var missingTile=button(shell,"泥土");var craftTile=button(shell,"书架");var enoughTile=button(shell,"钻石");
+  check(missingTile.y<craftTile.y&&craftTile.y<enoughTile.y&&craftTile.style==HubButton.Variant.WARN&&enoughTile.style==HubButton.Variant.SECONDARY&&enoughTile.tileCount==5,"material groups mixed restock/craftable/enough");
+  BuildProjects.materials=java.util.List.of();BuildProjects.reusable=false;
   for(boolean fail:new boolean[]{false,true}){
-   BuildProjects.checkFails=fail;var create=new BuildCreateModal();shell.buttons.clear();create.init(shell,0,0,440,300);button(shell,"测试投影").action.run();shell.buttons.clear();create.init(shell,0,0,440,300);layout(shell,440,300);String old=BuildProjects.selected;button(shell,"创建并准备").action.run();check(!BuildProjects.selected.equals(old)&&BuildProjects.starts==1,"creation did not save or auto-started");check(shell.modal==null&&(fail?shell.message.contains("建筑已创建，检测未开始"):shell.message.contains("工程总览")),"create transition lost project or hid preparation failure");BuildProjects.job=null;
+   BuildProjects.checkFails=fail;var create=new BuildCreateModal();shell.buttons.clear();create.init(shell,0,0,460,320);layout(shell,460,320);
+   String old=BuildProjects.selected;button(shell,"创建并检查").action.run();
+   check(!BuildProjects.selected.equals(old)&&BuildProjects.starts==1,"single-step creation did not save or auto-started");
+   check(shell.modal==null&&(fail?shell.message.contains("未启动"):shell.message.contains("后台检查")),"create transition lost project or hid preparation failure");
+   BuildProjects.job=null;
   }
   BuildProjects.checkFails=false;BuildChecklistUiTest.run();BuildProjectionLeaseTest.run();stateAndDeleteUi();cameraSafety();
-  System.out.println("Passed real engineering dashboard: four widths/tabs, no view queries, cache refresh vs full audit, live shortage route, fixed controls, deletion/order locks, state/projection restoration and foreign-camera safety");
+  System.out.println("Passed redesigned beginner-friendly building dashboard: five widths, guided workflow, deduplicated conditions, grouped materials, single-step create, and safety locks");
  }
  static void cameraSafety(){var mc=net.minecraft.client.Minecraft.getInstance();var player=mc.player;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"body camera blocked automation");var foreign=new Object();mc.camera=foreign;check(dev.cloudflight.compat.AutomationCameraGuard.detached(),"foreign camera not detected");try{dev.cloudflight.compat.AutomationCameraGuard.requireBody();throw new AssertionError("foreign camera permitted automation");}catch(IllegalStateException expected){}check(mc.camera==foreign,"guard modified another mod's camera");mc.player=null;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"disconnected camera treated as active");mc.player=player;mc.camera=player;}
  static void stateAndDeleteUi()throws Exception{
   String id=BuildProjects.selected;var shell=new HubShellScreen();var view=new BuildView();
   for(String phase:new String[]{"ready","scan","paused","complete","shelved"}){
-   BuildProjects.store.update(id,phase,"fixture",10,20,64,false,"","");BuildProjects.loaded=false;shell.buttons.clear();view.init(shell,0,0,560,300);layout(shell,560,300);check(button(shell,"删除建筑").active,"delete hidden by phase "+phase);
-   var graphics=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(graphics,0,0,0,0,0,560,300);String label=BuildProjects.store.get(id).buildingState().label();check(graphics.texts.stream().anyMatch(t->t.text().equals(label)),"state not visible in project list: "+phase);check(!BuildProjects.loaded,"browsing a project loaded its projection");
+   BuildProjects.store.update(id,phase,"fixture",10,20,64,false,"","");BuildProjects.loaded=false;shell.buttons.clear();view.init(shell,0,0,560,300);layout(shell,560,300);
+   button(shell,"更多 ▾").action.run();check(shell.modal!=null,"project menu did not open");
+   shell.buttons.clear();shell.modal.init(shell,0,0,360,232);layout(shell,360,232);
+   check(button(shell,"删除建筑工程").active,"delete hidden by phase "+phase);
+   check(!BuildProjects.loaded,"browsing a project loaded its projection");
+   shell.closeModal();
   }
-  BuildProjects.store.update(id,"ready","fixture",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"载入投影").action.run();check(BuildProjects.loaded,"manual projection load missing");button(shell,"搁置建筑").action.run();check(BuildProjects.store.get(id).buildingState()==BuildProjectData.BuildingState.SHELVED&&!BuildProjects.loaded,"shelving lost state or kept projection forced");
-  BuildProjects.store.update(id,"paused","等待原单",0,0,0,true,"","");shell.buttons.clear();view.init(shell,0,0,560,300);var locked=button(shell,"删除建筑");check(!locked.active&&locked.tip.contains("原取货单"),"pending deletion hid button or reason");
-  BuildProjects.store.update(id,"paused","已暂停",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"删除建筑").action.run();check(BuildProjects.store.get(id)!=null&&shell.modal!=null,"delete skipped confirmation");shell.buttons.clear();shell.modal.init(shell,0,0,380,160);button(shell,"取消").action.run();check(BuildProjects.store.get(id)!=null&&BuildProjects.deletes==0,"cancel removed project");
-  shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"删除建筑").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,380,160);button(shell,"删除工程").action.run();check(BuildProjects.store.get(id)==null&&BuildProjects.deletes==1,"confirmed dashboard deletion failed");
+  BuildProjects.store.update(id,"ready","fixture",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);
+  button(shell,"载入投影").action.run();check(BuildProjects.loaded,"manual projection load missing");
+  button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
+  button(shell,"搁置此建筑").action.run();check(BuildProjects.store.get(id).buildingState()==BuildProjectData.BuildingState.SHELVED&&!BuildProjects.loaded,"shelving lost state or kept projection forced");
+  BuildProjects.store.update(id,"paused","等待原单",0,0,0,true,"","");shell.buttons.clear();view.init(shell,0,0,560,300);
+  button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
+  var locked=button(shell,"删除建筑工程");check(!locked.active&&locked.tip.contains("原取货单"),"pending deletion hid button or reason");
+  BuildProjects.store.update(id,"paused","已暂停",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);
+  button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
+  button(shell,"删除建筑工程").action.run();check(BuildProjects.store.get(id)!=null&&shell.modal!=null,"delete skipped confirmation");
+  shell.buttons.clear();shell.modal.init(shell,0,0,380,160);button(shell,"取消").action.run();check(BuildProjects.store.get(id)!=null&&BuildProjects.deletes==0,"cancel removed project");
+  shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
+  button(shell,"删除建筑工程").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,380,160);
+  button(shell,"删除工程").action.run();check(BuildProjects.store.get(id)==null&&BuildProjects.deletes==1,"confirmed dashboard deletion failed");
  }
 }

@@ -9,7 +9,7 @@ import net.minecraft.world.phys.AABB;
 public final class GhastMiningGuard {
     private GhastMiningGuard() {}
     public static boolean safe(BlockPos target) {
-        if(!GhastBuilder.permits() || !GhastBuilder.contains(target))return false;
+        if(!GhastBuilder.stationaryPrinting() || !GhastBuilder.permits() || !GhastBuilder.contains(target))return false;
         var mc=Minecraft.getInstance();var player=mc.player;
         if(player==null || mc.level==null)return false;
         var equipment=GhastEquipment.read(player);

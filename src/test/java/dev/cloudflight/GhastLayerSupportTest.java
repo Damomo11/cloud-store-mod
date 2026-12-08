@@ -3,6 +3,8 @@ package dev.cloudflight;
 import dev.cloudflight.building.GhastProjectionPlan;
 import dev.cloudflight.building.GhastPrinter;
 import dev.cloudflight.building.GhastBuilder;
+import dev.cloudflight.building.GhastBuildMachine;
+import dev.cloudflight.building.GhastMiningGuard;
 import java.lang.reflect.Proxy;
 import java.util.*;
 import net.minecraft.SharedConstants;
@@ -29,6 +31,8 @@ public final class GhastLayerSupportTest {
         check(GhastPrinter.requiresLook(lantern),"hanging lantern kept a protocol hit below its clicked support");
         check(GhastPrinter.requiresLook(Blocks.SOUL_LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true)),"soul hanging lantern missed native support clicks");
         check(!GhastPrinter.requiresLook(Blocks.LANTERN.defaultBlockState()),"standing lantern unnecessarily changed its placement path");
+        for(var chest:List.of(Blocks.CHEST,Blocks.TRAPPED_CHEST))
+            check(GhastPrinter.requiresLook(chest.defaultBlockState()),"a client version omitted native chest orientation and joining");
         NavigableMap<Integer,Map<BlockPos,BlockState>> remaining=new TreeMap<>();
         Map<BlockPos,BlockState> lights=new LinkedHashMap<>(),support=new LinkedHashMap<>();
         for(int z:new int[]{-37746,-37741,-37709,-37704}) {
@@ -89,13 +93,30 @@ public final class GhastLayerSupportTest {
         check(deferred.isEmpty() && !attempts.containsKey(lower) && pending.get(77).containsKey(lower),
             "advancing failed to release a deferred target or discarded its missing-block record");
         var instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);var previous=instance.get(null);
+        var running=GhastBuilder.class.getDeclaredField("running");running.setAccessible(true);boolean wasRunning=running.getBoolean(null);
         try {
             instance.set(null,controller);
             @SuppressWarnings("unchecked")var kinds=(Set<net.minecraft.world.level.block.Block>)field(controller,"nativePlacementBlocks");
             kinds.add(Blocks.OAK_STAIRS);
             check(GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.OAK_STAIRS.defaultBlockState()),"a known rejected block repeated protocol placement at another position");
             check(!GhastBuilder.nativePlacement(new BlockPos(40,80,40),Blocks.STONE.defaultBlockState()),"protocol fallback affected unrelated ordinary blocks");
-        } finally {instance.set(null,previous);}
+            running.setBoolean(null,true);
+            var machine=(GhastBuildMachine)field(controller,"machine");
+            for(var state:List.of(GhastBuildMachine.State.SCAN,GhastBuildMachine.State.BACK,
+                    GhastBuildMachine.State.PREFLIGHT,GhastBuildMachine.State.CHOOSE,
+                    GhastBuildMachine.State.ARM,GhastBuildMachine.State.CRUISE))
+                machine.move(state,false,"stationary guard regression",java.time.Instant.now(),System.nanoTime());
+            check(machine.prints(true,false),"stationary correction gate disabled ordinary continuous printing");
+            check(!GhastBuilder.stationaryPrinting() && !GhastMiningGuard.safe(active),"cruising admitted mining before a stationary work stop");
+            machine.move(GhastBuildMachine.State.SETTLE,false,"braking",java.time.Instant.now(),System.nanoTime());
+            check(!GhastBuilder.stationaryPrinting() && !GhastMiningGuard.safe(active),"braking admitted mining before settling completed");
+            machine.move(GhastBuildMachine.State.PRINT,false,"stationary",java.time.Instant.now(),System.nanoTime());
+            check(GhastBuilder.stationaryPrinting(),"stationary work stop could not enter its correction path");
+            machine.move(GhastBuildMachine.State.CRUISE,false,"resume",java.time.Instant.now(),System.nanoTime());
+            check(!GhastBuilder.stationaryPrinting() && !GhastMiningGuard.safe(active),"resuming movement left the mining gate open");
+            machine.move(GhastBuildMachine.State.PAUSED,false,"takeover",java.time.Instant.now(),System.nanoTime());
+            check(!GhastBuilder.stationaryPrinting() && !GhastMiningGuard.safe(active),"player takeover left the mining gate open");
+        } finally {running.setBoolean(null,wasRunning);instance.set(null,previous);}
         System.out.println("Passed captured four hanging lanterns, upper support selection, lower-layer priority and retained completion evidence");
     }
 }

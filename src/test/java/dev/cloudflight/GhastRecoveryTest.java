@@ -4,6 +4,15 @@ import dev.cloudflight.building.GhastRecovery;
 
 public final class GhastRecoveryTest {
     public static void main(String[] args) {
+        for(String reason:new String[]{"乐魂前方通道被方块遮挡","乐魂飞行工位停滞，目标 (12.0, 80.0, -7.0)"}) {
+            for(int round:new int[]{0,1,2})if(!GhastRecovery.retryFlight(reason,round))
+                throw new AssertionError("transient collision/stall did not enter bounded route recovery: "+reason);
+            for(int round:new int[]{-1,3,4,100})if(GhastRecovery.retryFlight(reason,round))
+                throw new AssertionError("flight retry limit bypassed");
+        }
+        for(String reason:new String[]{null,"","玩家打开界面，施工交还手动操作","角色生命值过低","乐魂受伤，已停止施工以免继续受损",
+                "延展 IV 装备被更换","客户端连接变化","重新骑乘未获服务端驾驶位确认","绑定乐魂不在已加载范围","乐魂未能停稳，已暂停"})
+            if(GhastRecovery.retryFlight(reason,0))throw new AssertionError("safety/user interruption was auto-retried: "+reason);
         String receipt="操作失败：合成取料目标木桶记录已按稳定重读刷新，本轮停止并进入恢复对账。";
         if(GhastRecovery.retryCraft(receipt,0))throw new AssertionError("entering recovery alone does not prove settlement");
         receipt+="；实物恢复和对账已完成";

@@ -74,6 +74,13 @@ public final class GhastFlight {
         return move(mount,false,Double.POSITIVE_INFINITY);
     }
     public boolean glide(HappyGhast mount,double speedLimit){return move(mount,true,speedLimit);}
+    public boolean glide(HappyGhast mount,double speedLimit,boolean stopAtGoal){return move(mount,!stopAtGoal,speedLimit);}
+    /** Native placement parks at a planned covering stand, rather than at the first visible block. */
+    public static boolean workAtGoal(Vec3 goal,Vec3 eyeOffset,List<Vec3> stationaryWork,double reach){
+        if(goal==null || reach<=0)return false;
+        var eye=goal.add(eyeOffset);
+        return stationaryWork.stream().anyMatch(p->eye.distanceToSqr(p)<reach*reach);
+    }
     public static boolean printHeight(double actual,double planned){return actual>=planned-ARRIVAL_RADIUS;}
     public static boolean passed(Vec3 from,Vec3 to,Vec3 point,double radius) {
         Vec3 step=to.subtract(from);double length=step.lengthSqr();

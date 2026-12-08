@@ -21,7 +21,7 @@ import net.minecraft.world.item.ItemStack;
  * draggable scrollbar, configurable tile/icon size, and hover tooltips.
  */
 public final class WarehouseScrollGrid extends AbstractWidget {
-    public static final int MIN_TILE_SIZE = 36;
+    public static final int MIN_TILE_SIZE = 32;
     public static final int MAX_TILE_SIZE = 64;
     public static final int DEFAULT_TILE_SIZE = 48;
     private static final int GAP = 3;

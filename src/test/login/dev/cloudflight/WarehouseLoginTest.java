@@ -41,9 +41,21 @@ public final class WarehouseLoginTest {
     private static void reconnect(HubWarehouse warehouse) {
         MC.connection = null; warehouse.tick(); MC.connection = new Minecraft.Connection(); warehouse.tick();
     }
+    private static void gridSettings(Path directory)throws Exception {
+        var file=directory.resolve("grid-preferences.json");String scope="a".repeat(24)+"/fixtureplayer";
+        for(int size:new int[]{32,33,35,36,48,64,31,65}){
+            var settings=new HubCloudSettings(file);var preferences=settings.get(scope);
+            preferences.endpoint=endpoint;preferences.tileSize=size;preferences.sessionCookie="cs_sid=retained_fixture";
+            preferences.favorites.add("minecraft:stone");settings.save();
+            var loaded=new HubCloudSettings(file);var restored=loaded.get(scope);
+            check(loaded.warning().isEmpty() && restored.tileSize==(size>=32&&size<=64?size:48),"Grid scale must survive a settings reload within the UI's accepted range: "+size);
+            check(restored.sessionCookie.equals("cs_sid=retained_fixture")&&restored.favorites.contains("minecraft:stone"),"Grid settings reload lost the account session or favorites");
+        }
+    }
     public static void main(String[] args) throws Exception {
         endpoint = args[0];
         Path directory = Files.createTempDirectory("warehouse-login-fixture-");
+        gridSettings(directory);
         mode("normal"); HubWarehouse warehouse = make(directory);
         MC.connection = new Minecraft.Connection(); warehouse.tick();
         check(!warehouse.connected(), "Connection appearing before the player must not initialize early");

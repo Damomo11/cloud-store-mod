@@ -97,18 +97,24 @@ public final class WarehouseDetailModal implements ModalDialog {
         page = Math.max(0, Math.min(page, pageCount - 1));
 
         int fy = y + h - 26;
-        shell.button("复制全文", x + 10, fy, 74, 20, HubButton.Variant.SECONDARY, () -> {
+        boolean tight = w < 340;
+        int copyW = tight ? 50 : 74;
+        shell.button(tight ? "复制" : "复制全文", x + 10, fy, copyW, 20, HubButton.Variant.SECONDARY, () -> {
             shell.setClipboard(rawText());
             shell.showMessage("已复制到剪贴板", false);
         });
-        if (item != null && WarehouseItemInfo.get(item).contents().container())
-            shell.button(rawMode ? "内容预览" : "原始数据", x + 90, fy, 78, 20, HubButton.Variant.GHOST, () -> {
+        if (item != null && WarehouseItemInfo.get(item).contents().container()) {
+            int rawW = tight ? 54 : 78;
+            shell.button(rawMode ? (tight ? "预览" : "内容预览") : (tight ? "原始" : "原始数据"), x + 14 + copyW, fy, rawW, 20, HubButton.Variant.GHOST, () -> {
                 rawMode = !rawMode; page = 0; shell.rebuildPreservingFocus();
             });
+        }
         if (pageCount > 1) {
-            HubButton prev = shell.button("上一页", x + w - 134, fy, 54, 20, HubButton.Variant.GHOST, () -> { page--; shell.rebuildPreservingFocus(); });
+            int navW = tight ? 24 : 54;
+            int gap = tight ? 34 : 16;
+            HubButton prev = shell.button(tight ? "‹" : "上一页", x + w - 10 - navW * 2 - gap, fy, navW, 20, HubButton.Variant.GHOST, () -> { page--; shell.rebuildPreservingFocus(); });
             prev.active = page > 0;
-            HubButton next = shell.button("下一页", x + w - 64, fy, 54, 20, HubButton.Variant.GHOST, () -> { page++; shell.rebuildPreservingFocus(); });
+            HubButton next = shell.button(tight ? "›" : "下一页", x + w - 10 - navW, fy, navW, 20, HubButton.Variant.GHOST, () -> { page++; shell.rebuildPreservingFocus(); });
             next.active = page + 1 < pageCount;
         }
     }
@@ -184,7 +190,9 @@ public final class WarehouseDetailModal implements ModalDialog {
         }
         int pageCount = Math.max(1, (lines.size() + rowsPerPage - 1) / rowsPerPage);
         if (pageCount > 1) {
-            HubTheme.textCenter(g, font, (page + 1) + "/" + pageCount, x + w - 72, y + h - 20, HubTheme.MUTED);
+            boolean tight = w < 340;
+            int centerX = tight ? (x + w - 10 - 24 - 17) : (x + w - 10 - 54 - 8);
+            HubTheme.textCenter(g, font, (page + 1) + "/" + pageCount, centerX, y + h - 20, HubTheme.MUTED);
         }
     }
 

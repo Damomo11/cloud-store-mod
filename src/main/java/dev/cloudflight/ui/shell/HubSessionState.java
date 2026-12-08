@@ -21,9 +21,10 @@ public final class HubSessionState {
     public String warehouseSelectedKey = "";
     public String warehouseRecipient = "";
     public String warehouseInfoKind = "流水";
+    public boolean warehouseNarrowCartPreview = false;
 
     public int buildingTab,buildingScroll,buildingListPage;
-    public boolean buildingOnlyMissing;
+    public boolean buildingOnlyMissing,buildingShowAllChecks;
     public String buildingViewedProject="";
 
     public String assistantSearch = "";

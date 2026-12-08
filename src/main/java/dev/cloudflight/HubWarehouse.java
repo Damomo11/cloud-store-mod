@@ -102,11 +102,11 @@ public final class HubWarehouse {
     public int tileSize() {
         if (scope.isEmpty()) return 48;
         int sz = preferences().tileSize;
-        return (sz < 36 || sz > 64) ? 48 : sz;
+        return (sz < 32 || sz > 64) ? 48 : sz;
     }
     public void setTileSize(int size) {
         if (scope.isEmpty()) return;
-        int clamped = Math.max(36, Math.min(64, size));
+        int clamped = Math.max(32, Math.min(64, size));
         HubCloudSettings.Server p = preferences();
         int old = p.tileSize;
         if (old == clamped) return;

@@ -1,0 +1,140 @@
+{
+  "capturedAt": "2026-12-07T09:11:21.960540Z",
+  "minecraft": "26.3",
+  "modVersion": "0.10.46",
+  "renderer": "Real Minecraft/Fabric GUI and native Screenshot API",
+  "data": "Offline documentation fixture, not production stock or execution results",
+  "ordersSubmitted": 0,
+  "qqMessagesSent": 0,
+  "constructionStarted": false,
+  "sourceCommit": "9e2199adf844b4a43ed3b2ef2ef3310073939752",
+  "businessSourceBase": "5af44586b754dc26ad1fc833d329b69b77179a61",
+  "modJarSha256": "d47a712be5e4737862db6eb96ff0623bcfdb00bfc16964a7682b3fd49ce68bc3",
+  "helperSha256": "3aabd439c9c3ceaf0b7376a9abd8e4b7e28b0ecc3d32c902e87e5bd04674e65a",
+  "language": "zh_cn",
+  "guiScale": 4,
+  "userClientModified": false,
+  "images": [
+    {
+      "file": "01-overview.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 266714,
+      "sha256": "73486401f657bca9eb0272a5d3da422f1ee360a5ee87248b1e7d02d0dd261a33",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "02-materials.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 290821,
+      "sha256": "52797c1f5ef0193002eb7fecdc41eb97a174945cfd9b7d7b92c2cdaa4051d7f9",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "03-conditions.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 268030,
+      "sha256": "65ea062e60a917890b991d8a20fc9f635f2fcf54d7eed12af45be881b20749d4",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "04-tasks.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 264484,
+      "sha256": "a00848f8445206bfd4aee7b52e844a76fbc286e2e43a58b072be223bef32d69b",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "05-material-details.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 244418,
+      "sha256": "0328c3ea0b02b68dcf1a052ae0df7a1812f87a9bbc0a4cf1ffdc7345548fcbd0",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "06-restock-reminder.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 238973,
+      "sha256": "a17a9c788ff1624a87740b01eaeb469da5b612020d26901faa1f644728f5d62c",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "07-project-details.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 266984,
+      "sha256": "4627a63ce91b143298476c0c0d04645987bbcd19117ac1c173ca6f2935307d5c",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "08-project-log.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 241543,
+      "sha256": "b4b766ae2aa2fac2f71fd271d8676efca483acccd67181dec87767da60ffd139",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "09-create-select.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 234144,
+      "sha256": "d242d10e181a1c14a39e819cffbafaa453e359129cea96947b3272b1121f8ebc",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "10-delete-confirm.png",
+      "width": 3200,
+      "height": 1688,
+      "bytes": 236223,
+      "sha256": "9a35642b723ae839985451c7c6bc78d15ee233645259c0646a40efbf799fd436",
+      "guiSize": [
+        800,
+        422
+      ]
+    },
+    {
+      "file": "11-materials-small.png",
+      "width": 2000,
+      "height": 1360,
+      "bytes": 151563,
+      "sha256": "3cc48937e39df9427becc09d629c60223e4980d6daab7705a3cd55f2c6243896",
+      "guiSize": [
+        500,
+        340
+      ]
+    }
+  ]
+}

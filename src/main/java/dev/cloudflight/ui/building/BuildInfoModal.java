@@ -53,16 +53,32 @@ public final class BuildInfoModal implements ModalDialog {
     }
     @Override public void tick(){var job=BuildProjects.checking();var flow=BuildProjects.workflow();String next=(job==null?"":job.projectId()+job.done())+BuildProjects.materialBusy()+BuildProjects.materialPending(id)+flow.label()+flow.hint()+flow.enabled();if(!next.equals(revision)){revision=next;shell.rebuildPreservingFocus();}}
     private List<String> lines(){
-        if(mode==Mode.DETAILS)return BuildProjects.details(id);
-        var list=new ArrayList<String>();list.add("只显示当前建筑的最近记录；日志包包含完整历次施工事件。");list.add(BuildProjects.historyStatus(id));
+        if(mode==Mode.DETAILS){
+            var formatted=new ArrayList<String>();
+            for(String raw:BuildProjects.details(id))formatted.add(humanizeDetail(raw));
+            return formatted;
+        }
+        var list=new ArrayList<String>();list.add("只显示当前建筑的最近记录；导出日志包包含完整施工事件。");list.add(BuildProjects.historyStatus(id));
         for(var event:BuildProjects.recent(id)){
             String type=event.has("type")?event.get("type").getAsString():"event";
             boolean bad=Set.of("failure","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","material_queue_failed","material_craft_recovery_required","build_start_failed").contains(type)||type.equals("paused")&&event.has("reason")&&!event.get("reason").getAsString().startsWith("玩家");
             if(errorsOnly&&!bad)continue;
             String text=event.has("message")?event.get("message").getAsString():event.has("reason")?event.get("reason").getAsString():event.has("detail")?event.get("detail").getAsString():type;
-            list.add((event.has("at")?event.get("at").getAsString():"")+" · "+type+" · "+text);
+            String when=event.has("at")?formatTime(event.get("at").getAsString()):"";
+            list.add((when.isEmpty()?"":when+" · ")+text);
         }
-        if(list.size()==2)list.add("暂无符合筛选条件的事件。");return list;
+        if(list.size()==2)list.add("暂无符合筛选条件的记录。");return list;
+    }
+    static String formatTime(String iso){
+        if(iso==null||iso.isBlank())return "";
+        try{return java.time.Instant.parse(iso).atZone(java.time.ZoneId.of("Asia/Shanghai")).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"));}
+        catch(RuntimeException e){return iso;}
+    }
+    private static String humanizeDetail(String line){
+        if(line.startsWith("创建 · "))return "创建时间 · "+formatTime(line.substring(5));
+        if(line.startsWith("最近记录 · "))return "最近更新 · "+formatTime(line.substring(7));
+        if(line.startsWith("源文件校验 · ")&&line.length()>22)return "源文件校验 · "+line.substring(8,20)+"…（完整值见复制诊断）";
+        return line.replace(" null"," 未记录").replace("· null","· 无");
     }
     /** Missing results stay explicitly unverified, including interrupted scans and old saved checks. */
     static List<BuildStartCheck.Row> checklist(List<BuildStartCheck.Row> recorded,boolean finished,List<String> blockers){
