@@ -10,6 +10,7 @@ public final class GhastDeferredWork {
     private final Map<BlockPos,Entry> entries=new LinkedHashMap<>();
     private int completedThrough=Integer.MIN_VALUE;
     private double retryHeight=Double.NaN;
+    private boolean legacyFrontier;
     public int completedThrough(){return completedThrough;}
     public void completed(int layer){completedThrough=Math.max(completedThrough,layer);}
     public double retryHeight(){return retryHeight;}
@@ -19,6 +20,15 @@ public final class GhastDeferredWork {
     public boolean retrying(){return entries.values().stream().anyMatch(e->e.state().equals("retrying"));}
     public List<Entry> entries(){return List.copyOf(entries.values());}
     public long failures(){return entries.values().stream().filter(e->e.state().equals("failed")).count();}
+    /** 0.10.64 could advance whole layers without ever leaving the previous work height. */
+    public int recoverFrontier(int layer,double height){
+        boolean old=legacyFrontier;legacyFrontier=false;
+        if(!old || layer==Integer.MIN_VALUE || !Double.isFinite(height) || height>=layer)return layer;
+        int firstUnreached=(int)Math.floor(height);
+        entries.keySet().removeIf(p->p.getY()>=firstUnreached);
+        completedThrough=Math.min(completedThrough,firstUnreached-1);retryHeight=Double.NaN;
+        return firstUnreached;
+    }
     public void resolved(BlockPos pos){entries.remove(pos);}
     public void defer(BlockPos pos,String wanted,String reason,boolean retry){
         var previous=entries.get(pos);
@@ -41,7 +51,7 @@ public final class GhastDeferredWork {
         for(var e:List.copyOf(entries.values()))if(!e.state().equals("failed"))defer(e.pos(),e.wanted(),"已到施工顶层，保留未放置记录",true);
     }
     public JsonObject snapshot(){
-        var json=new JsonObject();json.addProperty("completedThrough",completedThrough);
+        var json=new JsonObject();json.addProperty("version",2);json.addProperty("completedThrough",completedThrough);
         if(Double.isFinite(retryHeight))json.addProperty("retryHeight",retryHeight);
         var rows=new JsonArray();for(var e:entries.values()){
             var row=new JsonObject();row.addProperty("x",e.pos().getX());row.addProperty("y",e.pos().getY());row.addProperty("z",e.pos().getZ());
@@ -50,6 +60,9 @@ public final class GhastDeferredWork {
     }
     public static GhastDeferredWork read(JsonObject json){
         var result=new GhastDeferredWork();if(json==null)return result;
+        int version=json.has("version")?json.get("version").getAsInt():1;
+        if(version<1 || version>2)throw new IllegalArgumentException("遗留位置记录版本不兼容");
+        result.legacyFrontier=version==1;
         result.completedThrough=json.get("completedThrough").getAsInt();
         if(json.has("retryHeight")){result.retryHeight=json.get("retryHeight").getAsDouble();if(!Double.isFinite(result.retryHeight))throw new IllegalArgumentException("补放高度无效");}
         var rows=json.getAsJsonArray("entries");if(rows.size()>100_000)throw new IllegalArgumentException("遗留位置记录过多");

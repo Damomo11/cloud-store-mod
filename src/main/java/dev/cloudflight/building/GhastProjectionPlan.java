@@ -40,6 +40,7 @@ public final class GhastProjectionPlan {
     private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
     private Iterator<BlockPos> cells = Collections.emptyIterator();
     private int boxIndex = -1, firstY = Integer.MAX_VALUE;
+    private int highestPlaced=Integer.MIN_VALUE;
     private long visited, targetCells, missing, wrongState, unknown, unknownCost, unsupportedSource;
     private boolean done;
     private String route = "";
@@ -124,7 +125,9 @@ public final class GhastProjectionPlan {
         var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
         for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
-        if (matchesAt(p,wanted,actual)) return;
+        boolean matched=matchesAt(p,wanted,actual);
+        if(matched || wanted.is(actual.getBlock()))highestPlaced=Math.max(highestPlaced,p.getY());
+        if (matched) return;
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
             var above=p.above(); var cover=world.getBlockState(above);
             if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
@@ -253,6 +256,13 @@ public final class GhastProjectionPlan {
     }
     public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
         return requiresRepair(wanted,world.getBlockState(pos)) || hasSupport(world,pos,wanted);
+    }
+    public int highestPlaced(){return highestPlaced;}
+    /** Layered handoff continues the highest already-built layer, or the first unbuilt layer above it. */
+    public static OptionalInt startingLayer(NavigableMap<Integer,Map<BlockPos,BlockState>> remaining,int highestPlaced){
+        if(remaining.isEmpty())return OptionalInt.empty();
+        var next=highestPlaced==Integer.MIN_VALUE?remaining.firstKey():remaining.ceilingKey(highestPlaced);
+        return next==null?OptionalInt.empty():OptionalInt.of(next);
     }
     /** Finish the lowest supported work; a failed placement is not a future support dependency. */
     public static OptionalInt buildableLayer(NavigableMap<Integer,Map<BlockPos,BlockState>> remaining,int currentLayer,net.minecraft.world.level.LevelReader world,Set<BlockPos> deferred) {

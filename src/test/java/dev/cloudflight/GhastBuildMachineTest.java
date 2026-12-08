@@ -57,6 +57,13 @@ public final class GhastBuildMachineTest {
             move(lastItem,State.ARM,false);move(lastItem,State.CRUISE,false);
             move(lastItem,State.CONFIRM,false);move(lastItem,State.CHOOSE,false);
         }
+        var retryRefill=new GhastBuildMachine();
+        for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.FLY,State.FLY))move(retryRefill,state,false);
+        check(!retryRefill.canMove(State.BACK,false),"retry refill weakened the movement-to-back safety boundary");
+        for(var state:List.of(State.CHOOSE,State.BACK,State.SUPPLY))move(retryRefill,state,false);
+        check(!retryRefill.canMove(State.ARM,true),"retry refill resumed before original receipt reconciliation");
+        for(var state:List.of(State.ARM,State.FLY,State.CRUISE,State.CONFIRM,State.CHOOSE))move(retryRefill,state,false);
+        check(!retryRefill.prints(true,false),"cached retry completion kept printing while choosing the next upper layer");
         try{State.read("unknown_from_newer_version");throw new AssertionError("unknown state silently accepted");}catch(IllegalStateException expected){}
         System.out.println("Passed actual construction machine: illegal edges, normal layered work, boxed refill, collision recovery, projection repair, receipt lock, pause/resume and immutable completion");
     }

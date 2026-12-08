@@ -83,6 +83,9 @@ public final class GhastFlight {
         return stationaryWork.stream().anyMatch(p->eye.distanceToSqr(p)<reach*reach);
     }
     public static boolean printHeight(double actual,double planned){return actual>=planned-ARRIVAL_RADIUS;}
+    public static Vec3 heightTarget(Vec3 position,double height){
+        return Math.abs(position.y-height)>ARRIVAL_RADIUS?new Vec3(position.x,height,position.z):null;
+    }
     public static boolean passed(Vec3 from,Vec3 to,Vec3 point,double radius) {
         Vec3 step=to.subtract(from);double length=step.lengthSqr();
         double t=length<1e-12?0:Math.clamp(point.subtract(from).dot(step)/length,0,1);
