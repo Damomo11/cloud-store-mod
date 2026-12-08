@@ -5,9 +5,19 @@ import net.minecraft.world.phys.Vec3;
 /** Input boundary; routes are checked separately by the production geometry fixtures. */
 public final class GhastFlight {
     public List<Vec3> points=List.of();
+    public double speedLimit=Double.NaN;
+    public boolean stopAtGoal;
+    public boolean arrived;
     public void release(){}
     public void coast(){}
     public void route(List<Vec3> values){points=List.copyOf(values);}
+    public Vec3 goal(){return points.isEmpty()?null:points.getFirst();}
+    public boolean glide(HappyGhast mount,double speed){return glide(mount,speed,false);}
+    public boolean glide(HappyGhast mount,double speed,boolean stop){speedLimit=speed;stopAtGoal=stop;return arrived;}
+    public static boolean printHeight(double actual,double planned){return actual>=planned-.2;}
+    public static boolean workAtGoal(Vec3 goal,Vec3 offset,List<Vec3> work,double reach){
+        return goal!=null&&work.stream().anyMatch(p->goal.add(offset).distanceToSqr(p)<reach*reach);
+    }
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){return true;}
     public boolean pathLoaded(){return true;}
 }

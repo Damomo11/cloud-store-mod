@@ -53,11 +53,13 @@ public final class GhastBuilderControlTest {
     static GhastBuilder run(Map<BlockPos,BlockState> wanted,boolean retry,State phase)throws Exception{
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);var run=constructor.newInstance();
         var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());
+        set(plan,"buildItems",new LinkedHashSet<>(wanted.values().stream().map(s->s.getBlock().asItem()).toList()));
         var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
         set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));
         set(run,"journal",journal);set(run,"plan",plan);set(run,"printer",new GhastPrinter());set(run,"mountId",mountId);
         int y=wanted.keySet().iterator().next().getY();set(run,"layer",retry?y+1:y);set(run,"workY",y+1.8+(retry?1:0));
         set(run,"retryingLayer",retry);set(run,"layerStarted",!retry);set(run,"continuous",true);set(run,"routeRound",3);set(run,"totalTargets",(long)wanted.size());
+        set(run,"layerMaterialsChecked",true);
         set(run,"current",new LinkedHashMap<>(wanted));
         @SuppressWarnings("unchecked")var work=(Map<BlockPos,GhastWorkMaterials.Requirement>)get(run,"workMaterials");
         for(var e:wanted.entrySet()){
@@ -81,7 +83,7 @@ public final class GhastBuilderControlTest {
         var equipment=new EntityEquipment();set(client.player,"equipment",equipment);set(client.player,"inventory",new net.minecraft.world.entity.player.Inventory(client.player,equipment));
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
-        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON)){
+        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.CHEST)){
             var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());}catch(NoSuchMethodException older){}
         }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
@@ -146,6 +148,41 @@ public final class GhastBuilderControlTest {
             call(unloaded,"prepareRepairRoute");check(current(unloaded).size()==1&&ledger(unloaded).entries().isEmpty(),"unloaded chunk was archived as impossible work");
             set(unloaded,"age",201);try{call(unloaded,"prepareRepairRoute");throw new AssertionError("unloaded target waited without a bound");}catch(IllegalStateException expected){check(current(unloaded).size()==1&&ledger(unloaded).entries().isEmpty(),"unloaded timeout discarded the target");}
         }finally{loaded.setBoolean(null,true);}
+
+        // A fresh retry has no bulk-route radius. Exercise the actual cruise speed request.
+        for(double radius:new double[]{0,.1,4.11})for(var block:List.of(Blocks.STONE,Blocks.CHEST)){
+            blocks.clear();stock(block.asItem());move(new Vec3(-78927.79777300628,243.00396313809836,-37781.105010995845));
+            var far=new BlockPos(-78961,240,-37853);var transfer=run(Map.of(far,block.defaultBlockState()),true,State.CRUISE);
+            set(transfer,"routeRadius",radius);set(transfer,"retryTarget",far);set(transfer,"workY",242.86686665049098);
+            var flight=(GhastFlight)get(transfer,"flight");flight.route(List.of(new Vec3(-78959,242.86686665049098,-37850.5)));
+            call(transfer,"cruise",gear);
+            check(flight.speedLimit==.34,"empty travel inherited a zero or stale printing radius: "+radius+", speed="+flight.speedLimit);
+            check(flight.stopAtGoal==(block==Blocks.CHEST),"fast transfer lost the native final parking requirement");
+            check(state(transfer)==State.CRUISE&&ledger(transfer).entries().isEmpty(),"speed correction changed the original work or receipt state");
+        }
+        blocks.clear();stock(Items.CHEST);move(new Vec3(0,242.8,0));
+        var nativeStop=run(Map.of(p,Blocks.CHEST.defaultBlockState()),true,State.CRUISE);
+        var parked=(GhastFlight)get(nativeStop,"flight");parked.route(List.of(mount.position()));parked.arrived=true;
+        call(nativeStop,"cruise",gear);check(state(nativeStop)==State.PRINT,"a verified native parking stop entered a second settle loop");
+
+        for(boolean allCarried:new boolean[]{false,true}){
+            blocks.clear();move(new Vec3(0,241.8,0));stock(allCarried?new Item[]{Items.STONE,Items.SANDSTONE_SLAB}:new Item[]{Items.STONE});
+            var mixed=run(Map.of(p,stone,p.east(),Blocks.SANDSTONE_SLAB.defaultBlockState()),false,State.CHOOSE);
+            set(mixed,"layerMaterialsChecked",false);call(mixed,"choose");
+            check(state(mixed)==(allCarried?State.ARM:State.BACK),"a new mixed-material layer used only the carried type or unnecessarily reordered a full batch");
+            check((boolean)get(mixed,"layerMaterialsChecked")&&current(mixed).size()==2,"layer preparation discarded work or failed to bound its material check");
+            if(!allCarried){
+                @SuppressWarnings("unchecked")var window=(Map<Item,Long>)get(mixed,"supplyWindow");
+                check(window.containsKey(Items.SANDSTONE_SLAB),"initial layer supply did not reserve the missing material");
+            }
+        }
+        blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
+        var changeLayer=run(Map.of(p,stone),false,State.CHOOSE);var nextMaterial=p.above();
+        targets(changeLayer).put(241,new LinkedHashMap<>(Map.of(nextMaterial,Blocks.SANDSTONE_SLAB.defaultBlockState())));
+        set(get(changeLayer,"plan"),"buildItems",new LinkedHashSet<>(List.of(Items.STONE,Items.SANDSTONE_SLAB)));
+        acknowledged(changeLayer,p);call(changeLayer,"choose");
+        check((int)get(changeLayer,"layer")==241&&state(changeLayer)==State.BACK,"completing a layer did not prepare the next layer's missing material before moving");
+        System.out.println("Passed actual cruise speed after restore, native parking without duplicate settling, mixed-material preparation and real next-layer entry");
 
         // Replay the incident's 539 unattempted positions through actual coordinator stages.
         blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));var batch=new LinkedHashMap<BlockPos,BlockState>();

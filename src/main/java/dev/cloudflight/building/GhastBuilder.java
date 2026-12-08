@@ -72,6 +72,7 @@ public final class GhastBuilder {
     private int supplyLayer;
     private boolean printAfterSupply;
     private boolean routeRefill;
+    private boolean layerMaterialsChecked;
     private boolean continuous,resumeCruise;
     private Vec3 cruiseGoal;
     private double routeRadius;
@@ -374,7 +375,7 @@ public final class GhastBuilder {
     private void advanceLayer(int next) {
         for(var p:deferredPlacement)placeAttempts.remove(p);
         deferredPlacement.clear();
-        layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;routeRefill=false;current=new LinkedHashMap<>();
+        layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;routeRefill=layerMaterialsChecked=false;current=new LinkedHashMap<>();
         var row=targets.get(layer);if(row!=null)row.forEach((p,state)->{if(!deferred.excluded(p))current.put(p,state);});
         routeRound=continuousFailures=confirmationWaits=0;
         route=List.of();stop=0;
@@ -671,7 +672,7 @@ public final class GhastBuilder {
         seedNativeRepairs();
         recordLocal("projection_scanned",Map.of("targets",targets.values().stream().mapToLong(Map::size).sum(),"materials",GhastSupply.ids(allDemand())));
         if(targets.isEmpty() && !reconciling){complete();return;}
-        retryingLayer=finishingLayer=routeRefill=false;layerStarted=false;workHeightKnown=false;current=new LinkedHashMap<>();
+        retryingLayer=finishingLayer=routeRefill=layerMaterialsChecked=false;layerStarted=false;workHeightKnown=false;current=new LinkedHashMap<>();
         layer=reconciling && supplyPosition!=null?supplyLayer:resumeLayer!=Integer.MIN_VALUE?resumeLayer:targets.isEmpty()?0:targets.firstKey();
         if(deferred.retrying()){
             retryingLayer=true;for(var pos:deferred.beginRetry()){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));}
@@ -702,7 +703,7 @@ public final class GhastBuilder {
         current=new LinkedHashMap<>();
         if(retryingLayer){for(var pos:deferred.beginRetry()){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));}}
         else {var row=targets.get(layer);if(row!=null)row.forEach((pos,state)->{if(!deferred.excluded(pos))current.put(pos,state);});}
-        resumeCruise=false;cruiseGoal=null;routeRound=0;projectionRepair=false;
+        resumeCruise=false;cruiseGoal=null;routeRound=0;projectionRepair=layerMaterialsChecked=false;
         recordLocal("projection_restored",Map.of("from",projectionFrom,"remaining",targets.values().stream().mapToLong(Map::size).sum(),"pendingOrder",supply!=null&&supply.pending()));
         var p=BuildProjects.running();if(p!=null)BuildProjects.log(p,"projection_restored","已恢复绑定投影并重新核对现场",Map.of("from",projectionFrom));
         if(projectionFrom.equals("scan")||projectionFrom.equals("preflight")||projectionFrom.equals("back")&&afterBack.equals("preflight"))back("preflight",false);
@@ -845,7 +846,7 @@ public final class GhastBuilder {
             if(row!=null && row.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){row.remove(e.pos());current.remove(e.pos());deferred.resolved(e.pos());}
         }
         if(current.isEmpty()){
-            finishingLayer=false;
+            finishingLayer=layerMaterialsChecked=false;
             if(retryingLayer){deferred.finishRetry();retryingLayer=false;retryTarget=null;}
             else if(layerStarted && layer>deferred.completedThrough()){
                 deferred.completed(layer);recordLocal("layer_processed",Map.of("layer",layer,"deferred",deferred.entries().size()));
@@ -880,7 +881,14 @@ public final class GhastBuilder {
             for(var e:List.copyOf(current.entrySet()))deferPlacement(e.getKey(),"本层施工后仍不满足支撑或放置条件");
             transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
-        if(routeRefill || !hasLayerMaterial(GhastInventory.counts(false))) {routeRefill=false;supply=null;back("supply");return;}
+        var loose=GhastInventory.counts(false);
+        if(!layerMaterialsChecked){
+            var window=windowDemand();layerMaterialsChecked=true;
+            if(window.entrySet().stream().anyMatch(e->loose.getOrDefault(e.getKey(),0L)<e.getValue())){
+                routeRefill=false;supply=null;back("supply");supplyWindow=window;return;
+            }
+        }
+        if(routeRefill || !hasLayerMaterial(loose)) {routeRefill=false;supply=null;back("supply");return;}
         transition("arm",retryingLayer?"保持当前高度，准备补试缓存位置":"准备前往施工工位");
     }
     private void confirm(){
@@ -1123,6 +1131,12 @@ public final class GhastBuilder {
         var actual=MC.level.getBlockState(pos);
         return GhastPlacement.stationary(wanted,actual,nativePlacement(pos,wanted));
     }
+    private static double cruiseSpeed(double reach,double vertical,int pending,boolean edgeBacklog){
+        if(edgeBacklog)return 0;
+        if(pending==0)return .34;
+        double radius=Math.sqrt(Math.max(0,reach*reach-vertical*vertical))-.85;
+        return Math.min(.34,Math.max(.06,radius*4/pending));
+    }
     private void cruise(GhastEquipment equipment) {
         if(!equipment.driver()) {
             if(onBack()){settle("arm","交互触发下鞍");return;}
@@ -1171,12 +1185,15 @@ public final class GhastBuilder {
         }
         var future=eye.add(mount().getDeltaMovement().scale(10));
         boolean edgeBacklog=moving.stream().anyMatch(e->future.distanceToSqr(Vec3.atCenterOf(e.getKey()))>(reach-.15)*(reach-.15));
-        double speed=edgeBacklog?0:Math.min(.34,Math.max(.06,routeRadius*4/Math.max(1,moving.size())));
+        double vertical=moving.stream().mapToDouble(e->Math.abs(eye.y-e.getKey().getY()-.5)).max().orElse(0);
+        double speed=cruiseSpeed(reach,vertical,moving.size(),edgeBacklog);
         if(flight.glide(mount(),speed,stopAtGoal)) {
             if(stopAtGoal){
                 recordLocal("planned_native_stop",Map.of("layer",layer,"stop",stop,
                     "targets",ready.stream().filter(this::stationaryPlacement).map(e->e.getKey().toShortString()).toList()));
-                settle("print","到达规划工位，集中处理原生放置与状态修正");
+                // glide(stopAtGoal=true) already verified five stable ticks and the coasting endpoint.
+                resumeCruise=false;cruiseGoal=null;lastProgress=ticks;lastRemaining=current.size();
+                transition("print","已停稳，集中放置需要原生交互或修正状态的方块");printer.print();
             }
             else nextStop();
         }

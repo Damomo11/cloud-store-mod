@@ -5,6 +5,8 @@ import net.minecraft.world.item.Item;
 public final class GhastInventory {
     public static Map<Item,Long> have=Map.of();
     public static Map<Item,Long> counts(boolean boxes){return have;}
+    public static int workingSlots(Set<Item> items){return 27;}
+    public static int emptySlots(){return 27;}
     public boolean active(){return false;}
     public String step(){return "";}
 }

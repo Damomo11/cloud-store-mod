@@ -22,6 +22,7 @@ public final class GhastFlight {
     private double clearanceY=Double.NaN;
     private Input lastCommand;
     private boolean fixedCamera;
+    private boolean wideRoute;
     private boolean pathLoaded=true;
     public boolean pathLoaded(){return pathLoaded;}
     public void fixedCamera(boolean value){fixedCamera=value;}
@@ -42,7 +43,7 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){goal=point;routeStart=null;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){goal=point;routeStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void route(List<Vec3> points){
@@ -50,11 +51,16 @@ public final class GhastFlight {
         if(mc.player==null || !(mc.player.getVehicle() instanceof HappyGhast mount))throw new IllegalStateException("路线移动需要乐魂驾驶位");
         target(points.getFirst());routeSteps.addAll(points.subList(1,points.size()));
         routeStart=mount.position();
+        checkRoute(mount);
     }
+    private void checkRoute(HappyGhast mount){wideRoute=clearPath(mount,mount.position(),goal,.75);}
     private boolean nextWaypoint(){
         if(routeSteps.isEmpty())return false;
         var previous=goal;boolean following=routeStart!=null;
-        release();waypoint(routeSteps.removeFirst());if(following)routeStart=previous;return true;
+        release();waypoint(routeSteps.removeFirst());if(following){
+            routeStart=previous;
+            if(mc.player.getVehicle() instanceof HappyGhast mount)checkRoute(mount);
+        }return true;
     }
     /** Printing and delivery can dismount the rider onto the higher back of the ghast. */
     public static AABB riderSpace(AABB rider,AABB mount){
@@ -65,11 +71,14 @@ public final class GhastFlight {
     }
     public AABB riderSpace(HappyGhast mount){return riderSpace(mc.player.getBoundingBox(),mount.getBoundingBox());}
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
+        return clearPath(mount,from,to,.25);
+    }
+    private boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to,double margin){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
         boolean stationary=delta.lengthSqr()<1e-12;
         // A supporting floor must not become an obstruction merely through vertical inflation.
-        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
-        var rider=riderSpace(mount).move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
+        var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:margin,0,stationary?0:margin);
+        var rider=riderSpace(mount).move(shift).expandTowards(delta).inflate(stationary?0:margin,0,stationary?0:margin);
         var area=body.minmax(rider);
         pathLoaded=mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(area.minX,area.minY,area.minZ),net.minecraft.core.BlockPos.containing(area.maxX,area.maxY,area.maxZ));
         return pathLoaded && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
@@ -109,6 +118,9 @@ public final class GhastFlight {
             && delta.subtract(velocity.scale(10)).length()<ARRIVAL_RADIUS;
     }
     public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity){
+        return routeSteering(pos,from,to,velocity,false);
+    }
+    public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity,boolean wide){
         var delta=to.subtract(pos);if(delta.length()<ARRIVAL_RADIUS && velocity.length()*10<ARRIVAL_RADIUS)return Vec3.ZERO;
         var line=to.subtract(from).multiply(1,0,1);double length=line.length();
         if(length<1e-6)return steering(delta,velocity,false);
@@ -116,7 +128,8 @@ public final class GhastFlight {
         var direction=line.scale(1/length);var offset=pos.subtract(from).multiply(1,0,1);
         double along=Math.clamp(offset.dot(direction),0,length);
         var across=pos.subtract(from.add(direction.scale(along))).multiply(1,0,1);
-        var aim=direction.scale(Math.min(2,length-along)).subtract(across.scale(4));
+        // Faster tracking needs the wider swept clearance, including rider headroom.
+        var aim=direction.scale(Math.min(wide?4:2,length-along)).subtract(across.scale(4));
         return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
     }
     private boolean stalled(Vec3 pos){
@@ -148,7 +161,7 @@ public final class GhastFlight {
         stable=0;
         if(age>1200 || stalled)throw new IllegalStateException("乐魂飞行工位停滞，目标 "+goal);
         Vec3 steer=!through && routeStart!=null && Double.isNaN(clearanceY)
-            ?routeSteering(pos,routeStart,goal,velocity):steering(delta,velocity,through);
+            ?routeSteering(pos,routeStart,goal,velocity,wideRoute):steering(delta,velocity,through);
         if(steer.length()<.1){coast();return false;}
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));

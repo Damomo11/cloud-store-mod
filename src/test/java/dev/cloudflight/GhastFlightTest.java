@@ -1,6 +1,7 @@
 package dev.cloudflight;
 
 import dev.cloudflight.building.GhastFlight;
+import dev.cloudflight.building.GhastBuilder;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
@@ -129,6 +130,50 @@ public final class GhastFlightTest {
             var forward=new Input(true,false,false,false,false,false,false);
             check(landingInput.invoke(controller,forward,false).equals(forward),"continuous printing was delayed by parking pulse control");
         }
+        // Compose the actual coordinator speed policy with the real riding controller and delayed input.
+        var speed=GhastBuilder.class.getDeclaredMethod("cruiseSpeed",double.class,double.class,int.class,boolean.class);speed.setAccessible(true);
+        double transfer=(double)speed.invoke(null,6.25,4.92,0,false);
+        check(transfer==.34,"a resumed empty transfer did not use the normal cruise limit");
+        check((double)speed.invoke(null,6.25,4.92,1,true)==0,"printing at the reach edge lost its backlog brake");
+        double dense=(double)speed.invoke(null,6.25,4.92,100,false);
+        check(dense>=.06&&dense<transfer,"dense local printing did not slow independently of transfer");
+        check((double)speed.invoke(null,6.25,5.8,100,false)<dense,"printing coverage ignored the actual vertical reach cost");
+        int longest=0;double widestTransfer=0;
+        for(float yaw:new float[]{141.9271f,0,37,-122.12f})for(int delay:new int[]{1,2,3}){
+            var controller=new GhastFlight();
+            var from=new Vec3(31.20222699372,.1370964876074,67.394989004155);
+            var pos=from;var velocity=new Vec3(-.04,0,-.05);var direction=from.multiply(1,0,1).normalize();
+            var queued=new java.util.ArrayDeque<Input>();for(int i=0;i<delay;i++)queued.addLast(Input.EMPTY);
+            int stableTicks=0,arrival=0,middleTicks=0;double middleSpeed=0,widest=0;
+            for(int tick=1;tick<=600;tick++){
+                var delta=Vec3.ZERO.subtract(pos);Input requested;
+                if(GhastFlight.settled(delta,velocity)){requested=Input.EMPTY;if(++stableTicks>=5){arrival=tick;break;}}
+                else{
+                    stableTicks=0;var steer=GhastFlight.routeSteering(pos,from,Vec3.ZERO,velocity,true);
+                    requested=steer.length()<.1?Input.EMPTY:(Input)landingInput.invoke(controller,
+                        GhastFlight.steeringInput(steer,yaw,false,false,velocity.horizontalDistance()>transfer),delta.lengthSqr()<.25);
+                }
+                var applied=queued.removeFirst();queued.addLast(requested);
+                velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
+                    .add(acceleration(applied,yaw).scale(.03348227/.0310907));
+                pos=pos.add(velocity);velocity=velocity.scale(.91);
+                var horizontal=pos.subtract(from).multiply(1,0,1);
+                double along=horizontal.dot(direction);widest=Math.max(widest,horizontal.subtract(direction.scale(along)).length());
+                if(pos.horizontalDistance()>20&&pos.horizontalDistance()<50){middleSpeed+=velocity.horizontalDistance();middleTicks++;}
+            }
+            check(arrival>0&&arrival<500,"captured74m native transfer still crawled or failed to park: yaw="+yaw+", delay="+delay+", ticks="+arrival);
+            check(widest<.75,"faster transfer escaped its additional swept clearance: "+widest+", yaw="+yaw+", delay="+delay);
+            check(middleTicks>0&&middleSpeed/middleTicks>(yaw==141.9271f?.22:.18),"long native transfer braked throughout its straight segment");
+            for(int tick=0;tick<30;tick++){
+                var applied=queued.removeFirst();queued.addLast(Input.EMPTY);
+                velocity=new Vec3(Math.abs(velocity.x)<.003?0:velocity.x,0,Math.abs(velocity.z)<.003?0:velocity.z)
+                    .add(acceleration(applied,yaw).scale(.03348227/.0310907));
+                pos=pos.add(velocity);velocity=velocity.scale(.91);
+            }
+            check(pos.length()<.25,"faster transfer failed the released-inertia arrival margin");
+            longest=Math.max(longest,arrival);widestTransfer=Math.max(widestTransfer,widest);
+        }
+        System.out.println("Passed captured74m native transfers with actual cruise policy: maxTicks="+longest+", maxCrossTrack="+widestTransfer+", delayed input1-3ticks");
         var stalled=GhastFlight.class.getDeclaredMethod("stalled",Vec3.class);stalled.setAccessible(true);
         var oscillating=new GhastFlight();boolean detected=false;
         for(int tick=0;tick<122;tick++){
