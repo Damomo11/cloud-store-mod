@@ -69,6 +69,7 @@ public final class GhastBuilder {
     private boolean continuous,resumeCruise;
     private Vec3 cruiseGoal;
     private double routeRadius;
+    private double repairReturnY=Double.NaN;
     private String afterSettle="";
     private int continuousFailures,localVisibleSince;
     private long warningAt;
@@ -813,7 +814,7 @@ public final class GhastBuilder {
         return MaterialCache.getInstance().getItems(target.getValue()).stream().anyMatch(part->!part.isEmpty() && loose.getOrDefault(part.getItem(),0L)>0);
     }
     private void beginRoute() {
-        repairTarget=null;repairSearch=null;
+        repairTarget=null;repairSearch=null;repairReturnY=Double.NaN;
         printer.layer(layer);
         var ghast=mount();
         double collisionTop=1;
@@ -854,6 +855,10 @@ public final class GhastBuilder {
         nextStop();
     }
     private void nextStop() {
+        if(!Double.isNaN(repairReturnY)){
+            workY=repairReturnY;repairReturnY=Double.NaN;
+            recordLocal("repair_height_restored",Map.of("layer",layer,"mountY",workY));
+        }
         if(!continuous)printer.pause();prune();
         if(current.isEmpty()){printer.pause();flight.coast();transition("choose","本层核对完成");return;}
         var loose=GhastInventory.counts(false);
@@ -939,8 +944,10 @@ public final class GhastBuilder {
         var points=repairSearch.result();var repaired=repairTarget;repairTarget=null;repairSearch=null;
         if(points.isEmpty()){
             deferPlacement(repaired,"未找到已加载且净空足够的补修通道");
-            transition("choose","暂缓不可达位置，继续核对其他目标");return true;
+            recordLocal("route_stop_unreachable",Map.of("position",repaired.toShortString(),"layer",layer,"stop",stop,"totalStops",route.size(),"remaining",current.size()));
+            nextStop();return true;
         }
+        if(Double.isNaN(repairReturnY))repairReturnY=workY;
         workY=points.getLast().y;flight.route(points);
         recordLocal("repair_route_planned",Map.of("position",repaired.toShortString(),"points",points.stream().map(Vec3::toString).toList()));
         status="沿已核实的外侧通道前往补修工位";

@@ -26,10 +26,12 @@ public final class GhastRepairRoute {
             double top=Math.max(from.y,building.maxY+.3);
             var above=new Vec3(from.x,top,from.z);
             if(from.add(eyeOffset).distanceTo(target)<=reach)add(List.of(from));
-            for(int dy=-4;dy<=1;dy++)for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++){
+            for(double dy:new double[]{-4,-3,-2,-1,0,1,1.5,2})for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++){
                 var stand=new Vec3(target.x+dx,target.y-.2+dy,target.z+dz);
                 if(stand.add(eyeOffset).distanceTo(target)>reach)continue;
                 add(List.of(stand));
+                // Rise locally before crossing a fence/wall; a diagonal sweep still intersects its side.
+                if(stand.y>from.y)add(List.of(new Vec3(from.x,stand.y,from.z),stand));
                 for(var exit:List.of(new Vec3(building.minX-2,stand.y,stand.z),new Vec3(building.maxX+2,stand.y,stand.z),
                         new Vec3(stand.x,stand.y,building.minZ-2),new Vec3(stand.x,stand.y,building.maxZ+2))){
                     add(List.of(above,new Vec3(exit.x,top,exit.z),exit,stand));

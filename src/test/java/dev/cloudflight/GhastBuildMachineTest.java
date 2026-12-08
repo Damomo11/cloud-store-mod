@@ -20,6 +20,13 @@ public final class GhastBuildMachineTest {
         check(m.prints(true,false)&&!m.prints(false,false),"continuous permission mismatch");
         for(var s:List.of(State.SETTLE,State.UNPACK,State.CRUISE,State.RECOVER_FLIGHT,State.ARM,State.FLY,State.CHOOSE,State.ARM,State.FLY,State.PRINT,State.PROJECTION,State.CHOOSE,State.VERIFY,State.COMPLETE))move(m,s,false);
         check(!m.prints(true,false)&&!m.canMove(State.PRINT,false),"completed project restarted without a fresh run");
+        var blockedStop=new GhastBuildMachine();
+        for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.FLY))move(blockedStop,state,false);
+        for(int i=0;i<4;i++)move(blockedStop,State.FLY,false);
+        check(!blockedStop.canMove(State.CRUISE,true)&&!blockedStop.canMove(State.CONFIRM,true),"skipping a blocked stop bypassed an unresolved order");
+        move(blockedStop,State.CRUISE,false);check(blockedStop.prints(true,false),"four blocked local stops prevented continuing the remaining route");
+        move(blockedStop,State.FLY,false);move(blockedStop,State.CONFIRM,false);
+        check(!blockedStop.prints(true,false),"last waypoint kept printing instead of waiting for server confirmation");
         for(var refillFrom:List.of(State.SETTLE,State.PRINT)) {
             var fullBag=new GhastBuildMachine();
             for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.CRUISE))move(fullBag,state,false);

@@ -48,6 +48,21 @@ public final class GhastRepairRouteTest {
         check(under.size()==4,"ceiling and floor trapped the repair despite a clear horizontal exit");
         var previousUnder=between;for(var point:under){check(enclosed.test(previousUnder,point),"lateral exit crossed a floor or ceiling");previousUnder=point;}
         check(under.getFirst().y==between.y&&under.getLast().add(eyes).distanceTo(below)<=5,"repair rose into a ceiling or ended outside actual reach");
+        var wallStart=new Vec3(0,1.3,0);var wallTarget=new Vec3(6.5,.5,0);
+        var wall=new AABB(1.5,0,-2,2.5,1.5,2);var loaded=new AABB(-4,0,-5,12,8,5);
+        java.util.function.BiPredicate<Vec3,Vec3> overWall=(a,b)->{
+            var swept=new AABB(a.x-.7,a.y,a.z-.7,a.x+.7,a.y+2.6,a.z+.7).expandTowards(b.subtract(a));
+            return loaded.contains(swept.getMinPosition())&&loaded.contains(swept.getMaxPosition())&&!swept.intersects(wall);
+        };
+        var local=finish(new GhastRepairRoute.Search(wallStart,wallTarget,eyes,new AABB(-10,0,-10,20,40,10),6.1),overWall,
+            stand->wall.clip(stand.add(eyes),wallTarget).isEmpty());
+        check(local.size()==2&&local.getFirst().x==wallStart.x&&local.getFirst().z==wallStart.z&&local.getFirst().y>1.5,"1.5-block wall still forced an exterior detour or rejected local clearance");
+        var previousLocal=wallStart;double localDistance=0;for(var point:local){check(overWall.test(previousLocal,point),"local obstacle hop intersected a wall or unloaded area");localDistance+=previousLocal.distanceTo(point);previousLocal=point;}
+        check(localDistance<8&&local.getLast().add(eyes).distanceTo(wallTarget)<=6.1,"last-block repair took the building-edge route or exceeded printing reach");
+        var flat=finish(new GhastRepairRoute.Search(wallStart,wallTarget,eyes,new AABB(-10,0,-10,20,40,10),6.1),(a,b)->true,stand->true);
+        check(flat.size()==1&&flat.getLast().y<=wallStart.y,"clear layered work was raised without an obstacle");
+        var sealed=new AABB(-4,0,-5,12,8,5);
+        check(finish(new GhastRepairRoute.Search(wallStart,wallTarget,eyes,sealed,6.1),(a,b)->false,stand->true).isEmpty(),"local hop bypassed collision rejection");
         System.out.println("Passed roof detour, swept rider/mount clearance, interaction reach, blocked view and sealed passage checks");
     }
 }
