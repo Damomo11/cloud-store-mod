@@ -2,6 +2,7 @@ package dev.cloudflight.building;
 
 import com.google.gson.*;
 import java.util.*;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 
 /** Persistent one-upper-layer retry ledger, independent of route and connection lifetimes. */
@@ -30,6 +31,14 @@ public final class GhastDeferredWork {
         return firstUnreached;
     }
     public void resolved(BlockPos pos){entries.remove(pos);}
+    /** Recheck only this unfinished upper-layer round's old, incorrectly ray-gated fast placements. */
+    public int reopenLegacySearchFailures(Predicate<Entry> eligible){
+        if(!retrying()||completedThrough==Integer.MIN_VALUE)return 0;int count=0;
+        for(var e:List.copyOf(entries.values()))if(e.state().equals("failed")&&e.pos().getY()==completedThrough-1
+                &&e.reason().equals("固定高度未找到可达且可交互的位置")&&eligible.test(e)){
+            entries.put(e.pos(),new Entry(e.pos(),e.wanted(),"重新核对旧版快速打印可达性误判","retrying"));count++;
+        }return count;
+    }
     public void defer(BlockPos pos,String wanted,String reason,boolean retry){
         var previous=entries.get(pos);
         if(previous!=null && previous.state().equals("failed"))return;

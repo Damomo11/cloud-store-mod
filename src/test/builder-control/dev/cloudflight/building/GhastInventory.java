@@ -1,0 +1,10 @@
+package dev.cloudflight.building;
+import java.util.*;
+import net.minecraft.world.item.Item;
+/** Physical inventory snapshots supplied by the isolated receipt simulator. */
+public final class GhastInventory {
+    public static Map<Item,Long> have=Map.of();
+    public static Map<Item,Long> counts(boolean boxes){return have;}
+    public boolean active(){return false;}
+    public String step(){return "";}
+}

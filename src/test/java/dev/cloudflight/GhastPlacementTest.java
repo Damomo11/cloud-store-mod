@@ -26,6 +26,8 @@ import org.objectweb.asm.*;
 /** Real vanilla placement and, under Fabric, transformed EMT guides; no client or window. */
 public final class GhastPlacementTest {
     private static final Map<BlockPos,BlockState> cells=new HashMap<>();
+    private static boolean chunksLoaded=true;
+    public static boolean loadedAt(BlockPos pos){return chunksLoaded;}
     private static final BlockPos target=new BlockPos(-78903,222,-37798);
     public static BlockState stateAt(BlockPos pos){return cells.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
     public static FluidState fluidAt(BlockPos pos){return stateAt(pos).getFluidState();}
@@ -49,6 +51,8 @@ public final class GhastPlacementTest {
             method.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest",entry.getValue()[0],signature,false);
             method.visitInsn(Opcodes.ARETURN);method.visitMaxs(1,2);method.visitEnd();
         }
+        var loaded=writer.visitMethod(Opcodes.ACC_PUBLIC,"hasChunkAt","(Lnet/minecraft/core/BlockPos;)Z",null,null);
+        loaded.visitCode();loaded.visitVarInsn(Opcodes.ALOAD,1);loaded.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","loadedAt","(Lnet/minecraft/core/BlockPos;)Z",false);loaded.visitInsn(Opcodes.IRETURN);loaded.visitMaxs(1,2);loaded.visitEnd();
         writer.visitEnd();return (ClientLevel)memory().allocateInstance(MethodHandles.lookup().defineClass(writer.toByteArray()));
     }
     private static final class Placement extends BlockPlaceContext {
@@ -152,6 +156,16 @@ public final class GhastPlacementTest {
                 check(GhastPlacement.stationary(state,Blocks.AIR.defaultBlockState(),true),"directional native fallback lost its stop: "+state);
             }
             if(transformed){
+                var air=me.aleksilassila.litematica.printer.config.Configs.Print.PLACE_IN_AIR;
+                boolean previousAir=air.getBooleanValue();
+                try{
+                    air.setBooleanValue(true);cells.clear();cells.put(target.above(),Blocks.STONE.defaultBlockState());
+                    var fast=action(world,Blocks.STONE.defaultBlockState());
+                    check(fast!=null&&!fast.requiresSupport()&&fast.getValidSide(world,target)!=null,"real EMT range placement was incorrectly treated as a mouse ray action");
+                    check(GhastPlacement.rangeOnly(true,false,Blocks.AIR.defaultBlockState()),"ordinary fast placement gained an invented visibility restriction");
+                    check(!GhastPlacement.rangeOnly(false,false,Blocks.AIR.defaultBlockState())&&!GhastPlacement.rangeOnly(true,true,Blocks.AIR.defaultBlockState())
+                        &&!GhastPlacement.rangeOnly(true,false,Blocks.STONE.defaultBlockState()),"native or existing-block repair lost its interaction validation");
+                }finally{air.setBooleanValue(previousAir);}
                 running.setBoolean(null,false);
                 var button=Blocks.OAK_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.WALL);
                 cells.clear();cells.put(target.relative(GhastPlacement.support(button)),Blocks.STONE.defaultBlockState());

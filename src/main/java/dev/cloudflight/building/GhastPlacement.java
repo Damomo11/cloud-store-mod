@@ -37,6 +37,10 @@ public final class GhastPlacement {
     public static boolean stationary(BlockState wanted,BlockState actual,boolean nativePlacement){
         return !actual.isAir() && !actual.canBeReplaced() || nativePlacement && !faceOnly(wanted);
     }
+    /** EMT's ordinary V3 air placement queues a ranged click, without a mouse-ray requirement. */
+    public static boolean rangeOnly(boolean continuous,boolean nativePlacement,BlockState actual){
+        return continuous&&!nativePlacement&&(actual.isAir()||actual.canBeReplaced());
+    }
     public static boolean rebuild(BlockState wanted,BlockState actual){
         return support(wanted)!=null && actual.is(wanted.getBlock())
             && (support(wanted)!=support(actual) || !faceOnly(wanted)

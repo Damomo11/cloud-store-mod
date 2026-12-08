@@ -17,6 +17,13 @@ public final class GhastDeferredRecoveryTest {
         check(book.beginRetry().equals(java.util.Set.of(upper)),"archived failure was scheduled again");book.resolved(upper);book.finishRetry();
         var saved=GhastDeferredWork.read(book.snapshot());check(saved.failures()==1&&saved.beginRetry().isEmpty(),"restart resurrected a failed position");
         saved.defer(new BlockPos(2,20,2),"torch","top",false);saved.finishTop();check(saved.failures()==2,"top cache was lost");
+        var legacy=new GhastDeferredWork();var active=new BlockPos(0,240,0);var oldGap=active.below();var rejected=active.east();var pending=active.south();
+        legacy.completed(241);legacy.defer(pending,"stone","pending",false);legacy.beginRetry();
+        for(var p:java.util.List.of(active,oldGap,rejected))legacy.defer(p,"stone","固定高度未找到可达且可交互的位置",true);
+        check(legacy.reopenLegacySearchFailures(e->!e.pos().equals(rejected))==1,"ray-gate migration reopened old lower rounds or native clicks");
+        check(legacy.failed(oldGap)&&legacy.failed(rejected)&&!legacy.failed(active)&&legacy.retrying(),"legacy recheck discarded genuine retained records");
+        legacy=GhastDeferredWork.read(legacy.snapshot());check(legacy.reopenLegacySearchFailures(e->!e.pos().equals(rejected))==0,"legacy search recheck repeated after restart");
+        check(legacy.failed(rejected)&&legacy.failed(oldGap),"migration revived a genuine native or old lower-layer failure");
         var wait=new BuildResumeWait();wait.begin(1000);check(!wait.poll(10999)&&wait.poll(11000)&&!wait.poll(11001),"world wait or polling backoff broken");
         check(!wait.expired(300999)&&wait.expired(301000),"bot wait is not bounded to five minutes");wait.cancel();check(!wait.poll(500000),"manual stop restarted waiting");
         wait.begin(600000);wait.finish();check(!wait.poll(700000),"one join restarted an already completed resume");

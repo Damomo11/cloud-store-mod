@@ -1,0 +1,178 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.*;
+import dev.cloudflight.building.GhastBuildMachine.State;
+import java.lang.reflect.*;
+import java.nio.file.*;
+import java.util.*;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.*;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.animal.happyghast.HappyGhast;
+import net.minecraft.world.entity.ai.attributes.*;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.*;
+import net.minecraft.world.phys.*;
+
+/** Actual coordinator methods and vanilla block reads; input, delivery and packet arrival are isolated. */
+public final class GhastBuilderControlTest {
+    static sun.misc.Unsafe memory;
+    static Minecraft client;
+    static HappyGhast mount;
+    static Map<BlockPos,BlockState> blocks;
+    static GhastBuildJournal journal;
+    static final UUID mountId=UUID.fromString("00000000-0000-0000-0000-000000000001");
+    static final GhastEquipment gear=new GhastEquipment(mountId,true,false,true,true,"fixture driver");
+    static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    static Field field(Class<?> type,String key)throws Exception{
+        for(Class<?> t=type;t!=null;t=t.getSuperclass())try{var f=t.getDeclaredField(key);f.setAccessible(true);return f;}catch(NoSuchFieldException ignored){}
+        throw new NoSuchFieldException(key);
+    }
+    static Object get(Object owner,String key)throws Exception{return field(owner.getClass(),key).get(owner);}
+    static void set(Object owner,String key,Object value)throws Exception{field(owner.getClass(),key).set(owner,value);}
+    static Object call(Object owner,String name,Object... args)throws Exception{
+        var method=Arrays.stream(owner.getClass().getDeclaredMethods()).filter(m->m.getName().equals(name)&&m.getParameterCount()==args.length).findFirst().orElseThrow();method.setAccessible(true);
+        try{return method.invoke(owner,args);}catch(InvocationTargetException e){if(e.getCause() instanceof Exception cause)throw cause;throw (Error)e.getCause();}
+    }
+    static State state(GhastBuilder run)throws Exception{return ((GhastBuildMachine)get(run,"machine")).state();}
+    @SuppressWarnings("unchecked")static Map<BlockPos,BlockState> current(GhastBuilder run)throws Exception{return (Map<BlockPos,BlockState>)get(run,"current");}
+    @SuppressWarnings("unchecked")static NavigableMap<Integer,Map<BlockPos,BlockState>> targets(GhastBuilder run)throws Exception{return (NavigableMap<Integer,Map<BlockPos,BlockState>>)get(run,"targets");}
+    @SuppressWarnings("unchecked")static Map<BlockPos,BlockState> echoes(GhastBuilder run)throws Exception{return (Map<BlockPos,BlockState>)get(run,"echoed");}
+    static GhastDeferredWork ledger(GhastBuilder run)throws Exception{return (GhastDeferredWork)get(run,"deferred");}
+    static void move(Vec3 foot)throws Exception{
+        set(mount,"position",foot);set(client.player,"position",foot.add(0,.8,0));
+        mount.setBoundingBox(new AABB(foot.x-.7,foot.y,foot.z-.7,foot.x+.7,foot.y+1.4,foot.z+.7));
+        client.player.setBoundingBox(new AABB(foot.x-.3,foot.y+.8,foot.z-.3,foot.x+.3,foot.y+2.6,foot.z+.3));
+    }
+    static GhastBuilder run(Map<BlockPos,BlockState> wanted,boolean retry,State phase)throws Exception{
+        var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);var run=constructor.newInstance();
+        var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());
+        var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
+        set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));
+        set(run,"journal",journal);set(run,"plan",plan);set(run,"printer",new GhastPrinter());set(run,"mountId",mountId);
+        int y=wanted.keySet().iterator().next().getY();set(run,"layer",retry?y+1:y);set(run,"workY",y+1.8+(retry?1:0));
+        set(run,"retryingLayer",retry);set(run,"layerStarted",!retry);set(run,"continuous",true);set(run,"routeRound",3);set(run,"totalTargets",(long)wanted.size());
+        set(run,"current",new LinkedHashMap<>(wanted));
+        @SuppressWarnings("unchecked")var work=(Map<BlockPos,GhastWorkMaterials.Requirement>)get(run,"workMaterials");
+        for(var e:wanted.entrySet()){
+            targets(run).computeIfAbsent(e.getKey().getY(),k->new LinkedHashMap<>()).put(e.getKey(),e.getValue());
+            work.put(e.getKey(),GhastWorkMaterials.observe(blocks.getOrDefault(e.getKey(),Blocks.AIR.defaultBlockState()),new Item[]{e.getValue().getBlock().asItem()}));
+        }
+        var machine=(GhastBuildMachine)get(run,"machine");
+        for(var s:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE))machine.move(s,false,"fixture start",java.time.Instant.now(),System.nanoTime());
+        if(phase!=State.CHOOSE){machine.move(State.ARM,false,"fixture arm",java.time.Instant.now(),System.nanoTime());if(phase!=State.ARM)machine.move(phase,false,"fixture phase",java.time.Instant.now(),System.nanoTime());}
+        return run;
+    }
+    static void acknowledged(GhastBuilder run,BlockPos p)throws Exception{var wanted=current(run).get(p);blocks.put(p,wanted);echoes(run).put(p,wanted);}
+    static void stock(Item... items){var map=new LinkedHashMap<Item,Long>();for(var item:items)map.put(item,64L);GhastInventory.have=map;}
+    static void boot()throws Exception{
+        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        var uf=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");uf.setAccessible(true);memory=(sun.misc.Unsafe)uf.get(null);
+        client=(Minecraft)memory.allocateInstance(Minecraft.class);field(Minecraft.class,"instance").set(null,client);
+        var world=GhastPlacementTest.class.getDeclaredMethod("world");world.setAccessible(true);client.level=(net.minecraft.client.multiplayer.ClientLevel)world.invoke(null);
+        blocks=(Map<BlockPos,BlockState>)field(GhastPlacementTest.class,"cells").get(null);
+        client.player=(LocalPlayer)memory.allocateInstance(LocalPlayer.class);client.player.input=new net.minecraft.client.player.ClientInput();set(client.player,"eyeHeight",1.62f);
+        var equipment=new EntityEquipment();set(client.player,"equipment",equipment);set(client.player,"inventory",new net.minecraft.world.entity.player.Inventory(client.player,equipment));
+        set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
+        mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
+        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON)){
+            var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());}catch(NoSuchMethodException older){}
+        }
+        journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
+        check(field(GhastBuilder.class,"instance").get(null)==null,"test installed a live controller");
+    }
+    public static void main(String[] args)throws Exception{
+        boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
+        // Every route exit must return through a legal state, regardless of how that route started.
+        for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){
+            blocks.clear();stock(Items.STONE);var r=run(Map.of(p,stone),false,from);set(r,"routeRound",round);call(r,"nextStop");
+            check(state(r)==State.CHOOSE&&current(r).size()==1&&ledger(r).entries().isEmpty(),"route exhaustion archived unattempted same-layer work from "+from);
+            check((boolean)get(r,"finishingLayer")== (round==3),"normal bulk passes did not lead to same-layer individual work");call(r,"choose");check(state(r)==State.ARM,"same-layer remainder could not return to work");
+        }
+        for(boolean predicted:new boolean[]{false,true}){
+            blocks.clear();if(predicted)blocks.put(p,stone);GhastInventory.have=Map.of();var r=run(Map.of(p,stone),true,State.FLY);call(r,"nextStop");
+            check(state(r)==(predicted?State.CONFIRM:State.CHOOSE)&&ledger(r).failures()==0&&get(r,"supply")==null,"retry material/echo exit lost work or replaced an order");
+        }
+        blocks.clear();stock(Items.STONE);var slab=p.east();
+        var refill=run(Map.of(p,stone,slab,Blocks.SANDSTONE_SLAB.defaultBlockState()),false,State.CRUISE);call(refill,"nextStop");
+        check(state(refill)==State.CHOOSE&&(boolean)get(refill,"routeRefill")&&ledger(refill).entries().isEmpty(),"one carried material hid another missing material");call(refill,"choose");
+        check(state(refill)==State.BACK&&current(refill).size()==2&&get(refill,"supply")==null,"same-layer refill bypassed the original back/receipt flow");
+
+        blocks.clear();stock(Items.STONE,Items.DARK_OAK_BUTTON);var button=p.north();
+        var buttonState=Blocks.DARK_OAK_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.WALL).setValue(BlockStateProperties.HORIZONTAL_FACING,Direction.NORTH);
+        var support=run(Map.of(p,stone,button,buttonState),false,State.CHOOSE);call(support,"choose");
+        check(state(support)==State.ARM&&current(support).containsKey(button)&&ledger(support).entries().isEmpty(),"same-layer button was postponed before its own wall was built");
+        acknowledged(support,p);call(support,"prune");call(support,"transition","choose","same-layer support arrived");call(support,"choose");
+        check(state(support)==State.ARM&&(boolean)call(support,"placeable",button,buttonState)&&ledger(support).entries().isEmpty(),"newly supported same-layer attachment was not retained for normal work");
+
+        for(boolean lateEcho:new boolean[]{false,true}){
+            blocks.clear();blocks.put(p,stone);stock(Items.STONE);var r=run(Map.of(p,stone),false,State.FLY);call(r,"nextStop");
+            for(int i=0;i<2;i++){set(r,"age",81);call(r,"confirm");call(r,"choose");check(state(r)==State.CONFIRM,"predicted block could start a replacement order");}
+            set(r,"age",81);
+            if(lateEcho){echoes(r).put(p,stone);call(r,"confirm");check(state(r)==State.CHOOSE&&current(r).isEmpty(),"late server echo could not resolve the original placement");}
+            else {try{call(r,"confirm");throw new AssertionError("lost echo waited forever");}catch(IllegalStateException expected){check(current(r).size()==1&&ledger(r).entries().isEmpty(),"confirmation timeout discarded physical work");}}
+        }
+        blocks.clear();stock(Items.STONE);var hud=run(Map.of(p,stone),true,State.FLY);call(hud,"publishProgress");
+        String text=get(hud,"progress").toString();check(text.contains("主施工 Y241")&&text.contains("补放 Y240")&&!text.contains("本层剩"),"HUD labelled a lower-layer retry as current-layer construction");
+        blocks.clear();var repaired=run(Map.of(p,stone,p.east(),stone),true,State.FLY);var book=ledger(repaired);book.completed(241);book.retryHeight(242.8);
+        book.defer(p.east(),stone.toString(),"active round",false);book.beginRetry();book.defer(p,stone.toString(),"固定高度未找到可达且可交互的位置",true);
+        targets(repaired).put(239,new LinkedHashMap<>(Map.of(p.below(),stone)));book.defer(p.below(),stone.toString(),"固定高度未找到可达且可交互的位置",true);
+        call(repaired,"reconcileDeferred");check(!book.failed(p)&&book.failed(p.below())&&book.retrying(),"real controller failed to recheck only its active round's old range-printer false negatives");
+
+        blocks.clear();blocks.put(p.above(),stone);stock(Items.STONE);move(new Vec3(-8,241.8,-8));
+        var ownLayer=run(Map.of(p,stone),false,State.ARM);set(ownLayer,"finishingLayer",true);call(ownLayer,"nextStop");
+        for(int i=0;i<102&&state(ownLayer)==State.FLY;i++)call(ownLayer,"prepareRepairRoute");
+        check(state(ownLayer)==State.CRUISE&&ledger(ownLayer).entries().isEmpty(),"a same-layer side approach was deferred until its upper layer blocked it");
+        move(new Vec3(-8,242.8,-8));var afterUpper=run(Map.of(p,stone),true,State.ARM);call(afterUpper,"nextStop");
+        for(int i=0;i<102&&state(afterUpper)==State.FLY;i++)call(afterUpper,"prepareRepairRoute");
+        check(state(afterUpper)==State.CRUISE&&current(afterUpper).size()==1&&ledger(afterUpper).entries().isEmpty(),"ordinary range-printer placement was rejected by an invented centre-ray restriction");
+        var nativeRetry=run(Map.of(p,stone),true,State.ARM);set(nativeRetry,"continuous",false);call(nativeRetry,"nextStop");
+        for(int i=0;i<102&&state(nativeRetry)==State.FLY;i++)call(nativeRetry,"prepareRepairRoute");
+        check(state(nativeRetry)==State.CHOOSE&&current(nativeRetry).isEmpty()&&ledger(nativeRetry).failed(p),"native click lost its real visibility check");
+
+        blocks.clear();stock(Items.STONE);var partial=run(Map.of(p,stone,p.east(),stone),false,State.FLY);set(partial,"finishingLayer",true);set(partial,"retryTarget",p);blocks.put(p,stone);
+        call(partial,"nextStop");check(state(partial)==State.CONFIRM,"predicted individual target was resent before acknowledgement");echoes(partial).put(p,stone);call(partial,"confirm");
+        check(state(partial)==State.CHOOSE&&current(partial).size()==1&&get(partial,"retryTarget")==null,"individual receipt waited for unrelated unfinished targets");
+
+        blocks.clear();stock(Items.STONE);var unloaded=run(Map.of(p,stone),false,State.ARM);set(unloaded,"finishingLayer",true);call(unloaded,"nextStop");
+        var loaded=field(GhastPlacementTest.class,"chunksLoaded");loaded.setBoolean(null,false);
+        try{
+            call(unloaded,"prepareRepairRoute");check(current(unloaded).size()==1&&ledger(unloaded).entries().isEmpty(),"unloaded chunk was archived as impossible work");
+            set(unloaded,"age",201);try{call(unloaded,"prepareRepairRoute");throw new AssertionError("unloaded target waited without a bound");}catch(IllegalStateException expected){check(current(unloaded).size()==1&&ledger(unloaded).entries().isEmpty(),"unloaded timeout discarded the target");}
+        }finally{loaded.setBoolean(null,true);}
+
+        // Replay the incident's 539 unattempted positions through actual coordinator stages.
+        blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));var batch=new LinkedHashMap<BlockPos,BlockState>();
+        for(int i=0;i<539;i++)batch.put(new BlockPos(i%23,240,i/23),stone);
+        var whole=run(batch,false,State.CRUISE);var upper=new BlockPos(0,241,0);targets(whole).put(241,new LinkedHashMap<>(Map.of(upper,stone)));
+        @SuppressWarnings("unchecked")var work=(Map<BlockPos,GhastWorkMaterials.Requirement>)get(whole,"workMaterials");work.put(upper,GhastWorkMaterials.observe(Blocks.AIR.defaultBlockState(),new Item[]{Items.STONE}));
+        call(whole,"nextStop");int placed=0,refills=0,steps=0;
+        while((int)get(whole,"layer")==240&&steps++<10000){
+            switch(state(whole)){
+                case CHOOSE->call(whole,"choose");
+                case ARM->call(whole,"beginRoute");
+                case FLY->call(whole,"prepareRepairRoute");
+                case CRUISE->{
+                    var flight=(GhastFlight)get(whole,"flight");check(!flight.points.isEmpty(),"individual normal work had no checked route");move(flight.points.getLast());
+                    var target=(BlockPos)get(whole,"retryTarget");check(target.getY()==240,"same-layer work silently changed its Y");
+                    var eye=client.player.getEyePosition();var aim=Vec3.atCenterOf(target);
+                    check(eye.distanceTo(aim)<=client.player.blockInteractionRange()-.4&&GhastPlacement.rangeOnly(true,false,client.level.getBlockState(target)),"simulated receipt violated the original fast-printer range contract");
+                    acknowledged(whole,target);placed++;
+                    GhastInventory.have=Map.of(Items.STONE,GhastInventory.have.get(Items.STONE)-1);call(whole,"cruise",gear);
+                }
+                case BACK->{call(whole,"transition","supply","isolated bot delivery");stock(Items.STONE);refills++;call(whole,"transition","arm","isolated original receipt reconciled");}
+                default->throw new AssertionError("unexpected stage in full-layer replay: "+state(whole));
+            }
+        }
+        check(placed==539&&refills==8&&(int)get(whole,"layer")==241&&state(whole)==State.ARM&&ledger(whole).entries().isEmpty(),"whole layer failed to finish before advancing after real material batches");
+        journal.flush();check(journal.failure().isEmpty(),journal.failure());
+        String events=Files.readString(journal.directory().resolve("events.jsonl"));check(!events.contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");
+        System.out.println("Passed actual coordinator replay: all route exits, same-layer support/refill, ranged versus native covered targets, unloaded targets, bounded/individual/later echoes, honest HUD and539 in-reach normal placements with8 refill cycles before Y241");
+    }
+}

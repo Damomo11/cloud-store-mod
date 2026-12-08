@@ -1,0 +1,71 @@
+package dev.cloudflight;
+
+import dev.cloudflight.building.GhastHorizontalRoute;
+import dev.cloudflight.building.GhastHorizontalRoute.Outcome;
+import java.util.function.*;
+import net.minecraft.world.phys.*;
+
+public final class GhastHorizontalRouteTest {
+    static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    static void run(GhastHorizontalRoute.Search search,BiPredicate<Vec3,Vec3> clear,Predicate<Vec3> view){
+        for(int i=0;i<102&&!search.done();i++)search.tick(clear,view);
+        check(search.done(),"horizontal search exceeded its bounded lifetime");
+    }
+    public static void main(String[] args)throws Exception{
+        // Captured eye/working height: a confirmed Y240 cube covers the missing Y239 centre.
+        var from=new Vec3(-78938.21870310638,241.76149313848967,-37853.64739851264);
+        var eyeOffset=new Vec3(-.58156175278,2.41999997615815,.12568571934);
+        var target=new Vec3(-78939.5,239.5,-37802.5);double reach=6.1;
+        double vertical=from.y+eyeOffset.y-target.y;
+        double horizontal=Math.sqrt(reach*reach-vertical*vertical);
+        var bounds=new AABB(-79050,210,-37880,-78890,350,-37720);
+        var cover=new AABB(-78940,240,-37803,-78939,241,-37802);
+        int[] clearCalls={0};
+        var covered=new GhastHorizontalRoute.Search(from,target.subtract(eyeOffset),bounds,horizontal);
+        run(covered,(a,b)->{clearCalls[0]++;return true;},p->{
+            var eye=p.add(eyeOffset);return eye.distanceToSqr(target)<=reach*reach&&cover.clip(eye,target).isEmpty();
+        });
+        check(covered.outcome()==Outcome.NO_VIEW&&covered.visited()==0,"covered lower block searched the whole building or claimed a travel-path failure");
+        check(covered.candidates()<250&&clearCalls[0]==0,"occluded interaction work repeated expensive travel collision queries");
+        var sameLayerFrom=new Vec3(from.x,240.8,from.z);
+        double normalVertical=sameLayerFrom.y+eyeOffset.y-target.y;
+        var sameLayer=new GhastHorizontalRoute.Search(sameLayerFrom,target.subtract(eyeOffset),bounds,Math.sqrt(reach*reach-normalVertical*normalVertical));
+        run(sameLayer,(a,b)->!new AABB(a.x-.95,a.y,a.z-.95,a.x+.95,a.y+1.4,a.z+.95).expandTowards(b.subtract(a)).intersects(cover),p->{
+            var eye=p.add(eyeOffset);return eye.distanceToSqr(target)<=reach*reach&&cover.clip(eye,target).isEmpty();
+        });
+        check(sameLayer.outcome()==Outcome.FOUND,"a lower gap reachable in its own layer was prematurely left until the upper layer occluded it");
+        var open=new GhastHorizontalRoute.Search(from,target.subtract(eyeOffset),bounds,horizontal);
+        run(open,(a,b)->true,p->p.add(eyeOffset).distanceToSqr(target)<=reach*reach);
+        check(open.outcome()==Outcome.FOUND&&open.visited()==0&&open.result().size()==1,"open-floor work unnecessarily searched a graph");
+        check(open.result().getFirst().y==from.y&&open.result().getFirst().add(eyeOffset).distanceTo(target)<=reach,"interaction stand changed height or ignored true3D reach");
+
+        // Arbitrary rider fractions must not make a two-block passage disappear from the grid.
+        for(double offset:new double[]{0,-79040}){
+            var start=new Vec3(offset+.218,12,.218);var end=new Vec3(offset+6,12,1);
+            var left=new AABB(offset+2,0,-10,offset+4,30,0);var right=new AABB(offset+2,0,2,offset+4,30,10);
+            BiPredicate<Vec3,Vec3> clear=(a,b)->{
+                var body=new AABB(a,b).inflate(.95,0,.95);return !body.intersects(left)&&!body.intersects(right);
+            };
+            var narrow=new GhastHorizontalRoute.Search(start,end,new AABB(offset-1,0,-2,offset+8,30,4),1);
+            run(narrow,clear,p->p.x>offset+5.1&&p.distanceTo(end)<.9);
+            check(narrow.outcome()==Outcome.FOUND,"fractional-origin grid lost a real two-block passage");var previous=start;
+            for(var point:narrow.result()){check(point.y==12&&clear.test(previous,point),"world-grid connection or compacted route clipped a passage");previous=point;}
+        }
+        var wall=new AABB(2,0,-5,3,30,5);
+        var separated=new GhastHorizontalRoute.Search(new Vec3(0,12,0),new Vec3(6,12,0),new AABB(-1,0,-3,8,30,3),1);
+        run(separated,(a,b)->!new AABB(a,b).inflate(.3,0,.3).intersects(wall),p->p.x>5);
+        check(separated.outcome()==Outcome.NO_PATH,"proved disconnected component was confused with a search timeout");
+        var cramped=new GhastHorizontalRoute.Search(Vec3.ZERO,new Vec3(6,0,0),new AABB(-1,-1,-2,8,2,2),1);
+        run(cramped,(a,b)->false,p->p.x>5);
+        check(cramped.outcome()==Outcome.NO_CLEAR_STAND&&cramped.visited()==0,"visible but occupied stands triggered a whole-map search");
+        var timed=new GhastHorizontalRoute.Search(Vec3.ZERO,new Vec3(6,0,0),new AABB(-1,-1,-2,8,2,2),1);
+        var ticks=timed.getClass().getDeclaredField("ticks");ticks.setAccessible(true);ticks.setInt(timed,100);
+        timed.tick((a,b)->true,p->true);
+        check(timed.outcome()==Outcome.TIME_LIMIT&&timed.result().isEmpty(),"budget exhaustion was falsely reported as proven unreachable");
+        boolean[] visibleNow={true};
+        var changing=new GhastHorizontalRoute.Search(Vec3.ZERO,new Vec3(6,0,0),new AABB(-1,-1,-2,8,2,2),1);
+        run(changing,(a,b)->{if(a.equals(b)&&a.x>5)visibleNow[0]=false;return true;},p->p.x>5&&visibleNow[0]);
+        check(changing.outcome()==Outcome.SCENE_CHANGED&&changing.result().isEmpty(),"changed world returned a stale interaction stand or permanent unreachable verdict");
+        System.out.println("Passed captured covered-block rejection without graph expansion, true3D direct stands, negative/fractional narrow passages, collision-safe compaction and honest failure outcomes");
+    }
+}

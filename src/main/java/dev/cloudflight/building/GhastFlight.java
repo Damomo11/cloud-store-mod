@@ -22,6 +22,8 @@ public final class GhastFlight {
     private double clearanceY=Double.NaN;
     private Input lastCommand;
     private boolean fixedCamera;
+    private boolean pathLoaded=true;
+    public boolean pathLoaded(){return pathLoaded;}
     public void fixedCamera(boolean value){fixedCamera=value;}
     public void release() {
         command(Input.EMPTY,true);
@@ -68,8 +70,9 @@ public final class GhastFlight {
         // A supporting floor must not become an obstruction merely through vertical inflation.
         var body=mount.getBoundingBox().move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
         var rider=riderSpace(mount).move(shift).expandTowards(delta).inflate(stationary?0:.25,0,stationary?0:.25);
-        return mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(body.minX,body.minY,body.minZ),net.minecraft.core.BlockPos.containing(body.maxX,body.maxY,body.maxZ))
-            && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
+        var area=body.minmax(rider);
+        pathLoaded=mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(area.minX,area.minY,area.minZ),net.minecraft.core.BlockPos.containing(area.maxX,area.maxY,area.maxZ));
+        return pathLoaded && mc.level.noCollision(mount,body) && mc.level.noCollision(mc.player,rider);
     }
     public boolean move(HappyGhast mount) {
         return move(mount,false,Double.POSITIVE_INFINITY);
