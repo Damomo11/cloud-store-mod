@@ -71,6 +71,17 @@ public final class GhastSupply {
     public boolean delivery(){return delivery;}
     public String stage(){return stage;}
     public String step(){return stage+(System.currentTimeMillis()<retryUntil?"|retry":stage.equals("receive")?"|"+(receivedAt!=0?"close":taskPhase):"");}
+    public String activity(){return switch(stage){
+        case "craft","craftStock" -> "craft";
+        case "craftReconcile","uncertain" -> "reconcile";
+        case "receive" -> "delivery";
+        case "checkTasks" -> "queue";
+        default -> "supply";
+    };}
+    public String activityProgress(){
+        return new Gson().toJson(List.of(stage,craftItem,craftRequestId,cloud.constructionTaskProgress(),
+            taskPhase,receivedCount,deliveryKind.name(),hasServerReceipt,craftBefore));
+    }
     public String status() {
         long delay=retryUntil-System.currentTimeMillis();
         if(delay>0)return "上次请求失败 · "+Math.ceilDiv(delay,1000)+" 秒后"+(submitted?"核对原单":"重试查询")+" · "+retryReason;

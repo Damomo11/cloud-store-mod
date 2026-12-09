@@ -332,6 +332,9 @@ public final class BuildView implements HubView {
         projection=button("载入投影",dx+dw-moreW-4-projW,headerY,projW,HubButton.Variant.SECONDARY,()->{try{BuildProjects.toggleProjection(selectedId);refreshState();}catch(Exception e){failure(e);}});
         button("更多 ▾",dx+dw-moreW,headerY,moreW,HubButton.Variant.GHOST,()->openProjectMenu(selected)).tooltip("工程详情日志、搁置或删除建筑");
 
+        var type=button(selected.type().label,dx,headerY,Math.min(100,dw-projW-moreW-12),HubButton.Variant.SECONDARY,()->shell.openModal(new BuildTypeModal(selected.id())));
+        type.tooltip("建筑类型 · 点击查看或切换普通建筑与立体地图画");
+
         // 3 clear workflow tabs with live count badges
         int tabY=headerY+25,tabW=(dw-8)/3;
         String[] tabNames={"概览","条件","材料"};
@@ -593,13 +596,8 @@ public final class BuildView implements HubView {
         var p=BuildProjects.selected();
         if(p==null){renderEmptyGuide(g,font);return;}
 
-        // Header: project title + state badge
-        int rightReserved=(dw<320?58:66)+52+14;
-        var st=p.buildingState();
-        int titleMax=Math.max(40,dw-rightReserved-54);
-        String clipped=HubTheme.clip(font,p.name(),titleMax);
-        g.text(font,clipped,dx,headerY+6,HubTheme.TEXT);
-        HubTheme.badge(g,font,p.stateLabel(),dx+font.width(clipped)+8,headerY+3,stateBg(st),stateColor(st),stateColor(st));
+        int typeWidth=Math.min(100,dw-(dw<320?58:66)-52-12);
+        if(dw-typeWidth-(dw<320?58:66)-52>92)HubTheme.badge(g,font,p.stateLabel(),dx+typeWidth+6,headerY+3,stateBg(p.buildingState()),stateColor(p.buildingState()),stateColor(p.buildingState()));
 
         // Contextual task/pending alert banner
         if(hasBanner){

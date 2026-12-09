@@ -31,6 +31,16 @@ public final class WarehouseReceiptTest {
         var cloud=new HubWarehouse(new FlightClient(),Files.createTempDirectory("warehouse-receipt-fixture-"));
         set(cloud,"scope","a".repeat(24)+"/fixtureplayer");set(cloud,"self","FixturePlayer");
         set(cloud,"connection",mc.connection);set(cloud,"loggedIn",true);set(cloud,"api",new HubCloudApi("https://localhost"));
+        task(cloud,"OtherPlayer","craft","OtherBot");
+        check(cloud.constructionTaskProgress().isEmpty(),"other players' tasks cannot suppress this building's stall alert");
+        task(cloud,"FixturePlayer","craft","NanKinz1");
+        var active=((JsonObject)get(cloud,"me")).getAsJsonObject("active");
+        active.addProperty("phase","crafting");active.addProperty("batchIndex",1);active.addProperty("message","合成中，剩余90秒");
+        String before=cloud.constructionTaskProgress();
+        active.addProperty("message","合成中，剩余30秒");active.addProperty("updatedAt",123456);
+        check(before.equals(cloud.constructionTaskProgress()),"poll clocks and countdown text must not become construction progress");
+        active.addProperty("batchIndex",2);
+        check(!before.equals(cloud.constructionTaskProgress()),"a new confirmed task batch advances the construction activity");
         set(cloud,"craftPending","minecraft:stone ×64");
         String failure="[NanKinz1 ➥ FixturePlayer] 操作失败：crafting table window did not open";
         for(String[] row:new String[][]{{"OtherPlayer","craft","NanKinz1"},{"FixturePlayer","withdraw","NanKinz1"},{"FixturePlayer","craft","Bot.*"}}) {

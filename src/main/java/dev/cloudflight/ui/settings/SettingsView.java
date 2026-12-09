@@ -26,6 +26,7 @@ import net.minecraft.client.input.KeyEvent;
 public final class SettingsView implements HubView {
     private final FlightClient app;
     private final HubSessionState state;
+    private final BuildSettings building;
     private HubShellScreen shell;
 
     // Flight draft fields
@@ -46,6 +47,7 @@ public final class SettingsView implements HubView {
     public SettingsView(FlightClient app, HubSessionState state) {
         this.app = app;
         this.state = state;
+        building=new BuildSettings(app);
         loadFlightFromOptions();
     }
 
@@ -79,9 +81,10 @@ public final class SettingsView implements HubView {
 
         // Top 4 sub-tabs
         int sx = cx;
-        int tabW = Math.min(78,(cw-12)/4);
+        int tabW = Math.min(78,(cw-16)/5);
         sx += subTab("飞行参数", HubSessionState.SettingsSubTab.FLIGHT, sx, cy, tabW, false) + 4;
         sx += subTab("云仓连接", HubSessionState.SettingsSubTab.CLOUD, sx, cy, tabW, false) + 4;
+        sx += subTab("自动建造", HubSessionState.SettingsSubTab.BUILDING, sx, cy, tabW, false) + 4;
         sx += subTab("快捷键总览", HubSessionState.SettingsSubTab.KEYS, sx, cy, tabW, false) + 4;
         subTab("版本与更新", HubSessionState.SettingsSubTab.UPDATES, sx, cy, cw-(sx-cx), app.updater().hasUpdate());
 
@@ -90,6 +93,7 @@ public final class SettingsView implements HubView {
         switch (state.settingsTab) {
             case FLIGHT -> initFlight(cx, bodyY, cw, bodyH);
             case CLOUD -> initCloud(cx, bodyY, cw, bodyH);
+            case BUILDING -> building.init(shell,cx,bodyY,cw,bodyH);
             case KEYS -> initKeys(cx, bodyY, cw, bodyH);
             case UPDATES -> initUpdates(cx, bodyY, cw, bodyH);
         }
@@ -287,6 +291,7 @@ public final class SettingsView implements HubView {
     @Override
     public void tick() {
         if (state.settingsTab == HubSessionState.SettingsSubTab.UPDATES) updateVersionButtons();
+        if (state.settingsTab == HubSessionState.SettingsSubTab.BUILDING) building.tick();
     }
 
     @Override
@@ -301,6 +306,7 @@ public final class SettingsView implements HubView {
         switch (state.settingsTab) {
             case FLIGHT -> renderFlight(g, font, cx, cy, cw, ch);
             case CLOUD -> renderCloud(g, font, cx, cy, cw, ch);
+            case BUILDING -> building.render(g,cx,cy,cw,ch);
             case KEYS -> renderKeys(g, font, cx, cy, cw, ch);
             case UPDATES -> renderUpdates(g, font, cx, cy, cw, ch);
         }

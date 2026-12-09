@@ -32,14 +32,11 @@ public final class BuildInfoModal implements ModalDialog {
             try{shell.setClipboard(mode==Mode.LOG?new GsonBuilder().setPrettyPrinting().create().toJson(BuildProjects.recent(id)):BuildProjects.diagnostics());shell.showMessage("已复制当前建筑的排查信息",false);}catch(Exception e){error=FlightClient.message(e);}
         });
         if(mode==Mode.LOG)shell.button(errorsOnly?"仅异常：开":"仅异常：关",x+100,y+30,76,20,HubButton.Variant.GHOST,()->{errorsOnly=!errorsOnly;page=0;shell.rebuildPreservingFocus();});
-        else if(mode==Mode.DETAILS)shell.button("断线续建："+(BuildAutoResume.enabled(id)?"开":"关"),x+100,y+30,Math.max(48,Math.min(140,w-192)),20,HubButton.Variant.SECONDARY,()->{try{BuildAutoResume.toggle(id);shell.rebuildPreservingFocus();}catch(Exception e){error=FlightClient.message(e);}}).tooltip("开启后，重新进服等待云仓和机器人就绪，核对原单后恢复本工程；最长等待5分钟。主动暂停会取消本轮续建。");
+        else if(mode==Mode.DETAILS)shell.button("自动建造设置",x+100,y+30,100,20,HubButton.Variant.SECONDARY,()->{
+            shell.state().settingsTab=dev.cloudflight.ui.shell.HubSessionState.SettingsSubTab.BUILDING;
+            shell.closeModal();shell.openTab(dev.cloudflight.ui.shell.NavTab.SETTINGS);
+        });
         else shell.button("查看材料",x+100,y+30,76,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildMaterialsModal(id)));
-        var project=BuildProjects.data().get(id);
-        if(mode==Mode.DETAILS && project!=null && w>=350){
-            var type=shell.button(project.type().label,x+Math.min(246,(w+90)/2),y+30,76,20,HubButton.Variant.SECONDARY,()->{
-                try{BuildProjects.setType(id,project.type()==BuildProjectData.Type.BUILDING?BuildProjectData.Type.MAP_ART:BuildProjectData.Type.BUILDING);shell.rebuildPreservingFocus();}catch(Exception e){error=FlightClient.message(e);}
-            });type.tooltip("切换工程建筑类型");type.active=project.journals().isEmpty()&&!project.unresolvedOrder()&&!project.placement().has("localMapFile");
-        }
         shell.button("日志目录",x+w-82,y+30,72,20,HubButton.Variant.GHOST,()->{try{BuildProjects.openLogDirectory();}catch(Exception e){error=FlightClient.message(e);}});
         shell.button(mode==Mode.CHECK&&BuildProjects.checking()!=null&&!BuildProjects.checking().done()?"取消检测":mode==Mode.CHECK?"重新检测":"导出日志包",x+10,y+h-28,88,20,HubButton.Variant.SECONDARY,()->{
             try{if(mode==Mode.CHECK){if(BuildProjects.checking()!=null&&!BuildProjects.checking().done())BuildProjects.cancelCheck();else BuildProjects.beginCheck();shell.rebuildPreservingFocus();}else BuildProjects.exportSelected();error="";page=0;}catch(Exception e){error=FlightClient.message(e);}

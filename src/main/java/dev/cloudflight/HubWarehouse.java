@@ -180,6 +180,18 @@ public final class HubWarehouse {
         return me.has("active") && me.get("active").isJsonObject()
             ? HubCloudApi.text(me.getAsJsonObject("active"), "message", "机器人任务进行中") : "";
     }
+    /** Stable business progress only; polling times and retry countdowns are not progress. */
+    public String constructionTaskProgress() {
+        if(!ownActiveTask())return "";
+        var active=me.getAsJsonObject("active");var progress=new JsonObject();
+        for(String key:List.of("type","phase","batchIndex","operationId","stepIndex","nextTrigger"))
+            if(active.has(key)&&active.get(key).isJsonPrimitive())progress.add(key,active.get(key));
+        if(active.has("progress")&&active.get("progress").isJsonObject()) {
+            var detail=active.getAsJsonObject("progress");
+            for(String key:List.of("stepIndex","nextTrigger"))if(detail.has(key)&&detail.get(key).isJsonPrimitive())progress.add(key,detail.get(key));
+        }
+        return progress.toString();
+    }
     public List<Item> items() { return items; }
     public Item itemByKey(String key) {
         if(key.startsWith("item:")) {

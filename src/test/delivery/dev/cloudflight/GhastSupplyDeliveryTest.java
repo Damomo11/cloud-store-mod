@@ -124,6 +124,12 @@ public final class GhastSupplyDeliveryTest {
         check(legacy.ready(),"older pending boxed order could no longer reconcile after the upgrade");
         GhastInventory.boxed=Map.of();
         GhastInventory.empty=36;GhastInventory.room=Map.of();GhastInventory.have=Map.of();
-        System.out.println("Passed actual GhastSupply receipt, direct net quotes/submission, physical loose pickup, legacy recovery, merged rows and bounded stack capacity");
+        var activity=start();set(activity,"stage","craft");set(activity,"craftItem","minecraft:stone");
+        check(activity.activity().equals("craft"),"remote query hid crafting behind generic waiting");
+        String unchanged=activity.activityProgress();set(activity,"retryUntil",System.currentTimeMillis()+90000);
+        check(activity.activityProgress().equals(unchanged),"a retry countdown disguised stalled crafting as new progress");
+        set(activity,"stage","receive");set(activity,"receivedCount",32L);
+        check(activity.activity().equals("delivery")&&!activity.activityProgress().equals(unchanged),"real received materials did not advance remote activity");
+        System.out.println("Passed actual GhastSupply receipt, direct net quotes/submission, physical loose pickup, legacy recovery, merged rows, bounded stack capacity and crafting/delivery activity");
     }
 }

@@ -352,6 +352,38 @@ public final class GhastBuilder {
             && !run.inventory.active() && run.plan.current() && run.mountId.equals(equipment.mount())
             && (equipment.driver() || equipment.onBack());
     }
+    public static String remoteState(){var run=instance;return run==null?"":System.identityHashCode(run)+"|"+running+"|"+BuildAutoResume.waiting();}
+    /** Read on the client thread. Only confirmed world outcomes contribute to block progress. */
+    public static com.google.gson.JsonObject remoteStatus(){
+        var result=new com.google.gson.JsonObject();var run=instance;if(run==null)return result;
+        var project=BuildProjects.running();if(project==null)return result;
+        long remaining=0;for(var row:run.targets.values())remaining+=row.size();
+        long total=run.totalTargets,retained=run.deferred.failures();
+        if(run.mapArt()&&run.plan.map.progress!=null){total=run.plan.map.total();remaining=run.plan.map.remaining();retained=run.plan.map.progress.retained();}
+        if(!run.plan.done()||total==0){total=Math.max(total,project.confirmed()+project.remaining());remaining=project.remaining();}
+        boolean recovering=BuildAutoResume.waiting();
+        result.addProperty("projectId",project.id());result.addProperty("phase",run.phase());result.addProperty("active",running||recovering);
+        result.addProperty("status",recovering?BuildAutoResume.status():run.status);result.addProperty("runId",run.journal.directory().getFileName().toString());
+        result.addProperty("total",total);result.addProperty("remaining",Math.min(total,Math.max(remaining,retained)));result.addProperty("retained",retained);
+        result.addProperty("layer",run.layer);
+        String activity="build",work="";
+        if(recovering)activity="recover";
+        else if(run.supply!=null&&(run.phase().equals("supply")||run.phase().equals("preflight"))){activity=run.supply.activity();work=run.supply.activityProgress();}
+        else if(Set.of("scan","projection","verify").contains(run.phase())){activity="scan";work=run.plan.activityProgress();}
+        else if(Set.of("fly","cruise","strip","back","arm","settle","recover_flight").contains(run.phase())){
+            activity="travel";
+            // Whole blocks ignore normal hovering jitter. Route position advances during long transfers.
+            var mount=run.observedMount;
+            work=run.layer+"|"+run.stop+"|"+(mount==null?"":net.minecraft.core.BlockPos.containing(mount.position()));
+        }
+        else if(run.inventory.active()){activity="inventory";work=run.inventory.step();}
+        result.addProperty("activity",activity);
+        try{result.addProperty("activityProgress",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(work.getBytes(java.nio.charset.StandardCharsets.UTF_8))));}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+        var stop=BuildProjects.data().interruption(project.id());
+        result.addProperty("majorFailure",!running&&!BuildAutoResume.noticeSuppressed(project.id())&&run.phase().equals("paused")&&stop!=null&&!Set.of("玩家按下停止","玩家按 Esc 退出自动搭建","已结束本次任务","玩家打开界面，施工交还手动操作").contains(stop.reason()));
+        return result;
+    }
     public static boolean stripActive(){return running&&instance!=null&&instance.mapArt();}
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
     public static boolean stationaryPrinting(){return running && instance!=null && instance.phase().equals("print");}

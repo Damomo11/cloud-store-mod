@@ -13,25 +13,33 @@ public final class BuildAutoResume {
     private static boolean requested;
     private static int generation,localRetries;
     private static String retryProject="";
+    private static String cancelledProject="";
     private static long retryProgress=-1;
     private BuildAutoResume(){}
-    public static boolean enabled(String id){return HubCloudApi.flag(BuildProjects.data().continuation(id),"enabled");}
+    public static boolean enabled(String id){var p=BuildProjects.data().get(id);return p!=null&&BuildProjects.data().autoResume(p.scope());}
     public static String status(){return status;}
     public static boolean waiting(){return !projectId.isEmpty()&&wait.active()&&!GhastBuilder.active();}
+    public static boolean noticeSuppressed(String id){return id.equals(cancelledProject)||id.equals(projectId)&&waiting();}
     public static boolean cancelWaiting(){
         if(!waiting())return false;
+        cancelledProject=projectId;
         try{disarm(projectId);}catch(Exception e){GhastBuilder.report("保存续建取消失败 · "+FlightClient.message(e));}
         wait.cancel();status="自动续建等待已取消";return true;
     }
+    public static void configure(String scope,boolean enabled)throws Exception{
+        BuildProjects.data().autoResume(scope,enabled);
+        if(!enabled&&waiting())cancelledProject=projectId;
+        if(!enabled){for(var p:BuildProjects.data().list(scope))disarm(p.id());}
+        else if(GhastBuilder.active())started();
+    }
     public static void toggle(String id)throws Exception{
-        var value=BuildProjects.data().continuation(id);boolean enabled=!enabled(id);
-        value.addProperty("enabled",enabled);if(!enabled)value.addProperty("armed",false);
-        BuildProjects.data().continuation(id,value);
-        if(!enabled&&id.equals(projectId)){wait.cancel();status="自动续建已关闭";}
-        if(enabled&&GhastBuilder.active()&&BuildProjects.running()!=null&&BuildProjects.running().id().equals(id))started();
+        var project=Objects.requireNonNull(BuildProjects.data().get(id),"建筑不存在");
+        configure(project.scope(),!enabled(id));
     }
     public static void started(){
-        var p=BuildProjects.running();if(p==null||!enabled(p.id()))return;
+        var p=BuildProjects.running();if(p==null)return;
+        if(cancelledProject.equals(p.id()))cancelledProject="";
+        if(!enabled(p.id()))return;
         try{var value=BuildProjects.data().continuation(p.id());value.addProperty("armed",true);value.addProperty("owner",FlightClient.instance().warehouse().owner());BuildProjects.data().continuation(p.id(),value);}
         catch(Exception e){throw new IllegalStateException("无法保存自动续建意图",e);}
     }

@@ -2,6 +2,7 @@ package dev.cloudflight.building;
 import java.util.*;import com.google.gson.*;import java.nio.file.*;
 public final class BuildProjects {
  public static BuildProjectData store;public static String selected="";public static BuildStartCheck job;public static int starts,checks,refreshes,deletes;public static boolean current,checkFails,loaded,reusable;public static List<String> blocked=List.of();public static List<BuildMaterialPlan.Material> materials=List.of();
+ public static String scope(){return store.get(selected).scope();}
  public static String suggestedMapOrigin(){return "0, 64, 0";}
  public static void setType(String id,BuildProjectData.Type type)throws Exception{store.type(id,type);}
  public static BuildProjectData.Project createMap(String name,Path file,int x,int y,int z,String rotation,String mirror)throws Exception{var p=create(name,null);store.type(p.id(),BuildProjectData.Type.MAP_ART);return store.get(p.id());}

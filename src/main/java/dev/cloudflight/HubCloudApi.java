@@ -2,6 +2,7 @@ package dev.cloudflight;
 
 import com.google.gson.*;
 import java.io.*;
+import java.util.Set;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -63,6 +64,10 @@ public final class HubCloudApi {
                 return request("/api/action/withdraw/plan", body);
             throw error;
         }
+    }
+    JsonObject construction(String route,JsonObject body)throws IOException,InterruptedException{
+        if(!Set.of("preferences","binding","unbind","heartbeat","bot").contains(route))throw new IllegalArgumentException("建造通知接口无效");
+        return exchange(URI.create("https://101.42.109.219/tsl-hub/bridge/construction/"+route),body,false);
     }
     JsonObject remindRestock(JsonObject body) throws IOException, InterruptedException {
         return exchange(restockEndpoint, body, false);

@@ -41,6 +41,7 @@ public final class FlightClient implements ClientModInitializer {
     private HubWarehouse warehouse;
     private HubUpdater updater;
     private HubBuildRecords records;
+    private HubConstruction construction;
     public record EquipmentStatus(int tridentRemaining, int tridentMax, int elytraRemaining, int elytraMax) {}
 
     private final TeleportRequests teleports = new TeleportRequests();
@@ -62,6 +63,7 @@ public final class FlightClient implements ClientModInitializer {
         warehouse = new HubWarehouse(this, directory);
         updater = new HubUpdater(this, directory);
         records = new HubBuildRecords(this,directory);
+        construction = new HubConstruction(this);
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flight_console", "controls"));
         openKey = new KeyMapping("key.flight_console.open", MinecraftCompat.keyboard(), InputConstants.KEY_V, category);
         stopKey = new KeyMapping("key.flight_console.stop", MinecraftCompat.keyboard(), InputConstants.KEY_F8, category);
@@ -111,6 +113,7 @@ public final class FlightClient implements ClientModInitializer {
         }
         warehouse.tick();
         records.tick();
+        construction.tick();
         updater.tick();
     }
 
@@ -119,6 +122,7 @@ public final class FlightClient implements ClientModInitializer {
     public HubWarehouse warehouse() { return warehouse; }
     public HubUpdater updater() { return updater; }
     public HubBuildRecords records(){return records;}
+    public HubConstruction construction(){return construction;}
     public KeyMapping openKey() { return openKey; }
     public KeyMapping comeKey() {return comeKey;}
     public KeyMapping travelKey() {return travelKey;}

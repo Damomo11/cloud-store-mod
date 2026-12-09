@@ -5,7 +5,7 @@ public final class HubWarehouse {
     public boolean busyFlag,active;public int requests,posts,mutations;public JsonObject offlineInventory,offlineQuote,lastBody;public boolean quoteShortage,directMode;public String trackedStatus="";public long delivered;public final List<String> submittedIds=new ArrayList<>();
     public String owner(){return "owner-a";}public String defaultOwner(){return owner();}public String selfName(){return "Fixture";}public String effectiveBot(){return "XMCBot01";}
     public boolean loggedIn(){return true;}public boolean busy(){return busyFlag;}public void watch(boolean value){}
-    public String status(){return "fixture";}public String activeTaskMessage(){return "";}public String craftPending(){return "";}public long craftReceiptSequence(){return 0;}
+    public String status(){return "fixture";}public String activeTaskMessage(){return "";}public String constructionTaskProgress(){return "";}public String craftPending(){return "";}public long craftReceiptSequence(){return 0;}
     public HubCraftReply.Notice lastCraftNotice(){return new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");}
     public void craft(String item,long amount){throw new AssertionError("No crafting in a receipt test");}public void endCraftWait(){}
     public Item itemByKey(String key){return null;}

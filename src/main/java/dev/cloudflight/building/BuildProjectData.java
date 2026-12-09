@@ -47,7 +47,7 @@ public final class BuildProjectData {
         int version=1;
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
-        Map<String,Boolean> directPlacement=new LinkedHashMap<>();
+        Map<String,Boolean> directPlacement=new LinkedHashMap<>(),autoResume=new LinkedHashMap<>();
         Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
         Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
         Map<String,List<String>> materials=new LinkedHashMap<>();
@@ -84,12 +84,23 @@ public final class BuildProjectData {
             for(var map:List.of(loaded.metrics,loaded.checks,loaded.actions,loaded.materials))if(map.size()>256 || !loaded.projects.keySet().containsAll(map.keySet()) || map.values().stream().anyMatch(Objects::isNull))throw new IOException("建筑附加记录无效");
             if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
+            if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
+            if(loaded.autoResume.size()>256 || loaded.autoResume.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))throw new IOException("自动续建设置无效");
             state=loaded;
             // A saved worker phase describes the last run, never an automatically resumed controller.
             state.projects.replaceAll((id,p)->p.buildingState()==BuildingState.BUILDING?p.withPhase("paused","上次施工已中断 · "+p.status(),p.updatedAt()):p);
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
     }
     public String warning(){return warning;}
+    public boolean autoResume(String scope){
+        var setting=state.autoResume.get(scope);
+        return setting!=null?setting:list(scope).stream().anyMatch(p->dev.cloudflight.HubCloudApi.flag(continuation(p.id()),"enabled"));
+    }
+    public void autoResume(String scope,boolean enabled)throws IOException{
+        if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("账户配置无效");
+        var old=state.autoResume.put(scope,enabled);
+        try{save();}catch(IOException e){if(old==null)state.autoResume.remove(scope);else state.autoResume.put(scope,old);throw e;}
+    }
     public boolean directPlacement(String scope){return Boolean.TRUE.equals(state.directPlacement.get(scope));}
     public void directPlacement(String scope,boolean enabled)throws IOException {
         if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("建筑服务器范围无效");

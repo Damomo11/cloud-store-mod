@@ -3,7 +3,7 @@ package dev.cloudflight.ui.shell;
 /** Persists transient UI selections across screen re-opens within the current game session. */
 public final class HubSessionState {
     public enum WarehouseSubTab { STOCK, CART, INFO }
-    public enum SettingsSubTab { FLIGHT, CLOUD, KEYS, UPDATES }
+    public enum SettingsSubTab { FLIGHT, CLOUD, BUILDING, KEYS, UPDATES }
 
     public NavTab activeTab = NavTab.WAREHOUSE;
     public boolean assistantFlightOpen = false;

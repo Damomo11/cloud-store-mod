@@ -286,6 +286,7 @@ public final class GhastProjectionPlan {
     }
 
     public boolean done() { return done; }
+    String activityProgress(){return map!=null?map.location():Long.toString(visited);}
     public String name() { return map!=null?mapProject.name():placement.getName(); }
     public String progress() { if(map!=null)return !done?"正在读取并校验地图画高度场":"地图画 "+map.location()+" · 全图 "+map.total()+" 格";return done ? "目标 "+targetCells+" 格  ·  缺块 "+missing+"  ·  状态待核 "+wrongState
         : "核算中，已检查 "+visited+" 格"; }
