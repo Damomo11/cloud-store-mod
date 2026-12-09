@@ -23,7 +23,7 @@ public final class BuildWorkflow {
         if(!blockers.isEmpty())return new Next(Action.CHECK,"处理开工条件 ("+blockers.size()+")","先处理未满足项："+blockers.getFirst(),true);
         if(phase.equals("ready")&&!passed)return new Next(Action.CHECK,"检查材料与现场","核对投影现场与云仓库存；全部通过后即可一键开工。",true);
         if(phase.equals("shelved")&&!passed)return new Next(Action.CHECK,"复核后继续建造","建筑已搁置；先重新检查现场与材料，再确认继续施工。",true);
-        if(phase.equals("ready"))return new Next(Action.START,"开始自动建造","条件与材料已就绪！点击后自动切回游戏施工，Esc 随时暂停。",true);
+        if(phase.equals("ready"))return new Next(Action.START,"开始自动建造","开工条件已通过；施工时按当前路线补料，用料不足且无法补齐时暂停。",true);
         return new Next(Action.RESUME,"继续自动建造","从未完成部分继续施工；运行时鼠标自由，Esc 暂停后恢复手动操作。",true);
     }
 }

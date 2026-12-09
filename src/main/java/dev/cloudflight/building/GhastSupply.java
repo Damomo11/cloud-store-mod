@@ -379,24 +379,43 @@ public final class GhastSupply {
                 "demand",ids(demand),"inventory",ids(have)));
             stage="stock";next=System.currentTimeMillis()+500;return;
         }
+        if(preflight){
+            var missing=new LinkedHashMap<Item,Long>();demand.forEach((item,n)->{long gap=n-have.getOrDefault(item,0L)-available.getOrDefault(item,0L);if(gap>0)missing.put(item,gap);});
+            if(!missing.isEmpty()){
+                GhastBuilder.record("materials_shortage_warning",Map.of("missing",ids(missing),"preflight",true));
+                GhastBuilder.report("缺料警告："+missing.size()+" 种材料存在缺口，先按当前路线施工；实际用料不足且无法补齐时暂停。");
+            }
+            ready=true;return;
+        }
+        var quote=stock.getAsJsonObject("quote");
+        var materials=quote==null?List.<BuildMaterialPlan.Material>of():BuildMaterialPlan.parse(ids(demand),ids(have),quote);
         if(requiredNow!=null){
             demand.replaceAll((item,n)->Math.min(n,Math.max(requiredNow.getOrDefault(item,0L),have.getOrDefault(item,0L)+available.getOrDefault(item,0L))));
         }
+        var unavailable=new ArrayList<String>();
         for(var e:demand.entrySet()) {
             long missing=e.getValue()-have.getOrDefault(e.getKey(),0L)-available.getOrDefault(e.getKey(),0L);
             if(missing<=0)continue;
             craftItem=BuiltInRegistries.ITEM.getKey(e.getKey()).toString();craftBefore=available.getOrDefault(e.getKey(),0L);
-            var quote=stock.getAsJsonObject("quote");if(quote==null)throw new IllegalStateException("云仓没有返回可验证的合成计划，请查询原料");
-            var material=BuildMaterialPlan.parse(ids(demand),ids(have),quote).stream().filter(row->row.itemId().equals(craftItem)).findFirst().orElseThrow();
-            if(!material.craftable(owner))throw new IllegalStateException("材料不足或无法合成 · "+craftItem+" · "+BuildMaterialPlan.description(material,owner));
+            if(quote==null)throw new IllegalStateException("云仓没有返回可验证的合成计划，请查询原料");
+            var material=materials.stream().filter(row->row.itemId().equals(craftItem)).findFirst().orElseThrow();
+            if(!material.craftable(owner)){
+                if(requiredNow==null)throw new IllegalStateException("材料不足或无法合成 · "+craftItem+" · "+BuildMaterialPlan.description(material,owner));
+                unavailable.add(material.name()+" ×"+missing);e.setValue(Math.max(0,e.getValue()-missing));continue;
+            }
             GhastBuilder.record("craft_intent",Map.of("item",craftItem,"amount",missing,"required",e.getValue(),"stock",craftBefore));
             var project=Objects.requireNonNull(BuildProjects.running(),"未找到当前建筑，无法保存合成原单");var intent=BuildMaterialReply.intent(project,owner,craftItem,missing,"construction-preflight");
             try{BuildProjects.data().action(project.id(),intent);}catch(java.io.IOException failure){throw new IllegalStateException("合成原单保存失败，未提交机器人",failure);}craftRequestId=intent.get("requestId").getAsString();craftSequence=cloud.craftReceiptSequence();
             cloud.craft(craftItem,missing);stage="craft";next=System.currentTimeMillis()+1000;return;
         }
+        if(!unavailable.isEmpty()){
+            if(requiredNow.entrySet().stream().noneMatch(e->e.getValue()>0&&demand.getOrDefault(e.getKey(),0L)>0))
+                throw new IllegalStateException("当前路线材料已用尽且无法补齐，已暂停施工："+String.join("、",unavailable)+"。补货后可继续原工程。");
+            GhastBuilder.record("materials_shortage_warning",Map.of("missing",unavailable,"preflight",false,"availableDemand",ids(demand)));
+            GhastBuilder.report("缺料警告：先使用本批可用材料，耗尽且无法补齐时暂停；缺少 "+String.join("、",unavailable));
+        }
         GhastBuilder.record("materials_sufficient",Map.of("required",ids(demand),"available",ids(available)));
-        if(preflight)ready=true;
-        else stage="allocate";
+        stage="allocate";
     }
     private void closeCraftIntent(String outcome,String message){
         var project=Objects.requireNonNull(BuildProjects.running());var action=BuildProjects.data().action(project.id());

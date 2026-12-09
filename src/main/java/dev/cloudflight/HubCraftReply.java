@@ -14,7 +14,7 @@ public final class HubCraftReply {
         if(!player.matches("[A-Za-z0-9_]{3,16}"))return "";
         String senders=bots.stream().filter(b->b.matches("[A-Za-z0-9_]{3,16}")).distinct().map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));
         if(senders.isEmpty())return "";
-        var match=Pattern.compile("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?\\[(?:"+senders+")\\s*➥\\s*"+Pattern.quote(player)+"\\]\\s+(.+)$",Pattern.CASE_INSENSITIVE).matcher(raw);
+        var match=Pattern.compile("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\]\\s*)?(?:\\[私聊\\]\\s*)?\\[(?:"+senders+")\\s*➥\\s*"+Pattern.quote(player)+"\\]\\s+(.+)$",Pattern.CASE_INSENSITIVE).matcher(raw);
         return match.matches()?match.group(1):"";
     }
     public static Kind kind(String reply){

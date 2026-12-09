@@ -21,6 +21,20 @@ public final class GhastSupplyDeliveryTest {
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
     }
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}
+    static GhastSupply stockCheck(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock,boolean preflight,Map<Item,Long> essential)throws Exception{
+        GhastInventory.have=held;GhastInventory.boxed=Map.of();GhastInventory.empty=27;GhastInventory.room=Map.of();
+        var requests=new com.google.gson.JsonArray();var allocated=new com.google.gson.JsonArray();var rows=new com.google.gson.JsonArray();
+        for(var e:demand.entrySet()){
+            String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(e.getKey()).toString();long need=Math.max(0,e.getValue()-held.getOrDefault(e.getKey(),0L));
+            if(need>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("amount",need);requests.add(row);}
+            long amount=Math.min(need,stock.getOrDefault(e.getKey(),0L));
+            if(amount>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("amount",amount);allocated.add(row);
+                var physical=row.deepCopy();physical.addProperty("itemKey",id+"|"+"a".repeat(40));physical.addProperty("available",amount);physical.addProperty("nbtJson","null");physical.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(physical);}
+        }
+        var quote=new com.google.gson.JsonObject();quote.add("allocated",allocated);
+        var snapshot=new com.google.gson.JsonObject();snapshot.add("items",rows);snapshot.add("quotedRequests",requests);snapshot.add("quote",quote);
+        var supply=GhastSupply.direct(demand,preflight);set(supply,"stock",snapshot);set(supply,"stage","check");set(supply,"requiredNow",essential);return supply;
+    }
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();var cloud=FlightClient.instance().cloud;
         // Supply allocation reads vanilla item metadata. Supply a client shell without a constructor,
@@ -41,7 +55,7 @@ public final class GhastSupplyDeliveryTest {
         var window=get(delayed,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-2000);set(window,"noticeAt",System.currentTimeMillis()-2000);set(window,"changeAt",System.currentTimeMillis()-2000);GhastInventory.have=Map.of(Items.STONE,64L);delayed.tick();check(delayed.pending(),"new pickup did not observe stability");stableFull(delayed);check(delayed.ready()&&!delayed.pending()&&cloud.posts==0,"actual full pickup did not wake the 15-second wait safely");
         var noReceipt=start();noReceipt.tick();window=get(noReceipt,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(noReceipt,"next",0L);noReceipt.tick();check(noReceipt.pending(),"idle alone closed an old order");
         set(window,"idleAt",System.currentTimeMillis()-31000);set(window,"changeAt",System.currentTimeMillis()-31000);set(noReceipt,"next",0L);noReceipt.tick();check(noReceipt.pending()&&cloud.posts==0,"unknown delivery was resubmitted");try{noReceipt.tick();throw new AssertionError("unconfirmed order did not report a bounded failure");}catch(IllegalStateException expected){check(expected.getMessage().contains("原单已保留"),"failure lost original-order advice");}
-        var partial=start();partial.message("[XMCBot01 ➥ Fixture] 石头 仓库实际库存不足，少取 32 个；只扣除实际交付数量。");GhastInventory.have=Map.of(Items.STONE,32L);partial.tick();window=get(partial,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"noticeAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-2000);set(partial,"next",0L);partial.tick();check(partial.pending()&&cloud.posts==0,"recent partial pickup closed before grace expired");
+        var partial=start();partial.message("[16:17:36] [私聊] [XMCBot01 ➥ Fixture] 石头 仓库实际库存不足，少取 32 个；只扣除实际交付数量。");GhastInventory.have=Map.of(Items.STONE,32L);partial.tick();window=get(partial,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"noticeAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-2000);set(partial,"next",0L);partial.tick();check(partial.pending()&&cloud.posts==0,"recent partial pickup closed before grace expired");
         GhastInventory.have=Map.of(Items.STONE,64L);partial.tick();stableFull(partial);check(partial.ready(),"remaining delayed items were not accepted");
         var busy=start();cloud.busyFlag=true;GhastInventory.have=Map.of(Items.STONE,64L);busy.tick();check((long)get(busy,"receivedAt")>0&&GhastBuilder.events.contains("delivery_materials_observed"),"busy HTTP hid actual pickup observation");cloud.busyFlag=false;stableFull(busy);check(busy.ready(),"pickup after busy request did not complete");
         var original=start();original.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");var saved=original.checkpoint();var recovered=GhastSupply.recover(saved);recovered.tick();check(recovered.pending()&&!recovered.ready()&&cloud.posts==0,"reconnect reused stale elapsed time to close an uncollected order");
@@ -130,6 +144,18 @@ public final class GhastSupplyDeliveryTest {
         check(activity.activityProgress().equals(unchanged),"a retry countdown disguised stalled crafting as new progress");
         set(activity,"stage","receive");set(activity,"receivedCount",32L);
         check(activity.activity().equals("delivery")&&!activity.activityProgress().equals(unchanged),"real received materials did not advance remote activity");
-        System.out.println("Passed actual GhastSupply receipt, direct net quotes/submission, physical loose pickup, legacy recovery, merged rows, bounded stack capacity and crafting/delivery activity");
+        cloud.offlineInventory=null;cloud.offlineQuote=null;cloud.mutations=0;GhastBuilder.events.clear();
+        var shortage=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(),true,null);shortage.tick();
+        check(shortage.ready()&&cloud.mutations==0&&GhastBuilder.events.contains("materials_shortage_warning"),"whole-project shortage blocked start or submitted an order");
+        var partialDemand=new LinkedHashMap<Item,Long>();partialDemand.put(Items.STONE,64L);partialDemand.put(whiteConcrete,32L);
+        var usable=stockCheck(partialDemand,Map.of(whiteConcrete,8L),Map.of(Items.STONE,32L),false,partialDemand);usable.tick();
+        check(usable.stage().equals("allocate")&&cloud.mutations==0,"partially stocked current route was rejected");usable.tick();
+        check(usable.stage().equals("quote")&&((Map<?,Long>)get(usable,"order")).values().stream().mapToLong(Long::longValue).sum()==32,"partial route did not prepare exactly the available stock");
+        var exhausted=stockCheck(partialDemand,Map.of(),Map.of(whiteConcrete,32L),false,Map.of(Items.STONE,64L));
+        try{exhausted.tick();throw new AssertionError("future-layer stock kept an exhausted current route running");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains("材料已用尽")&&cloud.mutations==0,"exhaustion lost pause reason or submitted an order");}
+        var restocked=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(Items.STONE,64L),false,Map.of(Items.STONE,64L));restocked.tick();restocked.tick();
+        check(restocked.stage().equals("quote"),"restocking could not prepare the same unfinished route again");
+        System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, exhaustion pause, restocking and original-order recovery");
     }
 }

@@ -41,8 +41,10 @@ public final class BuildUiFlowTest {
   buttonStartingWith(shell,"去处理条件").action.run();check(BuildProjects.starts==1&&shell.state().buildingTab==1&&BuildProjects.refreshes==requests,"local equipment failure caused cloud query");
   BuildProjects.blocked=java.util.List.of();
   BuildProjects.reusable=true;BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:dirt","泥土",56,0,45,11,"unknown","needs_collection","",java.util.Map.of()));
+  BuildProjects.current=true;BuildProjects.store.check(p.id(),pass);
   shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,560,300);
-  button(shell,"查看缺料并通知补货").action.run();check(shell.state().buildingTab==2&&shell.state().buildingOnlyMissing&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
+  var shortageStart=button(shell,"开始自动建造");check(shortageStart.active&&shortageStart.tip.contains("不足"),"known shortage blocked an otherwise ready start or lost its warning");
+  button(shell,"查看缺料").action.run();check(shell.state().buildingTab==2&&shell.state().buildingOnlyMissing&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
   shell.state().buildingOnlyMissing=false;shell.buttons.clear();view.init(shell,0,0,560,340);
   var tile=button(shell,"泥土");check(tile.style==HubButton.Variant.DANGER&&tile.tileItem.equals("minecraft:dirt")&&tile.tileCount==11&&tile.tilePrefix.equals("-"),"missing material tile did not show missing count/red background");
   button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==requests+1&&BuildProjects.checks==1,"material refresh used explicit full scene scan");

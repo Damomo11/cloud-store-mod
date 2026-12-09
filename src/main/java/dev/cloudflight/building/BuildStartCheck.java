@@ -19,7 +19,7 @@ public final class BuildStartCheck {
     private long cloudStarted;
     private GhastProjectionPlan plan;
     private AutoCloseable projection;
-    private boolean done,requested,needsCraft,cancelled,meRead,materialsComplete;
+    private boolean done,requested,needsCraft,missingMaterials,cancelled,meRead,materialsComplete;
     private String status="正在检查开工条件";
     private Map<Item,Long> demand=Map.of(),inventory=Map.of();
     private JsonObject quote=new JsonObject();
@@ -56,7 +56,8 @@ public final class BuildStartCheck {
                 if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
                 BuildProjects.recordMaterials(plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+(plan.map!=null?" · 按接下来 128 列核对备料":" · "+plan.omissions()));
                 supportWarning(plan.unsupportedSource());
-                var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().values())layer.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;sceneReady=true;
+                int first=plan.map==null?GhastProjectionPlan.startingLayer(plan.targets(),plan.highestPlaced()).orElse(Integer.MAX_VALUE):Integer.MIN_VALUE;
+                var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().entrySet())if(layer.getKey()>=first)layer.getValue().forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;sceneReady=true;
                 rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems())),required=GhastMaterialWindow.startSlots(plan.buildItems().size());row(project.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格");
             }
             if(cloudStarted==0)cloudStarted=System.currentTimeMillis();
@@ -82,9 +83,10 @@ public final class BuildStartCheck {
                     needsCraft=nonempty(result.get("shortages"))||nonempty(result.get("shortage"));
                     var materials=BuildMaterialPlan.parse(GhastSupply.ids(demand),GhastSupply.ids(GhastInventory.counts(false)),quote);
                     needsCraft=materials.stream().anyMatch(r->r.missing()>0&&r.craftable(owner));
+                    missingMaterials=materials.stream().anyMatch(r->r.missing()>0);
                     materialsComplete=true;
                     boolean unavailable=materials.stream().anyMatch(r->r.missing()>0&&!r.craftable(owner));
-                    rows.add(new Row(unavailable?"未通过":needsCraft?"提示":"通过","云仓材料",unavailable?"还有缺少的材料；可在材料栏单独查询合成或提醒补货":needsCraft?"缺口存在可执行合成预览；可在原料页一键合成，检测本身不提交任务":"云仓预览可覆盖当前缺口；取货前仍会再次核对"));finish();
+                    rows.add(new Row(missingMaterials?"提示":"通过","云仓材料",unavailable?"缺料警告：允许先施工，实际用料不足且无法补齐时暂停；可在材料页查看缺口或提醒补货":needsCraft?"缺料警告：施工时按当前路线合成和补货，实际用料不足时暂停":"云仓预览可覆盖当前缺口；取货前仍会再次核对"));finish();
                 }catch(Exception e){fail(e);}
             },reason->{if(!done){row(false,"云仓材料",reason);finish();}});
         }catch(Exception e){fail(e);}
@@ -95,7 +97,7 @@ public final class BuildStartCheck {
     private void finish(){
         if(projection!=null){try{projection.close();}catch(Exception e){row(false,"投影状态恢复",FlightClient.message(e));}finally{projection=null;}}
         for(String blocker:BuildProjects.blockers())if(rows.stream().noneMatch(r->r.detail().equals(blocker)))rows.add(new Row("未通过","结束前复核",blocker));
-        done=true;boolean failed=rows.stream().anyMatch(r->r.state().equals("未通过"));status=cancelled?"检测已取消，结果未完成":failed?"检测未通过，请处理未通过项目":project.unresolvedOrder()?"基础条件已核对，原取货单需先对账":needsCraft?"基础条件通过，材料需合成确认":"开工条件检测通过";
+        done=true;boolean failed=rows.stream().anyMatch(r->r.state().equals("未通过"));status=cancelled?"检测已取消，结果未完成":failed?"检测未通过，请处理未通过项目":project.unresolvedOrder()?"基础条件已核对，原取货单需先对账":missingMaterials?"开工条件通过，有缺料警告；实际用料不足时暂停":"开工条件检测通过";
         var result=new JsonObject();result.addProperty("at",Instant.now().toString());result.addProperty("materialsQueriedAt",Instant.now().toString());result.addProperty("materialsComplete",materialsComplete&&!cancelled);result.addProperty("materialsFresh",materialsComplete&&!cancelled);result.addProperty("sceneKey",BuildCheckCache.sceneKey(project));result.addProperty("scanAt",reuse?HubCloudApi.text(cached,"scanAt",HubCloudApi.text(cached,"at","")):Instant.now().toString());result.addProperty("scanComplete",sceneReady);result.addProperty("summary",status);result.addProperty("canPrepare",!failed&&!cancelled);result.addProperty("cancelled",cancelled);result.addProperty("materialsNeedCraft",needsCraft);result.addProperty("withdrawalsSubmitted",0);result.addProperty("craftsSubmitted",0);result.add("rows",new Gson().toJsonTree(rows));result.add("warehouseQuote",quote);result.add("serverTask",serverTask);result.addProperty("sourceSha256",project.sourceSha256());result.addProperty("owner",owner);result.addProperty("scope",scope);result.add("inventoryBaseline",new Gson().toJsonTree(GhastSupply.ids(inventory)));
         if(sceneReady){
             if(reuse){for(String key:List.of("totalTargets","remaining","unknown","unknownCost","unsupportedSource"))if(cached.has(key))result.add(key,cached.get(key).deepCopy());}

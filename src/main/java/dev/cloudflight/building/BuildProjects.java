@@ -132,7 +132,7 @@ public final class BuildProjects {
         if(saved.has("materialsComplete")&&saved.get("materialsComplete").getAsBoolean()){
             var materials=materialRows(id);boolean missing=materials.stream().anyMatch(r->r.missing()>0&&!r.craftable(FlightClient.instance().warehouse().owner()));long craft=materials.stream().filter(r->r.missing()>0&&r.craftable(FlightClient.instance().warehouse().owner())).count();
             boolean current=BuildCheckCache.stock(saved,scope(),FlightClient.instance().warehouse().owner())&&reusableCheck(id);
-            rows.add(new BuildStartCheck.Row(!current?"提示":missing?"未通过":craft>0?"提示":"通过","云仓材料",!current?"显示上次结果；请刷新材料核对当前仓库与现场":missing?"有材料需补货，请查看材料页":craft>0?craft+" 类缺料可合成":"当前随身材料与上次云仓分配可覆盖需求"));
+            rows.add(new BuildStartCheck.Row(!current||missing||craft>0?"提示":"通过","云仓材料",!current?"显示上次结果；请刷新材料核对当前仓库与现场":missing?"缺料警告：允许先施工，实际用料不足且无法补齐时暂停":craft>0?craft+" 类缺料可合成，施工时按当前路线备料":"当前随身材料与上次云仓分配可覆盖需求"));
         }return List.copyOf(rows);
     }
     public static void recordMaterials(GhastProjectionPlan plan){
@@ -446,7 +446,7 @@ public final class BuildProjects {
         boolean current=p.sourceSha256().equals(dev.cloudflight.HubCloudApi.text(check,"sourceSha256",""))
             &&cloud.owner().equals(dev.cloudflight.HubCloudApi.text(check,"owner",""))&&scope().equals(dev.cloudflight.HubCloudApi.text(check,"scope",""));
         if(Set.of("complete","shelved").contains(p.phase()))current&=dev.cloudflight.HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0;
-        if(current&&!p.phase().equals("complete"))check.addProperty("canPrepare",reusableCheck(p.id())&&BuildCheckCache.fresh(check)&&!BuildCheckCache.fatal(check)&&materialRows(p.id()).stream().noneMatch(r->r.missing()>0&&!r.craftable(cloud.owner())));
+        if(current&&!p.phase().equals("complete"))check.addProperty("canPrepare",reusableCheck(p.id())&&BuildCheckCache.fresh(check)&&!BuildCheckCache.fatal(check));
         return BuildWorkflow.next(p.phase(),p.unresolvedOrder(),check,current,checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(p.id()),
             materialBusy(),materialPending(p.id()),blockers());
     }
