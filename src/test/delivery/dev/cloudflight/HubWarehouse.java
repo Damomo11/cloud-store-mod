@@ -2,7 +2,7 @@ package dev.cloudflight;
 import com.google.gson.*;import java.util.*;import java.util.function.Consumer;
 public final class HubWarehouse {
     public record Item(String key,String id,String name,String detail,long loose,long boxed,JsonObject source){}
-    public boolean busyFlag,active;public int requests,posts,mutations;public JsonObject offlineInventory,offlineQuote,lastBody;public boolean quoteShortage,directMode;public String trackedStatus="";public long delivered;public final List<String> submittedIds=new ArrayList<>();
+    public boolean busyFlag,active;public int requests,posts,mutations,meFailures;public JsonObject offlineInventory,offlineQuote,lastBody;public boolean quoteShortage,directMode;public String trackedStatus="";public long delivered;public final List<String> submittedIds=new ArrayList<>();
     public String owner(){return "owner-a";}public String defaultOwner(){return owner();}public String selfName(){return "Fixture";}public String effectiveBot(){return "XMCBot01";}
     public boolean loggedIn(){return true;}public boolean busy(){return busyFlag;}public void watch(boolean value){}
     public String status(){return "fixture";}public String activeTaskMessage(){return "";}public String constructionTaskProgress(){return "";}public String craftPending(){return "";}public long craftReceiptSequence(){return 0;}
@@ -11,6 +11,7 @@ public final class HubWarehouse {
     public Item itemByKey(String key){return null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
+        if(route.equals("/api/me")&&meFailures>0){meFailures--;failure.accept("temporary fixture connection failure");return;}
         if(route.startsWith("/api/inventory?")&&offlineInventory!=null){success.accept(offlineInventory.deepCopy());return;}
         if(route.equals("/api/action/withdraw/plan")&&offlineQuote!=null){success.accept(offlineQuote.deepCopy());return;}
         if(route.equals("/api/action/withdraw/plan")&&offlineInventory!=null){var r=new JsonObject();var shortage=new JsonArray();if(quoteShortage)shortage.add(new JsonObject());r.add("shortages",shortage);success.accept(r);return;}

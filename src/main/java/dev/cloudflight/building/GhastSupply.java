@@ -170,12 +170,13 @@ public final class GhastSupply {
     void resumeOriginal(){
         if(!submitted)return;
         reviewStarted=System.currentTimeMillis();
-        if(statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED||reviewableFailure(fatal)){
-            fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";next=0;deliveryWindow.reset();
+        error="";retryUntil=0;retryReason="";next=0;deliveryWindow.reset();
+        if((statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)){
+            fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";
         }
     }
     private static boolean reviewableFailure(String reason){
-        return reason.startsWith("机器人任务已结束，但实物仍未收齐")||reason.equals("订单响应不明确，保留原单等待核对，尚未补发");
+        return reason.startsWith("机器人任务已结束，但实物仍未收齐")||reason.startsWith("原取货单超过五分钟仍未结清")||reason.equals("订单响应不明确，保留原单等待核对，尚未补发");
     }
     public static boolean canConfirmLegacyPartial(JsonObject saved){
         String reason=HubCloudApi.text(saved,"fatal","");
@@ -326,7 +327,8 @@ public final class GhastSupply {
                 }
                 if(trackedRequest){lookupOriginal(now);return;}
                 request("/api/me",null,r -> {
-                    if(r.has("active") && r.get("active").isJsonObject())stage="receive";
+                    long checked=System.currentTimeMillis();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);
+                    if(!idle||legacyPartialConfirmed||deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE){stage="receive";next=checked+1000;}
                     else {statusNeedsReview=true;fatal="订单响应不明确，保留原单等待核对，尚未补发";}
                 });
             }
@@ -567,7 +569,8 @@ public final class GhastSupply {
                 else stage="stock";
             } else {
                 if(idle&&deliveryWindow.unconfirmedTooLong(checked)&&!inventoryComplete){statusNeedsReview=true;throw new IllegalStateException("机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 "+receivedCount+"/"+expected.values().stream().mapToLong(Long::longValue).sum()+" · "+deliveryMessage);}
-                next=checked+(idle?3000:15000);if(checked-started>300000)error="机器人交货超过五分钟";
+                if(checked-Math.max(started,reviewStarted)>300000){statusNeedsReview=true;throw new IllegalStateException("原取货单超过五分钟仍未结清 · "+requestId);}
+                next=checked+(idle?3000:15000);
             }
         });
     }

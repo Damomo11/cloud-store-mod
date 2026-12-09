@@ -13,6 +13,7 @@ parser.add_argument('--url', required=True, help='Direct HTTPS download URL with
 parser.add_argument('--notes', required=True, type=Path, help='UTF-8 release notes')
 parser.add_argument('--output', required=True, type=Path)
 parser.add_argument('--history', type=Path, help='UTF-8 JSON array of release notes, newest first')
+parser.add_argument('--history-url', help='Complete history archive on the same HTTPS update origin')
 args = parser.parse_args()
 url = urlparse(args.url)
 if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment:
@@ -37,6 +38,11 @@ if args.history:
     if not isinstance(history, list) or len(history) > 64:
         parser.error('History must be an array of at most 64 releases')
     manifest['history'] = history
+if args.history_url:
+    archive = urlparse(args.history_url)
+    if archive.scheme != 'https' or (archive.hostname,archive.port) != (url.hostname,url.port) or archive.username or archive.password or archive.fragment:
+        parser.error('Complete history must use the same HTTPS update origin')
+    manifest['historyUrl'] = args.history_url
 payload = json.dumps(manifest, ensure_ascii=False, indent=2) + '\n'
 if len(payload.encode('utf-8')) > 64000:
     parser.error('Release notes make the manifest too large')

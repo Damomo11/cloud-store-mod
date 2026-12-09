@@ -60,9 +60,12 @@ java { sourceCompatibility=JavaVersion.VERSION_21;targetCompatibility=JavaVersio
 tasks.withType(JavaCompile).configureEach { options.release=21;options.encoding='UTF-8' }
 tasks.register('writeClasspath') { doLast { file('compile-classpath.txt').text=sourceSets.main.compileClasspath.asPath } }
 """%(version,game,CONFIG['targets'][game]['fabricApiVersion']))
-    if not (work/'compile-classpath.txt').exists():run_gradle(work,'writeClasspath')
+    mapping_root=Path.home()/'.gradle/caches/fabric-loom'/game
+    classpath=work/'compile-classpath.txt'
+    if not classpath.exists() or not all(Path(p).exists() for p in classpath.read_text().split(os.pathsep)) or not list(mapping_root.glob('loom.mappings.*/mappings.tiny')):
+        run_gradle(work,'writeClasspath')
     cp=(work/'compile-classpath.txt').read_text()
-    mapping=next((Path.home()/'.gradle/caches/fabric-loom'/game).glob('loom.mappings.*/mappings.tiny'))
+    mapping=next(mapping_root.glob('loom.mappings.*/mappings.tiny'))
     prepare(source,game,work,cp,mapping,version)
     receipt={'minecraft':game,'version':version,'sourceSha256':source_sha}
     (work/'src/main/resources/assets/flight_console/build-target.json').write_text(json.dumps(receipt))

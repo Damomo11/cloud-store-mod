@@ -57,6 +57,26 @@ public final class UpdaterReplacementTest {
   f=new Fixture("pending-advanced-during-download",true);f.offer("0.8.11",next);final var race=f;byte[][] advanced={null};f.http.beforeJar=()->{try{prepared(race.root,"0.8.12");advanced[0]=Files.readAllBytes(race.plan);}catch(Exception e){throw new AssertionError(e);}};
   f.updater.check();f.work.all();check(Arrays.equals(advanced[0],Files.readAllBytes(f.plan)),"late older download cannot overwrite a newer prepared version");check(f.updater.status().contains("0.8.12"),"reports newer prepared version");try(var files=Files.list(f.root.resolve("updates"))){check(files.noneMatch(file->file.getFileName().toString().endsWith(".tmp")),"unused temporary download removed");}
   f=new Fixture("fresh",false);f.offer("0.8.11",next);f.updater.check();f.work.all();check(properties(f.plan).getProperty("version").equals("0.8.11"),"first download still stages normally");check(HubUpdateInstaller.launches==f.launches+1,"first download arms one installer");
+  completeHistory();
   System.out.println("UpdaterReplacementTest: "+checks+" replacement, failure, downgrade and scheduling checks passed");
+ }
+ static void completeHistory()throws Exception{
+  final String archive="https://101.42.109.219/tsl-hub/history.json";
+  var complete=new JsonArray();var recent=new JsonArray();
+  for(int i=119;i>=0;i--){var row=new JsonObject();row.addProperty("version","9.0."+i);row.addProperty("date","2026-12-09");row.addProperty("notes","完整历史说明".repeat(80));complete.add(row);if(recent.size()<64){var summary=row.deepCopy();summary.addProperty("notes","历史摘要");recent.add(summary);}}
+  byte[] full=complete.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);check(full.length>64000,"archive fixture did not exceed the old manifest byte limit");
+  for(String mode:List.of("complete","legacy","network","oversized","foreign")){
+   var f=new Fixture("history-"+mode,true);int bundled=f.updater.history().size();check(bundled>64,"bundled history was still truncated to 64 versions");
+   f.offer("0.8.10",jar("0.8.10",BuildTarget.MINECRAFT));var json=JsonParser.parseString(new String(f.http.bodies.get(HubUpdater.UPDATE_SOURCE),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();json.add("history",recent);
+   if(!mode.equals("legacy"))json.addProperty("historyUrl",mode.equals("foreign")?"https://other.invalid/history.json":archive);
+   f.http.bodies.put(HubUpdater.UPDATE_SOURCE,json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+   f.http.bodies.put(archive,mode.equals("oversized")?new byte[512*1024+1]:full);if(mode.equals("network"))f.http.fail=archive;
+   f.updater.check();f.work.all();f.preserved();
+   check(f.updater.history().stream().anyMatch(r->r.version().equals("0.8.0")),"archive refresh discarded older bundled history: "+mode);
+   check(f.updater.history().size()==bundled+(mode.equals("complete")?120:64),"history count lost older releases or ignored archive bounds: "+mode);
+   if(mode.equals("complete"))check(f.updater.history().stream().anyMatch(r->r.version().equals("9.0.0")),"complete archive stopped at the 64th release");
+   if(mode.equals("foreign"))check(f.http.requests.stream().noneMatch(u->u.contains("other.invalid")),"history refresh requested a foreign update origin");
+   check(!f.updater.status().contains("检查更新失败"),"optional history failure broke normal update checks: "+mode);
+  }
  }
 }

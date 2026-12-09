@@ -36,7 +36,8 @@ for channel in ('universal','26.1.2','26.3'):
   with zipfile.ZipFile(binary) as z:bridge_history=json.loads(z.read('assets/flight_console/update-history.json'))
   channel_history=stage/('bridge-history-'+channel+'.json');channel_history.write_text(json.dumps(bridge_history,ensure_ascii=False))
   channel_notes=stage/('bridge-notes-'+channel+'.txt');channel_notes.write_text(next(row['notes'] for row in bridge_history if row['version']=='0.10.0-compat'))
- subprocess.run(['python3','release-update.py','--jar',str(binary),'--url','https://101.42.109.219/tsl-hub/'+published_name,'--notes',str(channel_notes),'--history',str(channel_history),'--output',str(site/channel/'latest.json')],cwd=ROOT,check=True)
+ history_url=['--history-url','https://101.42.109.219/tsl-hub/history.json'] if channel=='universal' else []
+ subprocess.run(['python3','release-update.py','--jar',str(binary),'--url','https://101.42.109.219/tsl-hub/'+published_name,'--notes',str(channel_notes),'--history',str(channel_history),*history_url,'--output',str(site/channel/'latest.json')],cwd=ROOT,check=True)
 shutil.copy2(site/'26.3/latest.json',site/'latest.json')
 checksums={p.relative_to(site).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(site.rglob('*')) if p.is_file()}
 (site/'release-checksums.json').write_text(json.dumps(checksums,indent=2)+'\n')

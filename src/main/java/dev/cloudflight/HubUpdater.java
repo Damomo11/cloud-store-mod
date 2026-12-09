@@ -20,6 +20,7 @@ import net.minecraft.client.Minecraft;
 /** Downloads to a staging directory; a small JDK-only worker applies after exit. */
 public final class HubUpdater {
     private static final int MAX_JAR = 64 * 1024 * 1024;
+    private static final int MAX_HISTORY = 512 * 1024;
     private static final long CHECK_INTERVAL_MS = 60_000;
     public static final String UPDATE_SOURCE = BuildTarget.UPDATE_SOURCE;
     public record UpdateRecord(String version, String date, String notes) {}
@@ -48,8 +49,8 @@ public final class HubUpdater {
         try {
             try (InputStream stream = HubUpdater.class.getResourceAsStream("/assets/flight_console/update-history.json")) {
                 if (stream != null) {
-                    byte[] bytes = stream.readNBytes(64001);
-                    if (bytes.length > 64000) throw new IOException("版本历史过大");
+                    byte[] bytes = stream.readNBytes(MAX_HISTORY+1);
+                    if (bytes.length > MAX_HISTORY) throw new IOException("版本历史过大");
                     history = parseHistory(JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray());
                 }
             }
@@ -107,7 +108,14 @@ public final class HubUpdater {
             try {
                 JsonObject json = JsonParser.parseString(new String(fetch(manifest,64000),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
                 if (!"flight_console".equals(HubCloudApi.text(json,"modId","")) || !supportsMinecraft(json.get("minecraft"))) throw new IOException("更新清单不适用于 TSL Hub / Minecraft " + BuildTarget.MINECRAFT);
-                if (json.has("history") && json.get("history").isJsonArray()) history = parseHistory(json.getAsJsonArray("history"));
+                if (json.has("history") && json.get("history").isJsonArray()) history = mergeHistory(parseHistory(json.getAsJsonArray("history")),history);
+                String historyUrl=HubCloudApi.text(json,"historyUrl","");
+                if(!historyUrl.isEmpty())try{
+                    URI archive=secureUri(historyUrl);
+                    if(!manifest.getHost().equalsIgnoreCase(archive.getHost())||manifest.getPort()!=archive.getPort())throw new IOException("版本历史必须来自同一更新服务器");
+                    var records=JsonParser.parseString(new String(fetch(archive,MAX_HISTORY),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray();
+                    history=mergeHistory(parseHistory(records),history);
+                }catch(Exception error){org.slf4j.LoggerFactory.getLogger("flight_console").warn("Could not refresh complete update history; retained existing records",error);}
                 String version = HubCloudApi.text(json,"version","");
                 notes = HubCloudApi.text(json,"notes","");
                 Properties prepared = pending();
@@ -233,7 +241,6 @@ public final class HubUpdater {
     private static List<UpdateRecord> parseHistory(JsonArray records) {
         List<UpdateRecord> result = new ArrayList<>();
         for (JsonElement value : records) {
-            if (result.size() >= 64) break;
             if (!value.isJsonObject()) continue;
             JsonObject row = value.getAsJsonObject();
             String version = HubCloudApi.text(row, "version", "");
@@ -241,6 +248,12 @@ public final class HubUpdater {
             result.add(new UpdateRecord(version, HubCloudApi.text(row, "date", ""), HubCloudApi.text(row, "notes", "")));
         }
         return List.copyOf(result);
+    }
+    private static List<UpdateRecord> mergeHistory(List<UpdateRecord> primary,List<UpdateRecord> fallback){
+        var result=new LinkedHashMap<String,UpdateRecord>();
+        for(var row:primary)result.putIfAbsent(row.version(),row);
+        for(var row:fallback)result.putIfAbsent(row.version(),row);
+        return List.copyOf(result.values());
     }
     private static Properties readProperties(Path path) throws IOException {
         if (Files.size(path)>100000) throw new IOException("更新记录过大");

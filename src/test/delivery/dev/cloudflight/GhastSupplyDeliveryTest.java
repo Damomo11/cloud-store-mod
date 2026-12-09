@@ -60,8 +60,10 @@ public final class GhastSupplyDeliveryTest {
         var busy=start();cloud.busyFlag=true;GhastInventory.have=Map.of(Items.STONE,64L);busy.tick();check((long)get(busy,"receivedAt")>0&&GhastBuilder.events.contains("delivery_materials_observed"),"busy HTTP hid actual pickup observation");cloud.busyFlag=false;stableFull(busy);check(busy.ready(),"pickup after busy request did not complete");
         var original=start();original.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");var saved=original.checkpoint();var recovered=GhastSupply.recover(saved);recovered.tick();check(recovered.pending()&&!recovered.ready()&&cloud.posts==0,"reconnect reused stale elapsed time to close an uncollected order");
         var oldPartial=start().checkpoint();oldPartial.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 32/64 · ");
+        long originalStart=System.currentTimeMillis()-7200000;oldPartial.addProperty("started",originalStart);
         GhastInventory.have=Map.of(Items.STONE,32L);int reads=cloud.requests;var review=GhastSupply.recover(oldPartial);review.tick();
         check(review.pending()&&cloud.requests>reads&&cloud.posts==0,"saved partial timeout blocked fresh original-order review");
+        check(get(review,"error").equals("")&&get(review,"started").equals(originalStart),"two-hour-old original immediately timed out a fresh review or lost its audit timestamp");
         window=get(review,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(review,"next",0L);review.tick();
         check(review.pending()&&!review.ready()&&cloud.posts==0,"recovered unknown legacy order closed without acknowledgement");
         review.confirmLegacyPartial("");cloud.active=true;set(review,"next",0L);review.tick();
@@ -78,11 +80,31 @@ public final class GhastSupplyDeliveryTest {
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
+        captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
         GhastInventory.have=Map.of(Items.STONE,566L);var legacy629=GhastSupply.recover(captured);legacy629.confirmLegacyPartial("");legacy629.tick();
         check((long)get(legacy629,"receivedCount")==566&&legacy629.pending(),"captured 566/629 original lost its actual receipt or skipped fresh review");
         window=get(legacy629,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(legacy629,"next",0L);legacy629.tick();
         check(legacy629.ready()&&!legacy629.pending()&&cloud.posts==0&&GhastInventory.have.getOrDefault(Items.OAK_FENCE,0L)==0,"captured legacy partial did not close or invented the missing 63 fences");
+        GhastInventory.have=Map.of(Items.STONE,32L);var interruptedReview=GhastSupply.recover(oldPartial);interruptedReview.confirmLegacyPartial("");cloud.meFailures=1;interruptedReview.tick();
+        check(interruptedReview.pending()&&!get(interruptedReview,"error").equals(""),"temporary review query failure was hidden");
+        set(interruptedReview,"next",0L);interruptedReview.tick();check(interruptedReview.stage().equals("uncertain"),"query failure bypassed original-order recovery");
+        set(interruptedReview,"next",0L);interruptedReview.tick();check(interruptedReview.stage().equals("receive")&&get(interruptedReview,"fatal").equals(""),"confirmed legacy review lost its confirmation after an HTTP retry");
+        window=get(interruptedReview,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(interruptedReview,"next",0L);interruptedReview.tick();
+        check(interruptedReview.ready()&&cloud.posts==0,"temporary query failure prevented acknowledged partial settlement or resubmitted it");
+        var expiredReview=GhastSupply.recover(oldPartial);expiredReview.confirmLegacyPartial("");cloud.active=true;set(expiredReview,"reviewStarted",System.currentTimeMillis()-300001);expiredReview.tick();
+        check(expiredReview.pending()&&expiredReview.checkpoint().get("statusNeedsReview").getAsBoolean(),"a genuinely stalled five-minute review was left running");
+        try{expiredReview.tick();throw new AssertionError("five-minute review timeout did not pause");}catch(IllegalStateException expected){check(expected.getMessage().contains("五分钟"),"review timeout lost its bounded pause reason");}
+        cloud.active=false;var retryReview=GhastSupply.recover(expiredReview.checkpoint());retryReview.tick();
+        check(retryReview.pending()&&get(retryReview,"error").equals("")&&get(retryReview,"fatal").equals(""),"retry of a timed-out review immediately failed again");
+        GhastInventory.have=Map.of(Items.STONE,566L);var arriving629=GhastSupply.recover(captured);arriving629.confirmLegacyPartial("");arriving629.tick();
+        GhastInventory.have=Map.of(Items.STONE,566L,Items.OAK_FENCE,63L);arriving629.tick();stableFull(arriving629);
+        check(arriving629.ready()&&!arriving629.pending()&&cloud.posts==0&&get(arriving629,"started").equals(originalStart),"late delivery after legacy confirmation failed full physical reconciliation or rewrote the original timestamp");
+        GhastInventory.have=Map.of(Items.STONE,566L);var timed629=GhastSupply.recover(captured);timed629.confirmLegacyPartial("");long resumedAt=System.currentTimeMillis();
+        while(!timed629.ready()&&System.currentTimeMillis()-resumedAt<12000){timed629.tick();Thread.sleep(25);}
+        long reviewMillis=System.currentTimeMillis()-resumedAt;
+        check(timed629.ready()&&!timed629.pending()&&reviewMillis>=5000&&reviewMillis<12000&&cloud.posts==0,"real-time review of an expired 566/629 original did not settle safely within its fresh pickup window");
+        System.out.println("REAL_TIME_LEGACY_REVIEW_OK elapsedMs="+reviewMillis+" expected=629 received=566 missingFences=63 originalResubmissions="+cloud.posts);
         var inventory=new com.google.gson.JsonObject();var rows=new com.google.gson.JsonArray();inventory.add("items",rows);
         var empty=new com.google.gson.JsonObject();empty.addProperty("itemId","minecraft:shulker_box");empty.addProperty("itemKey","minecraft:shulker_box|"+"a".repeat(40));empty.addProperty("available",2);empty.addProperty("nbtJson","null");empty.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");empty.add("shulkerContents",new com.google.gson.JsonArray());rows.add(empty);
         var named=empty.deepCopy();named.addProperty("itemKey","minecraft:shulker_box|"+"b".repeat(40));named.addProperty("metaJson","{\"components\":[{\"type\":\"custom_name\",\"data\":\"纪念盒\"}]}");rows.add(named);
