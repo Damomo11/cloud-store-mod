@@ -50,14 +50,13 @@ public final class BuildStartCheck {
                     var needed=new LinkedHashMap<Item,Long>();BuildMaterialPlan.counts(cached.getAsJsonObject("materials")).forEach((id,n)->needed.put(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id)),n));demand=needed;sceneReady=true;
                     rows.add(new Row("通过","投影绑定","复用已核算的工程绑定；实际开工会恢复并核对"));rows.add(new Row("提示","完整现场核算","复用上次核算 · "+HubCloudApi.text(cached,"scanAt",HubCloudApi.text(cached,"at",""))));
                     supportWarning(HubCloudApi.number(cached,"unsupportedSource",0));
-                }else{projection=BuildProjects.restoreForCheck(project.id());plan=new GhastProjectionPlan(project);rows.add(new Row("通过","投影绑定","按工程位置临时核算，结束后恢复原投影状态"));}
+                }else{projection=BuildProjects.restoreForCheck(project.id());plan=new GhastProjectionPlan(project);plan.materialLedger=BuildProjects.materialLedger(project);rows.add(new Row("通过","投影绑定","按工程位置临时核算，结束后恢复原投影状态"));}
             }
             if(!sceneReady){
                 if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
                 BuildProjects.recordMaterials(plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+(plan.map!=null?" · 按接下来 128 列核对备料":" · "+plan.omissions()));
                 supportWarning(plan.unsupportedSource());
-                int first=plan.map==null?GhastProjectionPlan.startingLayer(plan.targets(),plan.highestPlaced()).orElse(Integer.MAX_VALUE):Integer.MIN_VALUE;
-                var needed=new LinkedHashMap<Item,Long>();for(var layer:plan.materials().entrySet())if(layer.getKey()>=first)layer.getValue().forEach((item,n)->needed.merge(item.item().value(),n,Long::sum));demand=needed;sceneReady=true;
+                demand=plan.previewDemand();sceneReady=true;
                 rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems())),required=GhastMaterialWindow.startSlots(plan.buildItems().size());row(project.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格");
             }
             if(cloudStarted==0)cloudStarted=System.currentTimeMillis();

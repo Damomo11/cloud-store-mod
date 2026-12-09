@@ -19,6 +19,11 @@ public final class BuildFeedback {
             cleanupFailures=cleanupFailures==null?List.of():List.copyOf(cleanupFailures);
         }
         public Advice advice(){return describe(phase,reason,pendingOrder);}
+        public void addFailureDetails(com.google.gson.JsonObject row){
+            row.addProperty("failureReason",text(reason,480));
+            row.addProperty("failureStep",text(phaseName(phase)+(step.isBlank()?"":" · "+step),160));
+            row.addProperty("failureAt",at);
+        }
         public Stop withCleanup(List<String> failures){return new Stop(at,phase,step,reason,layer,pendingOrder,failures);}
     }
     public record Advice(String title,String next,boolean manual) {}

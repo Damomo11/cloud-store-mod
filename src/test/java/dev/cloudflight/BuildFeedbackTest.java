@@ -24,6 +24,8 @@ public final class BuildFeedbackTest {
         var raw="操作失败：withdrawing minecraft:spruce_planks";
         var failed=BuildFeedback.stopped("supply","等待送货",raw,85,true);
         check(failed.reason().equals(raw) && failed.advice().title().contains("云仓"),"original bot error was hidden or mistranslated as crafting");
+        var row=new com.google.gson.JsonObject();failed.addFailureDetails(row);
+        check(row.get("failureReason").getAsString().equals(raw)&&row.get("failureStep").getAsString().equals("背顶补货 · 等待送货")&&row.get("failureAt").getAsString().equals(failed.at()),"QQ heartbeat lost the source reason, original phase or incident time");
         var cleanup=failed.withCleanup(java.util.List.of("恢复打印设置：restore failed"));
         check(cleanup.reason().equals(raw) && cleanup.cleanupFailures().size()==1,"cleanup failure overwrote original failure");
         check(BuildFeedback.stopped("scan","检查\n现场","x".repeat(9000),66,false).reason().length()<=8192,"unbounded message enters persistent index");

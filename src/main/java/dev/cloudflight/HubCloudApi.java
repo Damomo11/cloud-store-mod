@@ -116,6 +116,9 @@ public final class HubCloudApi {
         }
         return json;
     }
+    public static boolean hasTaskState(JsonObject reply){
+        return reply.has("active")&&(reply.get("active").isJsonNull()||reply.get("active").isJsonObject());
+    }
     public static String text(JsonObject value, String key, String fallback) {
         return value != null && value.has(key) && value.get(key).isJsonPrimitive() ? value.get(key).getAsString() : fallback;
     }

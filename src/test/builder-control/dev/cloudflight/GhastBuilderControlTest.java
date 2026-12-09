@@ -87,7 +87,7 @@ public final class GhastBuilderControlTest {
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
         var bedItem=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed")).asItem();
-        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem)){
+        for(var item:List.of(Items.STONE,Items.LANTERN,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem)){
             var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==bedItem?1:64).build());}catch(NoSuchMethodException older){}
         }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
@@ -96,6 +96,7 @@ public final class GhastBuilderControlTest {
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
         materialProgress();
+        cachedRetryMaterials();
         // Every route exit must return through a legal state, regardless of how that route started.
         for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){
             blocks.clear();stock(Items.STONE);var r=run(Map.of(p,stone),false,from);set(r,"routeRound",round);call(r,"nextStop");
@@ -379,6 +380,50 @@ public final class GhastBuilderControlTest {
         String events=Files.readString(journal.directory().resolve("events.jsonl"));check(!events.contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");
         System.out.println("Passed actual coordinator replay: all route exits, same-layer support/refill, ranged versus native covered targets, unloaded targets, bounded/individual/later echoes, honest HUD and539 in-reach normal placements with8 refill cycles before Y241");
     }
+    static void cachedRetryMaterials()throws Exception{
+        blocks.clear();var stone=Blocks.STONE.defaultBlockState();var normal=new BlockPos(-79021,102,-37817);
+        move(new Vec3(-79019.44405,103.21200405070647,-37816.06088));
+        var run=run(Map.of(normal,stone),false,State.CHOOSE);call(run,"routeFor",4.0);
+        var lantern=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+        int[][] locations={{-79021,-37817},{-79021,-37813},{-79021,-37809},{-79017,-37806},{-79017,-37802},{-79021,-37799},{-79021,-37795},{-79021,-37791}};
+        targets(run).clear();set(run,"current",new LinkedHashMap<BlockPos,BlockState>());
+        for(var loc:locations){var pos=new BlockPos(loc[0],101,loc[1]);blocks.put(pos.above(),stone);targets(run).computeIfAbsent(101,k->new LinkedHashMap<>()).put(pos,lantern);ledger(run).defer(pos,lantern.toString(),"本层施工后仍不满足支撑或放置条件",false);}
+        var future=new BlockPos(-79021,103,-37817);targets(run).put(103,new LinkedHashMap<>(Map.of(future,stone)));
+        GhastInventory.have=Map.of(Items.LANTERN,2L);call(run,"choose");
+        check(state(run)==State.BACK&&(int)get(run,"layer")==102&&current(run).size()==8,"Y102 completion reused its old route instead of preparing eight deferred Y101 lanterns before flying");
+        check(((Map<Item,Long>)get(run,"supplyWindow")).getOrDefault(Items.LANTERN,0L)==8L,"deferred material window omitted the six lanterns that must be replenished");
+        for(int i=0;i<2;i++)acknowledged(run,new BlockPos(locations[i][0],101,locations[i][1]));
+        call(run,"prune");GhastInventory.have=Map.of();
+        var saved=ledger(run).snapshot();
+        String capture=System.getenv("TSLHUB_LANTERN_CHECKPOINT");
+        if(capture!=null){
+            var disk=com.google.gson.JsonParser.parseString(Files.readString(Path.of(capture))).getAsJsonObject();
+            check(disk.get("phase").getAsString().equals("paused")&&disk.get("mainLayer").getAsInt()==102&&!disk.has("unresolvedOrder"),"expected paused Y102 with no pending withdrawal");
+            saved=disk.getAsJsonObject("deferredWork");
+        }
+        var left=new LinkedHashMap<>(current(run));check(left.size()==6,"the first two lanterns were not confirmed");
+        var remaining=new LinkedHashMap<>(left);remaining.put(future,stone);
+        var resume=run(remaining,false,State.CHOOSE);set(resume,"deferred",GhastDeferredWork.read(saved));
+        set(resume,"resumeLayer",102);var plan=get(resume,"plan");set(plan,"highestPlaced",102);
+        set(plan,"materialLedger",ledger(resume));set(plan,"layers",new TreeMap<>());set(plan,"deferredCosts",new LinkedHashMap<>());
+        for(var pos:left.keySet())call(plan,"countMaterial",pos,new ItemStack(Items.LANTERN),1L);
+        call(plan,"countMaterial",normal.below(3),new ItemStack(Items.STONE),1L);call(plan,"countMaterial",future,new ItemStack(Items.STONE),1L);
+        check(call(plan,"previewDemand").equals(Map.of(Items.LANTERN,6L,Items.STONE,1L)),"paused project preview omitted cached lanterns or counted an unrelated lower-layer gap");
+        call(resume,"selectScannedWork");
+        check(current(resume).equals(left)&&(int)get(resume,"layer")==102&&(double)get(resume,"workY")==saved.get("retryHeight").getAsDouble(),"resume skipped recorded lanterns or lost their working height");
+        call(resume,"choose");
+        check(state(resume)==State.BACK&&get(resume,"supplyWindow").equals(Map.of(Items.LANTERN,6L)),"resume requested future-layer materials before the six remaining lanterns");
+        call(resume,"transition","supply","test supply");GhastInventory.have=Map.of(Items.LANTERN,6L,Items.STONE,1L);
+        call(resume,"transition","arm","test physical pickup");
+        var last=left.keySet().stream().reduce((a,b)->b).orElseThrow();
+        for(var pos:left.keySet())if(!pos.equals(last))acknowledged(resume,pos);
+        call(resume,"transition","choose","five server confirmations");call(resume,"choose");
+        check(state(resume)==State.ARM&&current(resume).keySet().equals(Set.of(last))&&(int)get(resume,"layer")==102,"advanced before the last lantern was confirmed");
+        acknowledged(resume,last);call(resume,"transition","choose","last lantern confirmed");call(resume,"choose");
+        check((int)get(resume,"layer")==103&&ledger(resume).entries().isEmpty()&&current(resume).containsKey(future),"failed to advance after the final lantern");
+        blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
+        System.out.println("LANTERN_RESUME_OK cached=8 carried=2 resumed=6 confirmed=6 nextLayer=103");
+    }
     static void materialProgress()throws Exception{
         blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();
         var below=new BlockPos(0,239,0);var placed=new BlockPos(0,240,0);var needed=new BlockPos(1,240,0);var future=new BlockPos(2,241,0);
@@ -395,6 +440,10 @@ public final class GhastBuilderControlTest {
             check(demand!=null&&demand.equals(Map.of("minecraft:stone",2L)),"material display charged already built blocks or lower gaps during upward construction");
             blocks.put(needed,stone);client.player.tickCount+=20;
             check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",1L)),"material display did not follow real placement progress");
+            ledger(run).defer(below,stone.toString(),"等待上层支撑",false);client.player.tickCount+=20;
+            check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",2L)),"lower pending work vanished from the material list");
+            ledger(run).defer(below,stone.toString(),"已补试",true);client.player.tickCount+=20;
+            check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",1L)),"finalized lower gap was charged again");
             check(GhastBuilder.materialDemand("another-project")==null,"material display crossed project boundaries");
         }finally{
             field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,oldRunning);

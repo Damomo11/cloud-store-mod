@@ -7,6 +7,9 @@ public final class GhastRecovery {
         final Cause cause;
         Transient(Cause cause,String message){super(message);this.cause=cause;}
     }
+    static final class QueryUnavailable extends IllegalStateException {
+        QueryUnavailable(String message){super(message);}
+    }
     private GhastRecovery() {}
     static boolean flight(Throwable failure,int attempts){
         return attempts<3 && failure instanceof Transient t && t.cause==Cause.FLIGHT_BLOCKED;

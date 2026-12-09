@@ -3,11 +3,18 @@ import com.google.gson.*;import java.util.*;import java.util.function.Consumer;
 public final class HubWarehouse {
     public record Item(String key,String id,String name,String detail,long loose,long boxed,JsonObject source){}
     public boolean busyFlag,active;public int requests,posts,mutations,meFailures;public JsonObject offlineInventory,offlineQuote,lastBody;public boolean quoteShortage,directMode;public String trackedStatus="";public long delivered;public final List<String> submittedIds=new ArrayList<>();
+    public boolean deferMe,invalidMe;private Consumer<JsonObject> delayedMe;private JsonObject delayedReply;public String pendingCraft="",directItem="minecraft:stone";public int crafts;public HubCraftReply.Notice craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");
     public String owner(){return "owner-a";}public String defaultOwner(){return owner();}public String selfName(){return "Fixture";}public String effectiveBot(){return "XMCBot01";}
     public boolean loggedIn(){return true;}public boolean busy(){return busyFlag;}public void watch(boolean value){}
-    public String status(){return "fixture";}public String activeTaskMessage(){return "";}public String constructionTaskProgress(){return "";}public String craftPending(){return "";}public long craftReceiptSequence(){return 0;}
-    public HubCraftReply.Notice lastCraftNotice(){return new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");}
-    public void craft(String item,long amount){throw new AssertionError("No crafting in a receipt test");}public void endCraftWait(){}
+    public String status(){return "fixture";}public String activeTaskMessage(){return "";}public String constructionTaskProgress(){return "";}public String craftPending(){return pendingCraft;}public long craftReceiptSequence(){return 0;}
+    public HubCraftReply.Notice lastCraftNotice(){return craftNotice;}
+    public void completeMe(){var callback=delayedMe;delayedMe=null;callback.accept(delayedReply);}
+    public void craft(String item,long amount){
+        var intent=dev.cloudflight.building.BuildProjects.data().action(dev.cloudflight.building.BuildProjects.running().id());
+        if(!intent.get("pending").getAsBoolean()||!intent.get("itemId").getAsString().equals(item)||intent.get("amount").getAsLong()!=amount||!pendingCraft.isEmpty())throw new AssertionError("Craft must match one existing intent");
+        crafts++;pendingCraft=item;
+    }
+    public void endCraftWait(){pendingCraft="";}
     public Item itemByKey(String key){return null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
@@ -25,11 +32,13 @@ public final class HubWarehouse {
             if(body.has("requestId"))submittedIds.add(body.get("requestId").getAsString());
             for(var e:body.getAsJsonArray("items")){
                 var row=e.getAsJsonObject();String key=row.get("itemKey").getAsString();
-                if(directMode){if(!row.get("looseOnly").getAsBoolean() || !key.startsWith("minecraft:stone|"))throw new AssertionError("Direct receipt lost loose delivery mode");}
+                if(directMode){if(!row.get("looseOnly").getAsBoolean() || !key.startsWith(directItem+"|"))throw new AssertionError("Unexpected direct receipt");}
                 else if(!key.equals("minecraft:shulker_box|"+"a".repeat(40)))throw new AssertionError("Nonempty/unknown box was ordered");
             }
             mutations++;success.accept(new JsonObject());return;
         }
-        if(!route.equals("/api/me"))throw new AssertionError("Unexpected request "+route);var result=new JsonObject();result.add("active",active?new JsonObject():JsonNull.INSTANCE);success.accept(result);
+        if(!route.equals("/api/me"))throw new AssertionError("Unexpected request "+route);var result=new JsonObject();result.add("active",active?new JsonObject():JsonNull.INSTANCE);
+        if(invalidMe)result.remove("active");
+        if(deferMe){delayedMe=success;delayedReply=result;}else success.accept(result);
     }
 }

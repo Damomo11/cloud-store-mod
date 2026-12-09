@@ -8,6 +8,8 @@ final class LayerWorkRoute {
     private final LayerRoute.Route route;
     final List<List<BlockPos>> batches;
     final double radius;
+    private final Set<BlockPos> targets;
+    boolean covers(Collection<BlockPos> remaining){return targets.containsAll(remaining);}
     private final Map<Long,List<BlockPos>> chunks=new HashMap<>();
     List<BlockPos> near(double x,double z,double radius){
         var result=new ArrayList<BlockPos>();
@@ -17,7 +19,7 @@ final class LayerWorkRoute {
         return result;
     }
     LayerWorkRoute(Collection<BlockPos> targets,LayerRoute.Point from,double radius){
-        this.radius=radius;
+        this.radius=radius;this.targets=Set.copyOf(targets);
         var cells=targets.stream().sorted(Comparator.<BlockPos>comparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX)).toList();
         route=LayerRoute.plan(cells.stream().map(LayerWorkRoute::point).toList(),from,radius,4);
         var stops=route.stops();

@@ -816,7 +816,10 @@ public final class HubWarehouse {
         String selected=owner;
         call(client -> client.request(route,body), result -> {
             if(!owner.equals(selected)) { failure.accept("任务期间仓库发生变化"); return; }
-            if(route.equals("/api/me")) acceptMe(result);
+            if(route.equals("/api/me")){
+                if(!HubCloudApi.hasTaskState(result)){failure.accept("云仓未返回有效的本人任务状态，请核对云仓连接");return;}
+                acceptMe(result);
+            }
             if(route.equals("/api/action/withdraw")) {
                 watch=true;nextPoll=0;deliveryUntil=System.currentTimeMillis()+120000;
                 if(result.has("active")) me.add("active",result.get("active"));

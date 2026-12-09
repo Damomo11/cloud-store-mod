@@ -21,8 +21,7 @@ public final class GhastSupplyDeliveryTest {
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
     }
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}
-    static GhastSupply stockCheck(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock,boolean preflight,Map<Item,Long> essential)throws Exception{
-        GhastInventory.have=held;GhastInventory.boxed=Map.of();GhastInventory.empty=27;GhastInventory.room=Map.of();
+    static com.google.gson.JsonObject stockQuote(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock){
         var requests=new com.google.gson.JsonArray();var allocated=new com.google.gson.JsonArray();var rows=new com.google.gson.JsonArray();
         for(var e:demand.entrySet()){
             String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(e.getKey()).toString();long need=Math.max(0,e.getValue()-held.getOrDefault(e.getKey(),0L));
@@ -31,9 +30,51 @@ public final class GhastSupplyDeliveryTest {
             if(amount>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("amount",amount);allocated.add(row);
                 var physical=row.deepCopy();physical.addProperty("itemKey",id+"|"+"a".repeat(40));physical.addProperty("available",amount);physical.addProperty("nbtJson","null");physical.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(physical);}
         }
-        var quote=new com.google.gson.JsonObject();quote.add("allocated",allocated);
-        var snapshot=new com.google.gson.JsonObject();snapshot.add("items",rows);snapshot.add("quotedRequests",requests);snapshot.add("quote",quote);
+        var quote=new com.google.gson.JsonObject();quote.add("allocated",allocated);quote.add("requests",requests);quote.add("allocations",rows);return quote;
+    }
+    static GhastSupply stockCheck(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock,boolean preflight,Map<Item,Long> essential)throws Exception{
+        GhastInventory.have=held;GhastInventory.boxed=Map.of();GhastInventory.empty=27;GhastInventory.room=Map.of();
+        var snapshot=GhastStock.snapshot(stockQuote(demand,held,stock),FlightClient.instance().cloud,true);
         var supply=GhastSupply.direct(demand,preflight);set(supply,"stock",snapshot);set(supply,"stage","check");set(supply,"requiredNow",essential);return supply;
+    }
+    static void retryQueries()throws Exception{
+        var cloud=FlightClient.instance().cloud;
+        var original=start();String id=UUID.randomUUID().toString();set(original,"requestId",id);int writes=cloud.mutations;
+        cloud.invalidMe=true;
+        for(int retry=1;retry<=3;retry++){
+            set(original,"next",0L);original.tick();original.tick();
+            check(original.status().contains(retry+"/3")&&original.stage().equals("receive")&&original.pending(),"invalid task response lost original or retry limit");
+        }
+        set(original,"next",0L);original.tick();
+        try{original.tick();throw new AssertionError("invalid task response retried forever");}
+        catch(IllegalStateException limit){check(limit.getMessage().contains("三次")&&original.checkpoint().get("requestId").getAsString().equals(id)&&cloud.mutations==writes,"exhausted query retries lost the original or submitted a new order");}
+        cloud.invalidMe=false;
+        var craft=start();set(craft,"stage","craft");set(craft,"submitted",false);set(craft,"craftItem","minecraft:stone");
+        cloud.pendingCraft="minecraft:stone";cloud.meFailures=1;cloud.active=true;craft.tick();craft.tick();
+        check(craft.status().contains("1/3")&&craft.stage().equals("craft"),"a network failure abandoned the original craft");
+        set(craft,"next",0L);craft.tick();check(craft.stage().equals("craft")&&cloud.crafts==0,"active craft was submitted again");
+        cloud.active=false;set(craft,"next",0L);craft.tick();check(craft.stage().equals("craftStock"),"a recovered task query did not verify the output");
+        cloud.pendingCraft="";
+    }
+    static void shortageToPickup()throws Exception{
+        var cloud=FlightClient.instance().cloud;var six=Map.of(Items.LANTERN,6L);
+        var supply=stockCheck(six,Map.of(),Map.of(),false,six);
+        supply.tick();check(supply.status().contains("缺料复查（1/3）"),"zero stock caused immediate pause");
+        BuildProjects.openCraftFixture();cloud.offlineQuote=stockQuote(six,Map.of(),Map.of());cloud.directItem="minecraft:lantern";cloud.directMode=true;cloud.offlineInventory=new com.google.gson.JsonObject();
+        var plan=new com.google.gson.JsonObject();plan.addProperty("itemId",cloud.directItem);plan.addProperty("status","planned");plan.addProperty("amount",6);plan.addProperty("ownerUuid",cloud.owner());plan.add("plan",new com.google.gson.JsonObject());
+        var crafts=new com.google.gson.JsonArray();crafts.add(plan);cloud.offlineQuote.add("craft",crafts);
+        set(supply,"next",0L);supply.tick();supply.tick();
+        check(supply.stage().equals("craft")&&cloud.crafts==1&&cloud.mutations==0,"newly available ingredients did not produce exactly one craft for six lanterns");
+        cloud.active=true;cloud.deferMe=true;set(supply,"next",0L);supply.tick();
+        cloud.craftNotice=new HubCraftReply.Notice(1,java.time.Instant.now().toString(),cloud.directItem,cloud.owner(),HubCraftReply.Kind.SUCCESS,"合成完成：灯笼 ×6");
+        supply.tick();cloud.completeMe();cloud.deferMe=cloud.active=false;
+        cloud.offlineQuote=stockQuote(six,Map.of(),six);supply.tick();
+        check(!BuildProjects.data().action(BuildProjects.running().id()).get("pending").getAsBoolean(),"verified stock did not resolve its original craft intent");
+        for(int i=0;i<4;i++)supply.tick();
+        check(supply.pending()&&cloud.mutations==1&&cloud.crafts==1&&cloud.lastBody.getAsJsonArray("items").get(0).getAsJsonObject().get("amount").getAsInt()==6,"original craft was repeated or withdrawal quantity was wrong");
+        GhastInventory.have=six;supply.tick();stableFull(supply);
+        check(supply.ready()&&!supply.pending()&&cloud.mutations==1&&cloud.crafts==1,"physical lantern receipt failed to release construction");
+        System.out.println("LANTERN_SUPPLY_OK missing=6 stalePoll=active crafts=1 withdrawals=1 received=6");
     }
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();var cloud=FlightClient.instance().cloud;
@@ -44,8 +85,14 @@ public final class GhastSupplyDeliveryTest {
         clientField.set(null,((sun.misc.Unsafe)unsafeField.get(null)).allocateInstance(net.minecraft.client.Minecraft.class));
         var whiteConcrete=net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse("minecraft:white_concrete"));
         check(whiteConcrete!=Items.AIR,"white concrete is missing from the runtime registry");
+        var race=start();set(race,"submitted",false);set(race,"stage","craft");set(race,"craftItem","minecraft:stone");cloud.pendingCraft="minecraft:stone ×64";cloud.deferMe=true;
+        race.tick();check((boolean)get(race,"waiting"),"craft task query did not wait for its actual response");
+        cloud.craftNotice=new HubCraftReply.Notice(1,"now","minecraft:stone",cloud.owner(),HubCraftReply.Kind.SUCCESS,"合成完成：石头 ×64");race.tick();
+        check(race.stage().equals("craftStock"),"completion before query response did not begin stock reconciliation");cloud.completeMe();
+        check(get(race,"fatal").equals("")&&get(race,"error").equals("")&&race.stage().equals("craftStock"),"late task-state response was transformed into a stock quote after a craft receipt changed the stage");
+        cloud.deferMe=false;cloud.pendingCraft="";cloud.craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");
         // 26.3 loads item components from datapacks; this offline fixture needs only vanilla stack limits.
-        for(var item:List.of(Items.STONE,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX)){
+        for(var item:List.of(Items.STONE,Items.LANTERN,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX)){
             var holder=item.builtInRegistryHolder();try{
                 var bound=holder.getClass().getMethod("areComponentsBound");
                 if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX?1:64).build());
@@ -88,7 +135,7 @@ public final class GhastSupplyDeliveryTest {
         check(legacy629.ready()&&!legacy629.pending()&&cloud.posts==0&&GhastInventory.have.getOrDefault(Items.OAK_FENCE,0L)==0,"captured legacy partial did not close or invented the missing 63 fences");
         GhastInventory.have=Map.of(Items.STONE,32L);var interruptedReview=GhastSupply.recover(oldPartial);interruptedReview.confirmLegacyPartial("");cloud.meFailures=1;interruptedReview.tick();
         check(interruptedReview.pending()&&!get(interruptedReview,"error").equals(""),"temporary review query failure was hidden");
-        set(interruptedReview,"next",0L);interruptedReview.tick();check(interruptedReview.stage().equals("uncertain"),"query failure bypassed original-order recovery");
+        set(interruptedReview,"next",0L);interruptedReview.tick();check(interruptedReview.stage().equals("receive")&&interruptedReview.pending()&&interruptedReview.status().contains("1/3"),"read failure abandoned the original receipt review");
         set(interruptedReview,"next",0L);interruptedReview.tick();check(interruptedReview.stage().equals("receive")&&get(interruptedReview,"fatal").equals(""),"confirmed legacy review lost its confirmation after an HTTP retry");
         window=get(interruptedReview,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(interruptedReview,"next",0L);interruptedReview.tick();
         check(interruptedReview.ready()&&cloud.posts==0,"temporary query failure prevented acknowledged partial settlement or resubmitted it");
@@ -198,10 +245,17 @@ public final class GhastSupplyDeliveryTest {
         check(usable.stage().equals("allocate")&&cloud.mutations==0,"partially stocked current route was rejected");usable.tick();
         check(usable.stage().equals("quote")&&((Map<?,Long>)get(usable,"order")).values().stream().mapToLong(Long::longValue).sum()==32,"partial route did not prepare exactly the available stock");
         var exhausted=stockCheck(partialDemand,Map.of(),Map.of(whiteConcrete,32L),false,Map.of(Items.STONE,64L));
-        try{exhausted.tick();throw new AssertionError("future-layer stock kept an exhausted current route running");}
-        catch(IllegalStateException expected){check(expected.getMessage().contains("材料已用尽")&&cloud.mutations==0,"exhaustion lost pause reason or submitted an order");}
+        cloud.offlineQuote=stockQuote(Map.of(Items.STONE,64L),Map.of(),Map.of());
+        for(int i=1;i<=3;i++){
+            exhausted.tick();check(exhausted.status().contains("缺料复查（"+i+"/3）"),"missing current materials failed to recheck");
+            set(exhausted,"next",0L);exhausted.tick();
+            var requested=cloud.lastBody.getAsJsonArray("items");check(requested.size()==1&&requested.get(0).getAsJsonObject().get("amount").getAsInt()==64,"retry used empty or future-layer demand");
+        }
+        try{exhausted.tick();throw new AssertionError("future-layer stock kept an exhausted current route running beyond three rechecks");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains("已复查 3 次")&&expected.getMessage().contains("minecraft:stone ×64")&&expected.getMessage().contains("合成能力尚未确认")&&cloud.mutations==0,"exhaustion lost material, amount, craft diagnosis or retry count");}
         var restocked=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(Items.STONE,64L),false,Map.of(Items.STONE,64L));restocked.tick();restocked.tick();
         check(restocked.stage().equals("quote"),"restocking could not prepare the same unfinished route again");
-        System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, exhaustion pause, restocking and original-order recovery");
+        retryQueries();shortageToPickup();
+        System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, bounded restock and query recovery, and original-order recovery");
     }
 }

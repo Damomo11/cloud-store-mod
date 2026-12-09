@@ -51,6 +51,8 @@ public final class GhastProjectionPlan {
     private final Map<BlockState,List<ItemStack>> costs = new IdentityHashMap<>();
     private final Set<net.minecraft.world.item.Item> buildItems=new LinkedHashSet<>();
     private final NavigableMap<Integer,Map<ItemStackTemplate,Long>> layers = new TreeMap<>();
+    GhastDeferredWork materialLedger;
+    private final Map<net.minecraft.world.item.Item,Long> deferredCosts=new LinkedHashMap<>();
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets = new TreeMap<>();
     private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
     private Iterator<BlockPos> cells = Collections.emptyIterator();
@@ -200,8 +202,7 @@ public final class GhastProjectionPlan {
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
-            var key=MinecraftCompat.unitStack(material);
-            layers.computeIfAbsent(p.getY(), ignored->new LinkedHashMap<>()).merge(key,topUp?1L:(long)material.getCount(),Long::sum);
+            countMaterial(p,material,topUp?1L:material.getCount());
         }
         if (!known) unknownCost++;
     }
@@ -333,6 +334,17 @@ public final class GhastProjectionPlan {
         return OptionalInt.empty();
     }
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
+    private void countMaterial(BlockPos pos,ItemStack material,long n){
+        if(materialLedger!=null&&materialLedger.excluded(pos)){
+            if(!materialLedger.failed(pos))deferredCosts.merge(material.getItem(),n,Long::sum);
+        }else layers.computeIfAbsent(pos.getY(), ignored->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(material),n,Long::sum);
+    }
+    Map<net.minecraft.world.item.Item,Long> previewDemand(){
+        int first=map==null?startingLayer(targets,highestPlaced).orElse(Integer.MAX_VALUE):Integer.MIN_VALUE;
+        var needed=new LinkedHashMap<>(deferredCosts);
+        layers.tailMap(first,true).values().forEach(row->row.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum)));
+        return needed;
+    }
     public long unknown() { return unknown; }
     public long unknownCost() { return unknownCost; }
     public long unsupportedSource() { return unsupportedSource; }

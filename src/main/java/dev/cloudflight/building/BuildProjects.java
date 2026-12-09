@@ -294,6 +294,14 @@ public final class BuildProjects {
     private static com.google.gson.JsonObject readCheckpoint(Path journal)throws Exception {
         return GhastBuildJournal.readCheckpoint(checkedJournal(journal),null);
     }
+    static GhastDeferredWork materialLedger(BuildProjectData.Project p)throws Exception{
+        if(p.journal().isEmpty()||p.type()==BuildProjectData.Type.MAP_ART||p.phase().equals("complete"))return null;
+        var dir=checkedJournal(Path.of(p.journal()));var inline=new GhastDeferredWork[1];
+        var saved=GhastBuildJournal.readCheckpoint(dir,inline);
+        if(saved==null||!saved.has("deferredWork"))return null;
+        if(saved.has("projectId")&&!p.id().equals(HubCloudApi.text(saved,"projectId","")))throw new IllegalStateException("施工记录与当前工程不符，无法核对补放用料");
+        return inline[0]!=null?inline[0]:GhastBuildJournal.readLedger(dir,saved.getAsJsonObject("deferredWork"));
+    }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
     public static JsonObject pendingSupply(String id)throws Exception {
         var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");
