@@ -32,6 +32,13 @@ public final class GhastProjectionPlan {
     final MapArtWork map;
     private final BuildProjectData.Project mapProject;
     private final Map<Long,List<BlockPos>> sourceChunks=new HashMap<>();
+    private final Map<Integer,Set<BlockPos>> tallByLayer=new HashMap<>();
+    Set<BlockPos> tallAt(int y){return tallByLayer.getOrDefault(y,Set.of());}
+    static double blockTop(net.minecraft.world.level.BlockGetter world,BlockPos p,BlockState state){
+        if(state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF)==DoubleBlockHalf.LOWER)return 2;
+        var shape=state.getCollisionShape(world,p);
+        return shape.isEmpty()?0:shape.max(net.minecraft.core.Direction.Axis.Y);
+    }
     private Set<BlockPos> pending=Set.of();
     void requireEcho(Set<BlockPos> positions){pending=positions;}
     static long chunkKey(int x,int z){return ((long)x<<32)^(z&0xffffffffL);}
@@ -178,6 +185,8 @@ public final class GhastProjectionPlan {
         var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
         for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
+        if(blockTop(world,p,actual)>1 || blockTop(projected,p,wanted)>1)
+            tallByLayer.computeIfAbsent(p.getY(),k->new LinkedHashSet<>()).add(p.immutable());
         boolean matched=matchesAt(p,wanted,actual);
         if(matched || wanted.is(actual.getBlock()))highestPlaced=Math.max(highestPlaced,p.getY());
         if (matched){if(pending.contains(p))addTarget(p);return;}

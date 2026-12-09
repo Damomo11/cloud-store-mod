@@ -88,6 +88,7 @@ public final class GhastFlight {
         }
         return true;
     }
+    List<Vec3> remainingWaypoints(){return List.copyOf(routeSteps);}
     boolean movingBetweenStops(){return !routeSteps.isEmpty();}
     Vec3 corner(HappyGhast ghast,Vec3 to){
         var from=ghast.position();
@@ -210,7 +211,7 @@ public final class GhastFlight {
             throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂前方通道被方块遮挡");
         }
         if(fixedCamera) {
-            fixedInput(mount,steer,delta,velocity.horizontalDistance()>speedLimit,!through && delta.lengthSqr()<.25);
+            fixedInput(mount,steer,delta,speedLimit<=0||velocity.horizontalDistance()>speedLimit,!through && delta.lengthSqr()<.25);
             return false;
         }
         if(steer.horizontalDistance()>.05)mc.player.setYRot(BuildCamera.approachYaw(mc.player.getYRot(),yaw,.05f));

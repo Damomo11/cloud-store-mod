@@ -10,7 +10,7 @@ public final class GhastHorizontalRoute {
     private record Node(Cell cell,double cost,double score){}
     public enum Outcome {SEARCHING,FOUND,NO_VIEW,NO_CLEAR_STAND,START_BLOCKED,NO_PATH,NODE_LIMIT,TIME_LIMIT,SCENE_CHANGED}
     public static final class Search {
-        private final Vec3 from,target;private final AABB bounds;private final double reach;
+        private final Vec3 from,target;private Vec3 preferred;private final AABB bounds;private final double reach;
         private final PriorityQueue<Node> open=new PriorityQueue<>(Comparator.comparingDouble(Node::score));
         private final Map<Cell,Double> costs=new HashMap<>();private final Map<Cell,Cell> previous=new HashMap<>();
         private final Map<Cell,Vec3> goals=new LinkedHashMap<>();private final List<Vec3> stands=new ArrayList<>();
@@ -22,6 +22,7 @@ public final class GhastHorizontalRoute {
             minX=(int)Math.ceil(Math.max(bounds.minX,target.x-reach)*2);maxX=(int)Math.floor(Math.min(bounds.maxX,target.x+reach)*2);
             z=(int)Math.ceil(Math.max(bounds.minZ,target.z-reach)*2);maxZ=(int)Math.floor(Math.min(bounds.maxZ,target.z+reach)*2);x=minX;
         }
+        void prefer(Vec3 stand){preferred=stand;}
         // World-aligned half-block cells include the centres of two-block-wide passages.
         private Vec3 point(Cell c){return new Vec3(c.x*.5,from.y,c.z*.5);}
         private boolean within(Vec3 p){return p.x>=bounds.minX&&p.x<=bounds.maxX&&p.z>=bounds.minZ&&p.z<=bounds.maxZ;}
@@ -64,6 +65,9 @@ public final class GhastHorizontalRoute {
                 candidates++;
                 if(view.test(from)){
                     visible++;if(clear.test(from,from)){result=List.of(from);outcome=Outcome.FOUND;return;}
+                }
+                if(preferred!=null && within(preferred) && view.test(preferred) && clear.test(preferred,preferred) && clear.test(from,preferred)){
+                    result=List.of(preferred);outcome=Outcome.FOUND;return;
                 }
                 // Include the exact interaction centre even when it falls between grid cells.
                 probe(new Vec3(target.x,from.y,target.z),clear,view);
