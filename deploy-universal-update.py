@@ -42,10 +42,17 @@ for channel in ('universal','26.1.2','26.3'):
      if inner['id']!='flight_console_runtime' or inner['depends']['minecraft']!=game:raise RuntimeError('Wrong module target')
 release=root/'releases'/(version+'-universal-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
 if any(p.is_symlink() for p in previous.rglob('*')):raise RuntimeError('Unexpected previous release symlink')
-shutil.copytree(previous,release)
+def copy_release_file(source,destination):
+ if Path(source).suffix=='.jar':os.link(source,destination)
+ else:shutil.copy2(source,destination)
+# Published JARs are immutable; share their storage across snapshots while
+# keeping manifests and checksums independent for rollback.
+shutil.copytree(previous,release,copy_function=copy_release_file)
 for name,data in payload.items():
  path=release/name
- if name.endswith('.jar') and path.exists() and path.read_bytes()!=data:raise RuntimeError('Published binaries are immutable')
+ if name.endswith('.jar') and path.exists():
+  if path.read_bytes()!=data:raise RuntimeError('Published binaries are immutable')
+  continue
  path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data);path.chmod(0o644)
 for path in previous.rglob('*.jar'):
  if (release/path.relative_to(previous)).read_bytes()!=path.read_bytes():raise RuntimeError('Historical binary changed')
