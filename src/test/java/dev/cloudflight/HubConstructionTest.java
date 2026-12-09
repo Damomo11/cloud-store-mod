@@ -7,6 +7,10 @@ public final class HubConstructionTest {
     public static void main(String[] args)throws Exception{
         var client=new HubConstruction(null);
         var code=HubConstruction.class.getDeclaredField("code");code.setAccessible(true);code.set(client,"12ABCDEF");
+        var expires=HubConstruction.class.getDeclaredField("codeExpiresAt");expires.setAccessible(true);
+        expires.setLong(client,System.currentTimeMillis()-1000);
+        if(!client.code().isEmpty())throw new AssertionError("Expired binding code is still available to copy");
+        expires.setLong(client,System.currentTimeMillis()+600000);
         var candidate=HubConstruction.class.getDeclaredField("candidate");candidate.setAccessible(true);candidate.set(client,"123456789");
         var accept=HubConstruction.class.getDeclaredMethod("acceptPreferences",JsonObject.class);accept.setAccessible(true);
         for(String qq:new String[]{"","987654321"}){

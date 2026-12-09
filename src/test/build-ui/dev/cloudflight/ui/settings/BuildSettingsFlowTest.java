@@ -13,7 +13,9 @@ public final class BuildSettingsFlowTest {
   var p=BuildProjects.store.create("塔","a".repeat(24)+"/00000000-0000-0000-0000-000000000001","minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");
   BuildProjects.selected=p.id();
   for(int width:new int[]{304,424,474,544,704}){
+   var client=FlightClient.instance().construction();client.pending="";
    var screen=new HubShellScreen();var view=new BuildSettings(FlightClient.instance());view.init(screen,0,0,width,250);
+   check(screen.buttons.stream().noneMatch(b->b.label.startsWith("复制绑定")),"copy controls visible without a pending code");
    var graphics=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(graphics,0,0,width,250);
    var font=net.minecraft.client.Minecraft.getInstance().font;
    check(graphics.texts.stream().anyMatch(t->t.text().startsWith("MC 账号")),"current Minecraft name is missing");
@@ -29,6 +31,14 @@ public final class BuildSettingsFlowTest {
    check(FlightClient.instance().construction().bound.equals("123456789"),"qq entry not wired");
    screen.edits.get("build-idle").accept("0");button(screen,"保存通知设置").action.run();check(screen.message.contains("一分钟"),"minimum minute bypassed");
    button(screen,"好友二维码").action.run();check(screen.modal!=null,"friend QR inaccessible");
+   var pending=new HubShellScreen();view.init(pending,0,0,width,250);
+   var bindingGraphics=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(bindingGraphics,0,0,width,250);
+   var codeLine=bindingGraphics.texts.stream().filter(t->t.text().contains("1234ABCD")).findFirst().orElseThrow();
+   var raw=button(pending,"复制绑定码");var command=button(pending,"复制绑定指令");
+   check(codeLine.x()+font.width(codeLine.text())<=raw.x&&raw.x+raw.w<=command.x&&command.x+command.w<=width,"binding row overlaps");
+   raw.action.run();check(pending.clipboard.equals("1234ABCD"),"wrong binding code copied");
+   command.action.run();check(pending.clipboard.equals("绑定 1234ABCD"),"pasted command cannot be sent to QQ");
+   client.pending="";raw.action.run();check(pending.clipboard.equals("绑定 1234ABCD"),"obsolete binding replaced the clipboard");
   }
   System.out.println("Passed global building settings across five widths, QQ binding entry, QR access and one-minute threshold");
  }

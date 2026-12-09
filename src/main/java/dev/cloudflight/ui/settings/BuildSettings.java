@@ -38,6 +38,11 @@ final class BuildSettings {
         var bind=shell.button("绑定 QQ",x+16+editW,y+118,bindW,20,HubButton.Variant.PRIMARY,()->attempt(()->client.bind(qq.strip())));
         var unbind=shell.button("解绑",x+w-12-unbindW,y+118,unbindW,20,HubButton.Variant.GHOST,()->attempt(client::unbind));
         bind.active=!client.busy()&&app.warehouse().loggedIn();unbind.active=bind.active&&!HubCloudApi.text(prefs,"qq","").isEmpty();
+        if(!client.code().isEmpty()){
+            shell.button("复制绑定码",x+w-172,y+141,72,20,HubButton.Variant.SECONDARY,()->copyBinding(false));
+            shell.button("复制绑定指令",x+w-96,y+141,84,20,HubButton.Variant.PRIMARY,()->copyBinding(true))
+                .tooltip("用申请绑定的 QQ 私聊机器人，粘贴并发送完整指令。");
+        }
         var toggle=shell.button("大异常通知 · "+(alerts?"开":"关"),x+12,y+164,Math.min(144,w-100),20,alerts?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->{alerts=!alerts;shell.rebuildPreservingFocus();});
         toggle.tooltip("异常暂停、客户端停止上报，或施工及当前流程都无进展时私聊提醒。正常合成、收货、扫描、赶路有进展时不报停滞；同一停滞只提醒一次。");
         shell.editBox("build-idle","分钟",minutes,x+w-78,y+164,66,20,4,v->minutes=v);
@@ -47,6 +52,12 @@ final class BuildSettings {
         refresh.active=save.active;
         revision=client.revision();
     }
+    private void copyBinding(boolean command){
+        String code=app.construction().code();
+        if(code.isEmpty()){shell.showMessage("当前没有待确认的绑定码",true);return;}
+        shell.setClipboard(command?"绑定 "+code:code);
+        shell.showMessage(command?"绑定指令已复制，可粘贴到 QQ 私聊":"绑定码已复制",false);
+    }
     void tick(){if(shell!=null&&revision!=app.construction().revision())shell.rebuildPreservingFocus();}
     void render(GuiGraphicsExtractor g,int x,int y,int w,int h){
         var font=Minecraft.getInstance().font;var client=app.construction();var prefs=client.preferences();
@@ -54,9 +65,11 @@ final class BuildSettings {
         String name=Minecraft.getInstance().player==null?"未进入服务器":Minecraft.getInstance().player.getGameProfile().name();
         HubTheme.text(g,font,"MC 账号 · "+name,x+12,y+10,w-24,HubTheme.TEXT);
         HubTheme.text(g,font,"机器人 QQ · "+HubCloudApi.text(client.bot(),"qq","读取中"),x+12,y+57,w-24,HubTheme.TEXT);
-        HubTheme.text(g,font,"绑定 QQ · "+HubCloudApi.text(prefs,"qq","").replaceFirst("^$","未绑定")+" · 支持多个建筑",x+12,y+102,w-24,HubTheme.MUTED);
-        String line=client.code().isEmpty()?"无新方块且当前流程无进展时提醒（至少 1 分钟）":"请用 "+client.candidate()+" 私聊发送：绑定 "+client.code();
-        HubTheme.text(g,font,line,x+12,y+146,w-24,client.code().isEmpty()?HubTheme.MUTED:HubTheme.ACCENT);
+        String code=client.code();
+        String binding=code.isEmpty()?"绑定 QQ · "+HubCloudApi.text(prefs,"qq","").replaceFirst("^$","未绑定")+" · 支持多个建筑":"请用 QQ "+client.candidate()+" 私聊机器人确认绑定";
+        HubTheme.text(g,font,binding,x+12,y+102,w-24,HubTheme.MUTED);
+        if(code.isEmpty())HubTheme.text(g,font,"无新方块且当前流程无进展时提醒（至少 1 分钟）",x+12,y+146,w-24,HubTheme.MUTED);
+        else HubTheme.text(g,font,"绑定码 "+code,x+12,y+146,w-188,HubTheme.ACCENT);
         if(h>=236)HubTheme.text(g,font,client.status(),x+12,y+221,w-24,HubTheme.FAINT);
     }
     private static final class BotQrModal implements ModalDialog {

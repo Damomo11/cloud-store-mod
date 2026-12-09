@@ -15,7 +15,7 @@ public final class HubConstruction {
     private final AtomicBoolean busy=new AtomicBoolean();
     private volatile JsonObject preferences=new JsonObject(),bot=new JsonObject();
     private volatile String status="登录云仓后可绑定 QQ",scope="",code="",candidate="";
-    private long next,refreshAt,sequence;
+    private long next,refreshAt,sequence,codeExpiresAt;
     private int generation,revision;
     private String lastState="";
     private HubCloudApi transport;
@@ -29,7 +29,7 @@ public final class HubConstruction {
     public String status(){return status;}
     public JsonObject preferences(){return preferences.deepCopy();}
     public JsonObject bot(){return bot.deepCopy();}
-    public String code(){return code;}
+    public String code(){return System.currentTimeMillis()<codeExpiresAt?code:"";}
     public String candidate(){return candidate;}
     public boolean busy(){return busy.get();}
     public int revision(){return revision;}
@@ -62,7 +62,10 @@ public final class HubConstruction {
     public void bind(String qq){
         if(!qq.matches("[1-9][0-9]{4,11}"))throw new IllegalArgumentException("请输入有效的 QQ 号");
         var body=new JsonObject();body.addProperty("qq",qq);
-        submit(api->request(api,"binding",body),value->{code=HubCloudApi.text(value,"code","");candidate=qq;});
+        submit(api->request(api,"binding",body),value->{
+            code=HubCloudApi.text(value,"code","");candidate=qq;
+            codeExpiresAt=System.currentTimeMillis()+1000L*HubCloudApi.number(value,"expiresIn",600);
+        });
     }
     public void unbind(){submit(api->request(api,"unbind",new JsonObject()),value->{preferences=value;code=candidate="";});}
     public void configure(boolean alerts,int minutes){
@@ -74,7 +77,9 @@ public final class HubConstruction {
         var session=app.warehouse().recordsSession();String present=session==null?"":session.scope();
         if(!present.equals(scope)){scope=present;generation++;preferences=new JsonObject();code=candidate="";next=refreshAt=0;sequence=0;lastState="";revision++;}
         if(session==null||!BuildProjects.supported())return;
-        long now=System.currentTimeMillis();String state=GhastBuilder.remoteState();
+        long now=System.currentTimeMillis();
+        if(!code.isEmpty()&&now>=codeExpiresAt){code=candidate="";status="绑定码已过期，请重新点击绑定 QQ";revision++;}
+        String state=GhastBuilder.remoteState();
         if(now<next&&state.equals(lastState))return;
         if(busy.get())return;
         var live=GhastBuilder.remoteStatus();
