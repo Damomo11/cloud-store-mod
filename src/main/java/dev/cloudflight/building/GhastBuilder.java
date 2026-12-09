@@ -930,6 +930,8 @@ public final class GhastBuilder {
         int withdrawals=supply.submissions();supply=null;
         supplyBatches++;
         var have=GhastInventory.counts(false);
+        if(!reconciling && withdrawals==0 && hasPlaceableTarget() && !hasLayerMaterial(have))
+            throw new IllegalStateException("核料结果与当前可施工目标不一致，已停止空补货循环；请重新核对材料与背包空位");
         long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
         var cycle=Map.<String,Object>of("retry",supplyBatches,"elapsedMs",supplyStarted==0?0:Math.max(0,System.currentTimeMillis()-supplyStarted),
             "count",1,"withdrawals",withdrawals,"remaining",missing,"itemTypes",supplyWindow.size(),"outcome",reconciling?"original_reconciled":missing==0?"window_ready":"capacity_reached");
@@ -988,9 +990,11 @@ public final class GhastBuilder {
     private void choose() {
         if(mapArt()){transition("arm","准备地图画条带工位");return;}
         if(continuous)flight.coast();prune();
-        for(var e:deferred.entries())if(!deferred.failed(e.pos()) && MC.level.hasChunkAt(e.pos())){
+        for(var e:deferred.entries())if(MC.level.hasChunkAt(e.pos())){
             var row=targets.get(e.pos().getY());
-            if(!pendingEvidence.contains(e.pos()) && row!=null && row.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){row.remove(e.pos());current.remove(e.pos());deferred.resolved(e.pos());}
+            if(!pendingEvidence.contains(e.pos()) && row!=null && row.containsKey(e.pos())
+                && (!deferred.failed(e.pos()) || echoed.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),echoed.get(e.pos())))
+                && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){row.remove(e.pos());current.remove(e.pos());deferred.resolved(e.pos());}
         }
         if(current.isEmpty()){
             finishingLayer=layerMaterialsChecked=false;

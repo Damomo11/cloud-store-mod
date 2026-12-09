@@ -86,8 +86,9 @@ public final class GhastBuilderControlTest {
         var equipment=new EntityEquipment();set(client.player,"equipment",equipment);set(client.player,"inventory",new net.minecraft.world.entity.player.Inventory(client.player,equipment));
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
-        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST)){
-            var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());}catch(NoSuchMethodException older){}
+        var bedItem=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed")).asItem();
+        for(var item:List.of(Items.STONE,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem)){
+            var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==bedItem?1:64).build());}catch(NoSuchMethodException older){}
         }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
         check(field(GhastBuilder.class,"instance").get(null)==null,"test installed a live controller");
@@ -179,6 +180,74 @@ public final class GhastBuilderControlTest {
         var realShortage=run(Map.of(p,stone),false,State.CRUISE);call(realShortage,"cruise",gear);
         check(state(realShortage)==State.SETTLE&&get(realShortage,"afterSettle").equals("supply")&&(boolean)get(realShortage,"resumeCruise"),"real material shortage lost the stable original-position refill flow");
         System.out.println("Passed captured Y285 refill loop: support versus stock, cruise and pre-order supply entry, upper-layer continuation, mixed delayed receipt and genuine shortage");
+
+        // Captured Y73 temple: a blocked, wrong-facing bed foot left its head in a zero-order refill loop.
+        for(boolean atSupply:new boolean[]{false,true}){
+            blocks.clear();stock(Items.STONE);move(new Vec3(-79022.0,74.3,-37821.5));
+            var foot=new BlockPos(-79024,73,-37817);var head=foot.south();var above=foot.above();
+            var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
+            var wanted=bed.defaultBlockState().setValue(BedBlock.PART,BedPart.FOOT).setValue(BedBlock.FACING,Direction.SOUTH);
+            var upper=wanted.setValue(BedBlock.PART,BedPart.HEAD);
+            blocks.put(foot.below(),stone);blocks.put(head.below(),stone);blocks.put(foot,wanted.setValue(BedBlock.FACING,Direction.WEST));
+            var pair=new LinkedHashMap<BlockPos,BlockState>();pair.put(foot,wanted);pair.put(head,upper);
+            var r=run(pair,false,State.ARM);set(r,"finishingLayer",true);set(r,"workY",74.3);
+            targets(r).put(74,new LinkedHashMap<>(Map.of(above,stone)));
+            call(r,"deferPlacement",foot,"乐魂前方通道被方块遮挡");
+            if(atSupply){
+                call(r,"transition","choose","captured empty refill");call(r,"transition","back","back before refill");call(r,"transition","supply","back stable");
+                set(r,"supplyPosition",mount.position());set(r,"supplyLayer",73);set(r,"supplyWindow",Map.of(Items.STONE,1L));call(r,"supply");
+                check(state(r)==State.CHOOSE&&get(r,"supply")==null,"orphan bed head started another zero-order supply cycle");
+            }else call(r,"nextStop");
+            call(r,"choose");
+            check(state(r)==State.CHOOSE&&current(r).isEmpty()&&ledger(r).entries().size()==2,"orphan bed head was treated as an independent material shortage");
+            call(r,"choose");
+            check(state(r)==State.ARM&&(int)get(r,"layer")==74&&current(r).containsKey(above)&&get(r,"supply")==null,"bed pair blocked the next layer or created a repeated order");
+        }
+        System.out.println("Passed captured temple Y73 bed pair: blocked primary, dependent head, pre-order supply escape and next-layer continuation");
+
+        var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
+        var bedFoot=bed.defaultBlockState().setValue(BedBlock.PART,BedPart.FOOT).setValue(BedBlock.FACING,Direction.SOUTH);
+        var bedHead=bedFoot.setValue(BedBlock.PART,BedPart.HEAD);var head=p.south();
+        blocks.clear();blocks.put(p.below(),stone);blocks.put(head.below(),stone);
+        check(GhastProjectionPlan.canWork(client.level,p,bedFoot)&&!GhastProjectionPlan.canWork(client.level,head,bedHead),"bed halves were independently placeable");
+        blocks.put(head,stone);check(GhastProjectionPlan.canWork(client.level,head,bedHead),"dependent bed head could not remove an obstructing block");blocks.remove(head);
+        blocks.put(p,bedFoot.setValue(BedBlock.FACING,Direction.WEST));stock(Items.STONE);
+        var repairBed=run(Map.of(p,bedFoot,head,bedHead),false,State.CHOOSE);
+        ((Map<?,?>)get(repairBed,"workMaterials")).remove(p);
+        check((boolean)call(repairBed,"hasLayerMaterial",GhastInventory.have),"wrong bed foot required an extra bed before removal");
+        acknowledged(repairBed,p);blocks.put(head,bedHead);call(repairBed,"prune");
+        check(current(repairBed).size()==1&&current(repairBed).containsKey(head),"predicted bed head bypassed server confirmation");
+        echoes(repairBed).put(head,bedHead);call(repairBed,"prune");
+        check(current(repairBed).isEmpty()&&(long)get(repairBed,"confirmed")==2,"one bed placement could not confirm both halves");
+        var door=Blocks.CHERRY_DOOR.defaultBlockState();var top=p.above();
+        blocks.clear();blocks.put(p.below(),stone);blocks.put(p,door);
+        var doorTop=door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER);
+        check(!GhastProjectionPlan.canWork(client.level,top,doorTop),"door upper half independently requested another door");
+        blocks.put(top,stone);check(GhastProjectionPlan.canWork(client.level,top,doorTop),"door upper obstruction could not be removed");
+
+        // The primary retry may create a dependent half already recorded as failed; only server evidence clears it.
+        blocks.clear();stock(Items.STONE);var upperWork=p.above();
+        var latePair=run(Map.of(upperWork,stone),false,State.CHOOSE);
+        targets(latePair).put(p.getY(),new LinkedHashMap<>(Map.of(head,bedHead)));ledger(latePair).defer(head,bedHead.toString(),"dependent half",true);
+        blocks.put(head,bedHead);call(latePair,"choose");
+        check(ledger(latePair).failed(head)&&targets(latePair).get(p.getY()).containsKey(head),"failed dependent half trusted a prediction without server evidence");
+        echoes(latePair).put(head,bedHead);blocks.remove(head);call(latePair,"transition","choose","echo before world update");call(latePair,"choose");
+        check(ledger(latePair).failed(head),"server echo discarded a still-missing dependent half");
+        blocks.put(head,bedHead);call(latePair,"transition","choose","dependent half confirmed");call(latePair,"choose");
+        check(!ledger(latePair).excluded(head)&&!targets(latePair).get(p.getY()).containsKey(head),"confirmed dependent half remained in failed cache");
+        System.out.println("Passed dependent bed/door placement, obstruction repair, paired confirmation and failed-cache server evidence");
+
+        for(boolean enough:new boolean[]{false,true}){
+            blocks.clear();GhastInventory.have=enough?Map.of(Items.STONE,1L):Map.of();
+            var emptyRefill=run(Map.of(p,stone),false,State.CHOOSE);call(emptyRefill,"transition","back","fixture refill");call(emptyRefill,"transition","supply","fixture back stable");
+            set(emptyRefill,"supplyPosition",mount.position());set(emptyRefill,"supplyLayer",p.getY());
+            set(emptyRefill,"supplyWindow",Map.of(Items.COBBLESTONE,1L));
+            var receipt=(GhastSupply)memory.allocateInstance(GhastSupply.class);set(receipt,"ready",true);set(receipt,"stage","check");set(emptyRefill,"supply",receipt);
+            try{call(emptyRefill,"supply");check(enough&&state(emptyRefill)==State.ARM,"zero-order refill repeated despite a real material shortage");}
+            catch(IllegalStateException failure){check(!enough&&failure.getMessage().contains("已停止空补货循环"),"empty refill stopped for an unrelated reason: "+failure);}
+            check(get(emptyRefill,"supply")==null,"completed empty refill retained a delivery object");
+        }
+        System.out.println("Passed zero-order refill mismatch stop and sufficient-inventory continuation");
 
         for(boolean lateEcho:new boolean[]{false,true}){
             blocks.clear();blocks.put(p,stone);stock(Items.STONE);var r=run(Map.of(p,stone),false,State.FLY);call(r,"nextStop");

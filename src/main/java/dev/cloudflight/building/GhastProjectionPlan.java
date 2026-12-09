@@ -307,7 +307,10 @@ public final class GhastProjectionPlan {
             && !GhastBuildTools.ignitionRequired(wanted,actual) && !GhastBuildTools.toggleOnly(wanted,actual);
     }
     public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
-        return requiresRepair(wanted,world.getBlockState(pos)) || hasSupport(world,pos,wanted);
+        // Beds and doors create their second half from the primary placement; it cannot consume another item.
+        boolean secondary=wanted.getBlock() instanceof DoorBlock && wanted.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER
+            || wanted.getBlock() instanceof BedBlock && wanted.getValue(BedBlock.PART)==BedPart.HEAD;
+        return requiresRepair(wanted,world.getBlockState(pos)) || !secondary && hasSupport(world,pos,wanted);
     }
     public int highestPlaced(){return highestPlaced;}
     /** Layered handoff continues the highest already-built layer, or the first unbuilt layer above it. */

@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
     public static boolean requiresLook(BlockState state) {
-        return state.getBlock() instanceof ChestBlock;
+        return state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BedBlock;
     }
     public static boolean protocolRejected(BlockState wanted,BlockState actual) {
         return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)

@@ -19,6 +19,10 @@ import net.minecraft.core.Direction;
 public final class GhastBlockMatchTest {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
+        for(var facing:Direction.Plane.HORIZONTAL)
+            if(!GhastPrinter.requiresLook(bed.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING,facing)))
+                throw new AssertionError("first bed placement did not use native facing");
         var dirt=Blocks.DIRT.defaultBlockState();var grass=Blocks.GRASS_BLOCK.defaultBlockState();
         if(!GhastProjectionPlan.matches(dirt,grass))throw new AssertionError("natural grass spread requeued completed dirt");
         if(GhastProjectionPlan.matches(grass,dirt))throw new AssertionError("exposed grass was accepted as dirt");
