@@ -59,6 +59,30 @@ public final class GhastSupplyDeliveryTest {
         GhastInventory.have=Map.of(Items.STONE,64L);partial.tick();stableFull(partial);check(partial.ready(),"remaining delayed items were not accepted");
         var busy=start();cloud.busyFlag=true;GhastInventory.have=Map.of(Items.STONE,64L);busy.tick();check((long)get(busy,"receivedAt")>0&&GhastBuilder.events.contains("delivery_materials_observed"),"busy HTTP hid actual pickup observation");cloud.busyFlag=false;stableFull(busy);check(busy.ready(),"pickup after busy request did not complete");
         var original=start();original.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");var saved=original.checkpoint();var recovered=GhastSupply.recover(saved);recovered.tick();check(recovered.pending()&&!recovered.ready()&&cloud.posts==0,"reconnect reused stale elapsed time to close an uncollected order");
+        var oldPartial=start().checkpoint();oldPartial.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 32/64 · ");
+        GhastInventory.have=Map.of(Items.STONE,32L);int reads=cloud.requests;var review=GhastSupply.recover(oldPartial);review.tick();
+        check(review.pending()&&cloud.requests>reads&&cloud.posts==0,"saved partial timeout blocked fresh original-order review");
+        window=get(review,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(review,"next",0L);review.tick();
+        check(review.pending()&&!review.ready()&&cloud.posts==0,"recovered unknown legacy order closed without acknowledgement");
+        review.confirmLegacyPartial("");cloud.active=true;set(review,"next",0L);review.tick();
+        check(review.pending()&&!review.ready()&&cloud.posts==0,"manual legacy review bypassed active-task check");
+        cloud.active=false;set(review,"next",0L);review.tick();check(review.pending(),"manual legacy review skipped pickup grace");
+        window=get(review,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(review,"next",0L);review.tick();
+        check(review.ready()&&!review.pending()&&cloud.posts==0&&GhastBuilder.events.contains("partial_delivery_closed"),"acknowledged legacy partial did not close with verified pickup and no resubmit");
+        var lostConfirmation=GhastSupply.recover(oldPartial);lostConfirmation.confirmLegacyPartial("");lostConfirmation=GhastSupply.recover(lostConfirmation.checkpoint());
+        check(!(boolean)get(lostConfirmation,"legacyPartialConfirmed"),"manual legacy acknowledgement survived an unverified restart");
+        var failedOriginal=oldPartial.deepCopy();failedOriginal.addProperty("deliveryKind","FAILED");failedOriginal.addProperty("fatal","操作失败：实物恢复未完成");failedOriginal.addProperty("statusNeedsReview",true);
+        var failure=GhastSupply.recover(failedOriginal);
+        try{failure.confirmLegacyPartial("");throw new AssertionError("failed original could be acknowledged as a partial delivery");}catch(IllegalStateException expected){}
+        try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
+        var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
+        try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
+        var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
+        captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
+        GhastInventory.have=Map.of(Items.STONE,566L);var legacy629=GhastSupply.recover(captured);legacy629.confirmLegacyPartial("");legacy629.tick();
+        check((long)get(legacy629,"receivedCount")==566&&legacy629.pending(),"captured 566/629 original lost its actual receipt or skipped fresh review");
+        window=get(legacy629,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(legacy629,"next",0L);legacy629.tick();
+        check(legacy629.ready()&&!legacy629.pending()&&cloud.posts==0&&GhastInventory.have.getOrDefault(Items.OAK_FENCE,0L)==0,"captured legacy partial did not close or invented the missing 63 fences");
         var inventory=new com.google.gson.JsonObject();var rows=new com.google.gson.JsonArray();inventory.add("items",rows);
         var empty=new com.google.gson.JsonObject();empty.addProperty("itemId","minecraft:shulker_box");empty.addProperty("itemKey","minecraft:shulker_box|"+"a".repeat(40));empty.addProperty("available",2);empty.addProperty("nbtJson","null");empty.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");empty.add("shulkerContents",new com.google.gson.JsonArray());rows.add(empty);
         var named=empty.deepCopy();named.addProperty("itemKey","minecraft:shulker_box|"+"b".repeat(40));named.addProperty("metaJson","{\"components\":[{\"type\":\"custom_name\",\"data\":\"纪念盒\"}]}");rows.add(named);

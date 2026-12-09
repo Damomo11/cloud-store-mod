@@ -28,6 +28,10 @@ public final class BuildCheckCacheTest {
         check(BuildCheckCache.geometry(p,retry,scope)&&!BuildCheckCache.fresh(retry),"cloud-only failure needlessly invalidated unchanged scene geometry");
         var scanFailure=saved.deepCopy();scanFailure.addProperty("materialsComplete",false);scanFailure.addProperty("unknown",4);scanFailure.add("rows",json("{\"rows\":[{\"name\":\"完整现场核算\",\"state\":\"未通过\"}]}").get("rows"));
         check(!BuildCheckCache.geometry(p,BuildCheckCache.preserve(saved,scanFailure),scope),"unknown scan was laundered into a usable scene by cached complete data");
+        var progressed=saved.deepCopy();progressed.addProperty("materialsComplete",false);progressed.addProperty("remaining",5);progressed.add("materials",json("{\"minecraft:dirt\":5}"));progressed.addProperty("summary","cloud timeout");
+        var freshScene=BuildCheckCache.preserve(saved,progressed);
+        check(freshScene.getAsJsonObject("materials").get("minecraft:dirt").getAsLong()==5&&freshScene.get("remaining").getAsLong()==5,"failed warehouse refresh reverted newly observed building progress");
+        check(freshScene.getAsJsonObject("warehouseQuote").isEmpty()&&!BuildCheckCache.stock(freshScene,scope,"owner-a"),"fresh demand reused the previous larger stock/craft quote");
         failed=failed.deepCopy();failed.addProperty("materialsComplete",false);failed.addProperty("owner","owner-b");failed.remove("materials");check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another warehouse inherited cached stock");
         failed.addProperty("owner","owner-a");failed.addProperty("sourceSha256","d".repeat(64));check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another projection inherited cached demand");
         changed=saved.deepCopy();changed.addProperty("cancelled",true);check(BuildCheckCache.fatal(changed),"cancelled check could authorize start");

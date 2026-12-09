@@ -95,6 +95,7 @@ public final class GhastBuilderControlTest {
     }
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
+        materialProgress();
         // Every route exit must return through a legal state, regardless of how that route started.
         for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){
             blocks.clear();stock(Items.STONE);var r=run(Map.of(p,stone),false,from);set(r,"routeRound",round);call(r,"nextStop");
@@ -377,5 +378,27 @@ public final class GhastBuilderControlTest {
         journal.flush();check(journal.failure().isEmpty(),journal.failure());
         String events=Files.readString(journal.directory().resolve("events.jsonl"));check(!events.contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");
         System.out.println("Passed actual coordinator replay: all route exits, same-layer support/refill, ranged versus native covered targets, unloaded targets, bounded/individual/later echoes, honest HUD and539 in-reach normal placements with8 refill cycles before Y241");
+    }
+    static void materialProgress()throws Exception{
+        blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();
+        var below=new BlockPos(0,239,0);var placed=new BlockPos(0,240,0);var needed=new BlockPos(1,240,0);var future=new BlockPos(2,241,0);
+        var wanted=new LinkedHashMap<BlockPos,BlockState>();for(var pos:List.of(below,placed,needed,future))wanted.put(pos,stone);
+        var run=run(wanted,false,State.CHOOSE);set(run,"layer",240);blocks.put(placed,stone);
+        var data=new BuildProjectData(Files.createTempDirectory("material-progress").resolve("projects.json"));
+        var project=data.create("partly-built","a".repeat(24)+"/"+UUID.randomUUID(),"minecraft:overworld","fixture",new com.google.gson.JsonObject(),"b".repeat(64),"");
+        var oldData=field(BuildProjects.class,"data").get(null);var oldId=field(BuildProjects.class,"runningId").get(null);
+        var oldRun=field(GhastBuilder.class,"instance").get(null);var oldRunning=field(GhastBuilder.class,"running").get(null);
+        try{
+            field(BuildProjects.class,"data").set(null,data);field(BuildProjects.class,"runningId").set(null,project.id());
+            field(GhastBuilder.class,"instance").set(null,run);field(GhastBuilder.class,"running").set(null,true);
+            var demand=GhastBuilder.materialDemand(project.id());
+            check(demand!=null&&demand.equals(Map.of("minecraft:stone",2L)),"material display charged already built blocks or lower gaps during upward construction");
+            blocks.put(needed,stone);client.player.tickCount+=20;
+            check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",1L)),"material display did not follow real placement progress");
+            check(GhastBuilder.materialDemand("another-project")==null,"material display crossed project boundaries");
+        }finally{
+            field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,oldRunning);
+            field(BuildProjects.class,"data").set(null,oldData);field(BuildProjects.class,"runningId").set(null,oldId);blocks.clear();
+        }
     }
 }

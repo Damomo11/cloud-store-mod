@@ -17,6 +17,7 @@ public final class BuildMaterialsModal implements ModalDialog {
     private String error="",revision="";
     private HubShellScreen shell;
     private Runnable returnAction;
+    private boolean refreshRequested;
     private void back(){if(returnAction!=null)returnAction.run();else shell.openModal(this);}
     public static void inspect(HubShellScreen shell,String id,String item){
         var modal=new BuildMaterialsModal(id);modal.shell=shell;modal.returnAction=shell::closeModal;
@@ -30,6 +31,7 @@ public final class BuildMaterialsModal implements ModalDialog {
     /** Single source of truth for whether crafting can start (shared by BuildView and detail modal). */
     public static String craftBlocker(String projectId,String onlyItem){
         var cloud=FlightClient.instance().warehouse();
+        if(GhastBuilder.active())return "请先暂停施工再合成材料";
         if(!cloud.loggedIn())return "请先登录云仓";
         if(cloud.busy())return "云仓正在处理其他请求，请稍候";
         var job=BuildProjects.checking();
@@ -38,6 +40,7 @@ public final class BuildMaterialsModal implements ModalDialog {
         if(BuildProjects.materialPending(projectId))return "请先核对上次合成结果";
         var project=BuildProjects.data().get(projectId);
         if(project==null)return "未选中建筑工程";
+        if(project.unresolvedOrder())return "请先核对原取货单";
         var checked=BuildProjects.data().check(projectId);
         boolean stockOk=BuildProjects.reusableCheck(projectId)&&BuildCheckCache.stock(checked,project.scope(),cloud.owner())
             &&BuildProjects.metric(checked,"unknown")==0&&BuildProjects.metric(checked,"unknownCost")==0;
@@ -55,8 +58,11 @@ public final class BuildMaterialsModal implements ModalDialog {
     private boolean querying(){var job=BuildProjects.checking();return job!=null&&!job.done()&&job.projectId().equals(id);}
     private void attempt(Runnable action){try{action.run();error="";shell.rebuildPreservingFocus();}catch(RuntimeException e){error=FlightClient.message(e);}}
     @Override public void init(HubShellScreen shell,int x,int y,int w,int h){
+        if(!refreshRequested&&!BuildProjects.materialBusy()&&!GhastBuilder.active()){
+            refreshRequested=true;try{BuildProjects.prepareCheck();}catch(Exception e){error=FlightClient.message(e);}
+        }
         this.shell=shell;int unit=(w-32)/3;var cloud=FlightClient.instance().warehouse();var list=materials();
-        var query=shell.button("刷新库存",x+10,y+4,unit,20,HubButton.Variant.SECONDARY,()->{try{BuildProjects.prepareCheck();error="";shell.rebuildPreservingFocus();}catch(Exception e){error=FlightClient.message(e);}});query.active=!BuildProjects.materialBusy()&&!querying();query.tooltip("复用有效现场，只更新本地条件与云仓材料");
+        var query=shell.button("刷新材料",x+10,y+4,unit,20,HubButton.Variant.SECONDARY,()->{try{BuildProjects.prepareCheck();error="";shell.rebuildPreservingFocus();}catch(Exception e){error=FlightClient.message(e);}});query.active=!BuildProjects.materialBusy()&&!querying()&&!GhastBuilder.active();query.tooltip("重新对照投影与现场，扣除已完成部分，再查询随身与云仓材料");
         String blocker=craftBlocker(id,"");
         var craft=shell.button("一键合成缺料",x+16+unit,y+4,unit,20,HubButton.Variant.PRIMARY,()->craft(""));craft.active=blocker.isEmpty();craft.tooltip(blocker.isEmpty()?"逐项交给云仓机器人合成；不会取货，也不在背包合成":blocker);
         var stop=shell.button("停止后续",x+22+2*unit,y+4,unit,20,HubButton.Variant.GHOST,()->attempt(BuildProjects::stopMaterialWork));stop.active=BuildProjects.materialBusy();stop.tooltip("停止后续待合成项；已提交给机器人的任务仍需核对");
@@ -183,7 +189,7 @@ public final class BuildMaterialsModal implements ModalDialog {
         var wrapped=hostFont().split(Component.literal(status),w-24);for(int i=0;i<Math.min(2,wrapped.size());i++)g.text(hostFont(),wrapped.get(i),x+12,y+31+i*12,error.isEmpty()?HubTheme.TEXT:HubTheme.WARN);
         long missing=list.stream().filter(r->r.missing()>0).count();HubTheme.text(g,hostFont(),"共 "+list.size()+" 种材料 · 缺 "+missing+" 种 · 第 "+(page+1)+" / "+Math.max(1,(list.size()+rows-1)/rows)+" 页",x+12,y+60,w-24,HubTheme.MUTED);
         for(int i=0;i<rows&&page*rows+i<list.size();i++){var row=list.get(page*rows+i);HubTheme.text(g,hostFont(),"还需 "+row.required()+" · 随身 "+row.carried()+" · 云仓 "+row.warehouse()+" · 仍缺 "+row.missing(),x+14,y+100+i*34,w-28,row.missing()>0?HubTheme.WARN:HubTheme.MUTED);}
-        if(list.isEmpty()&&!querying())HubTheme.text(g,hostFont(),"暂无材料数据；点击左上角“刷新库存”进行检查。",x+12,y+88,w-24,HubTheme.MUTED);
+        if(list.isEmpty()&&!querying())HubTheme.text(g,hostFont(),check.has("materials")?"当前施工范围没有剩余材料需求。":"暂无材料数据；点击左上角“刷新材料”核对现场。",x+12,y+88,w-24,HubTheme.MUTED);
     }
     @Override public boolean mouseScrolled(double mx,double my,double horizontal,double vertical){page=Math.max(0,page-(int)Math.signum(vertical));shell.rebuildPreservingFocus();return true;}
 }

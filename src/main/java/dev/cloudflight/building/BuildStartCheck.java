@@ -45,8 +45,8 @@ public final class BuildStartCheck {
             if(!initialized){
                 initialized=true;rows.addAll(BuildProjects.localChecks(project.id()));
                 if(!project.dimension().equals(FlightClient.instance().dimension())){finish();return;}
-                if(project.unresolvedOrder()){sceneReady=true;rows.add(new Row("提示","原单对账","先核对原乐魂背顶的实收，再恢复现场扫描"));}
-                else if(reuse){
+                if(project.unresolvedOrder())rows.add(new Row("提示","原单对账","只读核算现场与材料；原取货单继续保留，核对前不下新单"));
+                if(reuse){
                     var needed=new LinkedHashMap<Item,Long>();BuildMaterialPlan.counts(cached.getAsJsonObject("materials")).forEach((id,n)->needed.put(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id)),n));demand=needed;sceneReady=true;
                     rows.add(new Row("通过","投影绑定","复用已核算的工程绑定；实际开工会恢复并核对"));rows.add(new Row("提示","完整现场核算","复用上次核算 · "+HubCloudApi.text(cached,"scanAt",HubCloudApi.text(cached,"at",""))));
                     supportWarning(HubCloudApi.number(cached,"unsupportedSource",0));
@@ -68,7 +68,7 @@ public final class BuildStartCheck {
                 status="核对云仓在线状态与当前任务";
                 cloud.buildingRequest("/api/me",null,result->{if(done)return;meRead=true;requested=false;row(true,"云仓连接","已收到云仓在线状态与本人任务查询结果");serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;if(!serverTask.isJsonNull())rows.add(new Row("提示","云仓当前任务","当前已有任务，合成和施工前仍需等待或核对"));},reason->{if(!done){row(false,"云仓连接",reason);finish();}});return;
             }
-            if(project.unresolvedOrder()){rows.add(new Row("提示","原取货单","继续时先在原乐魂背顶核对原单，本次不新取货"));finish();return;}
+            if(project.unresolvedOrder())rows.add(new Row("提示","原取货单","继续时先在原乐魂背顶核对原单，本次仅预览材料，不新取货"));
             inventory=GhastInventory.counts(false);
             var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn() || !owner.equals(cloud.owner())){row(false,"云仓材料","云仓未登录或所选仓库变化，请重新选择默认仓库后检测");finish();return;}
             JsonObject body=GhastStock.request(demand,cloud,false);

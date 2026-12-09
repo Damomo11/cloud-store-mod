@@ -44,7 +44,7 @@ public final class BuildInfoModal implements ModalDialog {
         if(mode==Mode.CHECK){
             var next=BuildProjects.workflow();
             var proceed=shell.button(next.label(),x+104,y+h-28,94,20,HubButton.Variant.PRIMARY,()->{
-                try{if(BuildProjects.workflow().action()==BuildWorkflow.Action.MATERIALS)shell.openModal(new BuildMaterialsModal(id));else BuildProjects.resumeSelected();}catch(Exception e){error=FlightClient.message(e);}
+                try{if(BuildProjects.workflow().action()==BuildWorkflow.Action.MATERIALS)shell.openModal(new BuildMaterialsModal(id));else if(BuildProjects.workflow().action()==BuildWorkflow.Action.RECONCILE)shell.openModal(new BuildDeliveryModal(id));else BuildProjects.resumeSelected();}catch(Exception e){error=FlightClient.message(e);}
             });
             proceed.active=next.enabled()&&Set.of(BuildWorkflow.Action.START,BuildWorkflow.Action.RESUME,BuildWorkflow.Action.RECONCILE,BuildWorkflow.Action.REPAIR,BuildWorkflow.Action.MATERIALS).contains(next.action());proceed.tooltip(next.hint());
         }else if(mode==Mode.DETAILS){

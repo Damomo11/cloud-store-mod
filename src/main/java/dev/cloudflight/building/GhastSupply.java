@@ -54,6 +54,7 @@ public final class GhastSupply {
     private String recoveryReceipt="";
     private int emptyBoxTarget;
     private boolean originalOnly,looseOnly;
+    private boolean legacyPartialConfirmed;
 
     public GhastSupply(Map<Item,Long> demand,boolean preflight) {
         this.demand=new LinkedHashMap<>(demand);this.preflight=preflight;
@@ -167,9 +168,25 @@ public final class GhastSupply {
         supply.resumeOriginal();return supply;
     }
     void resumeOriginal(){
-        if(!submitted||!trackedRequest||hasServerReceipt)return;
+        if(!submitted)return;
         reviewStarted=System.currentTimeMillis();
-        if(statusNeedsReview){fatal="";statusNeedsReview=false;stage="uncertain";next=0;}
+        if(statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED||reviewableFailure(fatal)){
+            fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";next=0;deliveryWindow.reset();
+        }
+    }
+    private static boolean reviewableFailure(String reason){
+        return reason.startsWith("机器人任务已结束，但实物仍未收齐")||reason.equals("订单响应不明确，保留原单等待核对，尚未补发");
+    }
+    public static boolean canConfirmLegacyPartial(JsonObject saved){
+        String reason=HubCloudApi.text(saved,"fatal","");
+        return HubCloudApi.flag(saved,"submitted")&&!HubCloudApi.flag(saved,"trackedRequest")
+            &&!HubCloudApi.text(saved,"deliveryKind","").equals("FAILED")&&(reason.isEmpty()||reviewableFailure(reason));
+    }
+    /** Explicit player acknowledgement is needed when an older server cannot return an order receipt. */
+    public void confirmLegacyPartial(String originalRequest){
+        if(!requestId.equals(originalRequest)||!canConfirmLegacyPartial(checkpoint()))throw new IllegalStateException("原取货单已变化或仍有失败需要核对，请重新打开原单明细");
+        resumeOriginal();legacyPartialConfirmed=true;originalOnly=true;stage="receive";next=0;deliveryWindow.reset();
+        GhastBuilder.record("legacy_partial_confirmed",Map.of("requestId",requestId,"expected",ids(expected),"lastVerified",ids(lastReceived)));
     }
     public void message(String raw) {
         if(!submitted)return;String reply=HubCraftReply.trustedMessage(raw,cloud.selfName(),List.of(receiptBot,cloud.effectiveBot()));
@@ -177,7 +194,8 @@ public final class GhastSupply {
         deliveryMessage=reply;deliveryReceiptAt=System.currentTimeMillis();deliveryWindow.notice(deliveryReceiptAt);
         if(kind!=HubDeliveryReply.Kind.SENT||deliveryKind==HubDeliveryReply.Kind.OTHER)deliveryKind=kind;
         next=Math.min(next,deliveryReceiptAt+1000);
-        if(kind==HubDeliveryReply.Kind.FAILED)fatal=reply;
+        if(kind==HubDeliveryReply.Kind.FAILED){fatal=reply;statusNeedsReview=false;legacyPartialConfirmed=false;}
+        else if(reviewableFailure(fatal))resumeOriginal();
         GhastBuilder.record(kind==HubDeliveryReply.Kind.FAILED?"delivery_failed":"delivery_report",Map.of("bot",receiptBot,"kind",kind.name(),"message",reply,"requestedAt",started,"order",order,"reportedAt",deliveryReceiptAt));
     }
     private void request(String route,JsonObject body,java.util.function.Consumer<JsonObject> result) {
@@ -309,7 +327,7 @@ public final class GhastSupply {
                 if(trackedRequest){lookupOriginal(now);return;}
                 request("/api/me",null,r -> {
                     if(r.has("active") && r.get("active").isJsonObject())stage="receive";
-                    else fatal="订单响应不明确，保留原单等待核对，尚未补发";
+                    else {statusNeedsReview=true;fatal="订单响应不明确，保留原单等待核对，尚未补发";}
                 });
             }
             default -> throw new IllegalStateException("未知补货阶段 "+stage);
@@ -530,7 +548,7 @@ public final class GhastSupply {
         if(now-started>15000)request("/api/me",null,r -> {
             long checked=System.currentTimeMillis();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);observeDelivery(checked);
             if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)&&(!trackedRequest||hasServerReceipt&&receiptMatches())){finishDelivery(checked);return;}
-            if(idle && (!hasServerReceipt || receiptMatches()) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE)) {
+            if(idle && (!hasServerReceipt || receiptMatches()) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE||legacyPartialConfirmed)) {
                 var actual=carried();
                 var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,n-lastReceived.getOrDefault(type,0L))));
                 boolean missing=false;
@@ -543,12 +561,12 @@ public final class GhastSupply {
                 boolean progressed=receivedCount>0;
                 partialBatches=progressed?0:partialBatches+1;
                 if(partialBatches>=3)throw new IllegalStateException("连续三次无实物到账，需要核对云仓流水 "+ids(diff));
-                submitted=delivery=false;receivedAt=0;
+                submitted=delivery=false;receivedAt=0;fatal="";
                 if(originalOnly){ready=true;return;}
                 if(emptyBoxTarget>0){emptyBoxTarget=Math.max(0,emptyBoxTarget-(int)receivedCount);if(emptyBoxTarget==0){ready=true;return;}stage="emptyStock";}
                 else stage="stock";
             } else {
-                if(idle&&deliveryWindow.unconfirmedTooLong(checked)&&!inventoryComplete)throw new IllegalStateException("机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 "+receivedCount+"/"+expected.values().stream().mapToLong(Long::longValue).sum()+" · "+deliveryMessage);
+                if(idle&&deliveryWindow.unconfirmedTooLong(checked)&&!inventoryComplete){statusNeedsReview=true;throw new IllegalStateException("机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 "+receivedCount+"/"+expected.values().stream().mapToLong(Long::longValue).sum()+" · "+deliveryMessage);}
                 next=checked+(idle?3000:15000);if(checked-started>300000)error="机器人交货超过五分钟";
             }
         });

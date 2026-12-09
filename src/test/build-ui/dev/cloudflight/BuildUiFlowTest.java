@@ -6,6 +6,7 @@ public final class BuildUiFlowTest {
  static HubButton buttonStartingWith(HubShellScreen s,String prefix){return s.buttons.stream().filter(b->b.label.startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("Missing prefix "+prefix+" in "+s.buttons.stream().map(b->b.label).toList()));}
  static void layout(HubShellScreen s,int width,int height){for(var a:s.buttons){check(a.x>=0&&a.y>=0&&a.w>0&&a.h>0&&a.x+a.w<=width&&a.y+a.h<=height,"offscreen "+a.label+" at "+width+"x"+height);for(var b:s.buttons)if(a!=b)check(!(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h),"overlap "+a.label+" / "+b.label+" at "+width+"x"+height);}}
  public static void main(String[] args)throws Exception {
+  net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();
   BuildProjects.store=new BuildProjectData(Files.createTempDirectory("build-ui").resolve("projects.json"));var p=BuildProjects.store.create("宝塔","a".repeat(24)+"/"+java.util.UUID.randomUUID(),"minecraft:overworld","fixture",new JsonObject(),"b".repeat(64),"");BuildProjects.selected="";
   for(int width:new int[]{320,440,490,560,720}){
    var empty=new HubShellScreen();new BuildView().init(empty,0,0,width,300);layout(empty,width,300);
@@ -22,13 +23,16 @@ public final class BuildUiFlowTest {
   try{manualPanel.tick();check(mc.screenChanges==screenChanges,"opening the panel during a run was silently dismissed instead of leaving takeover to the coordinator");}
   finally{GhastBuilder.running=false;}
   for(int width:new int[]{320,440,490,560,720}){
+   BuildProjects.job=null;int beforeRefresh=BuildProjects.refreshes;
    var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,width,300);layout(shell,width,300);
    for(String tab:new String[]{"概览","条件","材料"}){
     button(shell,tab).action.run();shell.buttons.clear();view.init(shell,0,0,width,300);layout(shell,width,300);
    }
-   check(BuildProjects.checks==0&&BuildProjects.refreshes==0&&!BuildProjects.loaded,"browsing tabs queried or loaded a projection");
+   check(BuildProjects.checks==0&&BuildProjects.refreshes==beforeRefresh+1&&BuildProjects.starts==0&&!BuildProjects.loaded,"material tab did not refresh once without starting construction");
    view.removed();var reopened=new BuildView();shell.buttons.clear();reopened.init(shell,0,0,width,300);check(shell.state().buildingTab==2,"reopening lost active tab");
+   check(BuildProjects.refreshes==beforeRefresh+1,"panel rebuild duplicated an in-flight material scan");
   }
+  BuildProjects.job=null;BuildProjects.refreshes=0;
   var shell=new HubShellScreen();var view=new BuildView();view.init(shell,0,0,560,300);
   button(shell,"检查材料与现场").action.run();check(BuildProjects.refreshes==1&&BuildProjects.starts==0,"check button did not prepare check");
   shell.buttons.clear();view.init(shell,0,0,560,300);button(shell,"取消检查").action.run();check(BuildProjects.job.cancelled,"explicit cancel did not stop detection");
@@ -46,8 +50,10 @@ public final class BuildUiFlowTest {
   var shortageStart=button(shell,"开始自动建造");check(shortageStart.active&&shortageStart.tip.contains("不足"),"known shortage blocked an otherwise ready start or lost its warning");
   button(shell,"查看缺料").action.run();check(shell.state().buildingTab==2&&shell.state().buildingOnlyMissing&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
   shell.state().buildingOnlyMissing=false;shell.buttons.clear();view.init(shell,0,0,560,340);
+  check(BuildProjects.refreshes==requests+1,"material tab reused old quantities instead of checking current world progress");
   var tile=button(shell,"泥土");check(tile.style==HubButton.Variant.DANGER&&tile.tileItem.equals("minecraft:dirt")&&tile.tileCount==11&&tile.tilePrefix.equals("-"),"missing material tile did not show missing count/red background");
-  button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==requests+1&&BuildProjects.checks==1,"material refresh used explicit full scene scan");
+  BuildProjects.job.done=true;shell.buttons.clear();view.init(shell,0,0,560,340);
+  button(shell,"刷新材料").action.run();check(BuildProjects.refreshes==requests+2&&BuildProjects.checks==1,"material refresh did not prepare a fresh material check");
   BuildProjects.job=null;
   BuildProjects.materials=java.util.List.of(
    new BuildMaterialPlan.Material("minecraft:diamond","钻石",5,1,4,0,"sufficient","","",java.util.Map.of()),
@@ -65,8 +71,23 @@ public final class BuildUiFlowTest {
    check(shell.modal==null&&(fail?shell.message.contains("未启动"):shell.message.contains("后台检查")),"create transition lost project or hid preparation failure");
    BuildProjects.job=null;
   }
-  BuildProjects.checkFails=false;BuildChecklistUiTest.run();BuildProjectionLeaseTest.run();stateAndDeleteUi();cameraSafety();
+  BuildProjects.checkFails=false;BuildChecklistUiTest.run();BuildProjectionLeaseTest.run();deliveryReviewUi();stateAndDeleteUi();cameraSafety();
   System.out.println("Passed redesigned beginner-friendly building dashboard: five widths, guided workflow, deduplicated conditions, grouped materials, single-step create, and safety locks");
+ }
+ static void deliveryReviewUi(){
+  BuildProjects.pending=JsonParser.parseString("{\"requestId\":\"fixture-original\",\"trackedRequest\":false,\"expected\":{\"minecraft:oak_fence\":63,\"minecraft:stone\":566},\"verifiedDelta\":{\"minecraft:stone\":566}}").getAsJsonObject();
+  var project=BuildProjects.selected();BuildProjects.job=null;BuildProjects.store.update(project.id(),"paused","原单待核对",0,629,101,true,"","");
+  int starts=BuildProjects.starts;var shell=new HubShellScreen();new BuildView().init(shell,0,0,560,300);
+  button(shell,"核对原单并继续").action.run();check(shell.modal instanceof BuildDeliveryModal&&BuildProjects.starts==starts,"pending order bypassed its review details");
+  check(BuildMaterialsModal.craftBlocker(project.id(),"").contains("原取货单"),"read-only material preview allowed crafting before original withdrawal reconciliation");
+  var modal=(BuildDeliveryModal)shell.modal;shell.buttons.clear();
+  modal.init(shell,0,0,520,300);layout(shell,520,300);
+  modal.render(new net.minecraft.client.gui.GuiGraphicsExtractor(),0,0,0,0,0,520,300);
+  check(BuildProjects.starts==starts&&BuildProjects.partialConfirmations==0,"opening old-order review changed or restarted the order");
+  button(shell,"确认原任务已结束并核对").action.run();check(BuildProjects.starts==starts+1&&BuildProjects.partialConfirmations==1,"explicit partial-review confirmation did not resume reconciliation");
+  BuildProjects.pending.addProperty("trackedRequest",true);shell.buttons.clear();modal.init(shell,0,0,520,300);
+  check(shell.buttons.stream().noneMatch(b->b.label.startsWith("确认原任务")),"tracked delivery exposed manual receipt bypass");
+  BuildProjects.pending=null;int after=BuildProjects.starts;button(shell,"重新查询原单").action.run();check(BuildProjects.starts==after,"stale original-order modal started a new construction task");
  }
  static void cameraSafety(){var mc=net.minecraft.client.Minecraft.getInstance();var player=mc.player;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"body camera blocked automation");var foreign=new Object();mc.camera=foreign;check(dev.cloudflight.compat.AutomationCameraGuard.detached(),"foreign camera not detected");try{dev.cloudflight.compat.AutomationCameraGuard.requireBody();throw new AssertionError("foreign camera permitted automation");}catch(IllegalStateException expected){}check(mc.camera==foreign,"guard modified another mod's camera");mc.player=null;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"disconnected camera treated as active");mc.player=player;mc.camera=player;}
  static void stateAndDeleteUi()throws Exception{

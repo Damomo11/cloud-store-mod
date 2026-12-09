@@ -154,6 +154,29 @@ public final class GhastBuilder {
     }
     public static boolean active(){return running;}
     public static boolean pendingOrder(){return instance!=null && instance.supply!=null && instance.supply.pending();}
+    public static JsonObject pendingSupply(){return pendingOrder()?instance.supply.checkpoint():null;}
+    private long materialDisplayTick=Long.MIN_VALUE;
+    private Map<String,Long> materialDisplay=Map.of();
+    public static Map<String,Long> materialDemand(String projectId){
+        var run=instance;var project=BuildProjects.running();
+        if(!running||run==null||project==null||!project.id().equals(projectId)||MC.player==null||MC.level==null
+                ||MC.getConnection()!=run.connection||!run.plan.done())return null;
+        long tick=MC.player.tickCount/20;
+        if(run.materialDisplayTick!=tick){
+            var blocks=new LinkedHashMap<BlockPos,BlockState>();
+            if(run.mapArt())blocks.putAll(run.plan.map.window(MC.level,128,false,0,0,false));
+            else for(var row:run.targets.tailMap(run.layer,true).values())for(var entry:row.entrySet()){
+                var pos=entry.getKey();if(!MC.level.hasChunkAt(pos))return null;
+                if(!run.deferred.failed(pos)&&!run.plan.matchesAt(pos,entry.getValue(),MC.level.getBlockState(pos)))blocks.put(pos,entry.getValue());
+            }
+            run.materialDisplay=Map.copyOf(GhastSupply.ids(run.layerDemand(blocks)));run.materialDisplayTick=tick;
+        }
+        return run.materialDisplay;
+    }
+    public static void confirmLegacyPartial(String requestId){
+        if(!running||!pendingOrder())throw new IllegalStateException("原取货单已经变化，请重新核对");
+        instance.supply.confirmLegacyPartial(requestId);checkpoint();
+    }
     public static fi.dy.masa.litematica.world.WorldSchematic projectionWorld(){return running && instance!=null && instance.plan!=null?instance.plan.projectedWorld():null;}
     public static String status(){return instance==null?"未开始":instance.status;}
     public static List<String> progress(){return instance==null?List.of():instance.progress;}

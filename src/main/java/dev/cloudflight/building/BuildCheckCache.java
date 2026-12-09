@@ -27,6 +27,12 @@ public final class BuildCheckCache {
     }
     public static JsonObject preserve(JsonObject previous,JsonObject result){
         if(flag(result,"materialsComplete")||!flag(previous,"materialsComplete")||!HubCloudApi.text(previous,"sourceSha256","").equals(HubCloudApi.text(result,"sourceSha256",""))||!HubCloudApi.text(previous,"scope","").equals(HubCloudApi.text(result,"scope",""))||!HubCloudApi.text(previous,"owner","").equals(HubCloudApi.text(result,"owner","")))return result;
+        if(flag(result,"scanComplete")&&!sceneFailure(result)&&!flag(result,"cancelled")&&HubCloudApi.number(result,"unknown",1)==0&&HubCloudApi.number(result,"unknownCost",1)==0
+                &&result.has("materials")&&!Objects.equals(result.get("materials"),previous.get("materials"))){
+            // New world evidence remains useful even when the subsequent warehouse query failed.
+            result.add("warehouseQuote",new JsonObject());result.addProperty("materialsFresh",false);
+            result.addProperty("refreshError",HubCloudApi.text(result,"summary","云仓查询未完成，已更新现场剩余需求"));return result;
+        }
         boolean invalidScene=!flag(result,"scanComplete")||sceneFailure(result)||HubCloudApi.number(result,"unknown",0)>0||HubCloudApi.number(result,"unknownCost",0)>0||!Objects.equals(result.get("materials"),previous.get("materials"));
         for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost","unsupportedSource")){
             if(previous.has(key))result.add(key,previous.get(key).deepCopy());else result.remove(key);

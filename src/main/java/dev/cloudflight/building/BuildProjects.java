@@ -295,6 +295,19 @@ public final class BuildProjects {
         return GhastBuildJournal.readCheckpoint(checkedJournal(journal),null);
     }
     public static void resumeSelected()throws Exception {var p=selected();if(p==null)throw new IllegalStateException("请在自动建造页创建或选择建筑");resume(p.id());}
+    public static JsonObject pendingSupply(String id)throws Exception {
+        var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");
+        if(!p.scope().equals(scope())||!p.dimension().equals(FlightClient.instance().dimension()))throw new IllegalStateException("请回到工程所在服务器和维度核对原单");
+        if(id.equals(runningId)&&GhastBuilder.pendingOrder())return GhastBuilder.pendingSupply();
+        var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
+        return saved!=null&&HubCloudApi.flag(saved,"unresolvedOrder")?saved.getAsJsonObject("supply").deepCopy():null;
+    }
+    public static boolean canConfirmPartialSupply(String id)throws Exception {var saved=pendingSupply(id);return saved!=null&&GhastSupply.canConfirmLegacyPartial(saved);}
+    public static void confirmPartialSupply(String id,String requestId)throws Exception {
+        var saved=pendingSupply(id);
+        if(saved==null||!requestId.equals(HubCloudApi.text(saved,"requestId",""))||!GhastSupply.canConfirmLegacyPartial(saved))throw new IllegalStateException("原取货单已变化，请重新打开原单明细");
+        resume(id);GhastBuilder.confirmLegacyPartial(requestId);
+    }
     private static boolean pending(BuildProjectData.Project p)throws Exception {
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
         return p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean() || p.id().equals(runningId) && GhastBuilder.pendingOrder();
@@ -436,7 +449,7 @@ public final class BuildProjects {
     public static void prepareCheck()throws Exception {
         if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先暂停当前施工或结束合成队列");var p=Objects.requireNonNull(selected(),"请先选择建筑");
         if(checkJob!=null&&!checkJob.done())return;
-        boolean cached=reusableCheck(p.id());checkJob=new BuildStartCheck(p,cached);log(p,"check_started",cached?"复用现场核算，仅更新本地条件与云仓材料":"首次核算工程现场与材料",Map.of("reusedScene",cached,"withdrawalsSubmitted",0,"craftsSubmitted",0));
+        checkJob=new BuildStartCheck(p);log(p,"check_started","重新核算投影与现场进度，再查询云仓材料",Map.of("reusedScene",false,"withdrawalsSubmitted",0,"craftsSubmitted",0));
     }
     public static BuildStartCheck checking(){return checkJob;}
     public static void cancelCheck(){if(checkJob!=null&&!checkJob.done())checkJob.cancel();}
@@ -489,10 +502,12 @@ public final class BuildProjects {
         return materialPending(id)?"上次合成结果待核对，请先查询；不会自动重发":"查询只预览库存；合成与 QQ 提醒均由按钮发起";
     }
     public static List<BuildMaterialPlan.Material> materialRows(String id){
-        var check=data().check(id);if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean())return List.of();
+        var check=data().check(id);if(!check.has("materials")||!HubCloudApi.flag(check,"scanComplete")&&!HubCloudApi.flag(check,"materialsComplete"))return List.of();
         var p=data().get(id);var cloud=FlightClient.instance().warehouse();if(p==null||!p.scope().equals(scope())||!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))return List.of();
         var quote=cloud.owner().equals(HubCloudApi.text(check,"owner",""))?check.getAsJsonObject("warehouseQuote"):new JsonObject();
-        return BuildMaterialPlan.parse(BuildMaterialPlan.counts(check.getAsJsonObject("materials")),liveInventory(),quote);
+        var demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));var live=GhastBuilder.materialDemand(id);
+        if(live!=null&&!live.equals(demand)){demand=live;quote=new JsonObject();}
+        return BuildMaterialPlan.parse(demand,liveInventory(),quote);
     }
     private static Object inventoryWorld;private static long inventoryTick=Long.MIN_VALUE;private static Map<String,Long> inventoryCounts=Map.of();
     public static Map<String,Long> liveInventory(){var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return Map.of();long tick=mc.player.tickCount;if(mc.level!=inventoryWorld||tick!=inventoryTick){inventoryWorld=mc.level;inventoryTick=tick;inventoryCounts=Map.copyOf(GhastSupply.ids(GhastInventory.counts(false)));}return inventoryCounts;}
