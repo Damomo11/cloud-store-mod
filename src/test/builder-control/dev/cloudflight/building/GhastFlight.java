@@ -4,6 +4,10 @@ import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.phys.Vec3;
 /** Input boundary; routes are checked separately by the production geometry fixtures. */
 public final class GhastFlight {
+    List<Vec3> remainingWaypoints(){return points.size()<2?List.of():List.copyOf(points.subList(1,points.size()));}
+    public void target(Vec3 point){points=List.of(point);}
+    public void continueTo(Vec3 point){points=List.of(point);}
+    public static Vec3 heightTarget(Vec3 p,double height){return Math.abs(height-p.y)>.2?new Vec3(p.x,height,p.z):null;}
     boolean movingBetweenStops(){return false;}
     Vec3 corner(HappyGhast g,Vec3 dest){return null;}
     public List<Vec3> points=List.of();

@@ -52,7 +52,7 @@ public final class GhastBuilderControlTest {
     }
     static GhastBuilder run(Map<BlockPos,BlockState> wanted,boolean retry,State phase)throws Exception{
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);var run=constructor.newInstance();
-        var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());set(plan,"targets",new TreeMap<Integer,Map<BlockPos,BlockState>>());set(plan,"obstructed",new HashSet<>());
+        var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());set(plan,"tallByLayer",new HashMap<>());set(plan,"targets",new TreeMap<Integer,Map<BlockPos,BlockState>>());set(plan,"obstructed",new HashSet<>());
         set(plan,"buildItems",new LinkedHashSet<>(wanted.values().stream().map(s->s.getBlock().asItem()).toList()));
         var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
         set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));
@@ -112,7 +112,9 @@ public final class GhastBuilderControlTest {
     }
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
-        blockedOrigins();materialProgress();
+        blockedOrigins();
+        realtimeRoute();
+        materialProgress();
         cachedRetryMaterials();
         // Every route exit must return through a legal state, regardless of how that route started.
         for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){
@@ -328,7 +330,7 @@ public final class GhastBuilderControlTest {
         for(double radius:new double[]{0,.1,4.11})for(var block:List.of(Blocks.STONE,Blocks.CHEST)){
             blocks.clear();stock(block.asItem());move(new Vec3(-78927.79777300628,243.00396313809836,-37781.105010995845));
             var far=new BlockPos(-78961,240,-37853);var transfer=run(Map.of(far,block.defaultBlockState()),true,State.CRUISE);
-            set(transfer,"routeRadius",radius);set(transfer,"retryTarget",far);set(transfer,"workY",242.86686665049098);
+            if(radius>0)call(transfer,"routeFor",radius);set(transfer,"retryTarget",far);set(transfer,"workY",242.86686665049098);
             var flight=(GhastFlight)get(transfer,"flight");flight.route(List.of(new Vec3(-78959,242.86686665049098,-37850.5)));
             call(transfer,"cruise",gear);
             check(flight.speedLimit==.34,"empty travel inherited a zero or stale printing radius: "+radius+", speed="+flight.speedLimit);
@@ -440,6 +442,60 @@ public final class GhastBuilderControlTest {
         check((int)get(resume,"layer")==103&&ledger(resume).entries().isEmpty()&&current(resume).containsKey(future),"failed to advance after the final lantern");
         blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
         System.out.println("LANTERN_RESUME_OK cached=8 carried=2 resumed=6 confirmed=6 nextLayer=103");
+    }
+    static void realtimeRoute()throws Exception{
+        blocks.clear();stock(Items.STONE);move(new Vec3(-6,241.3,.5));
+        var stone=Blocks.STONE.defaultBlockState();var cells=new LinkedHashMap<BlockPos,BlockState>();
+        for(int x=0;x<=28;x++)cells.put(new BlockPos(x,240,0),stone);
+        var missed=new BlockPos(2,240,0);var last=new BlockPos(28,240,0);
+        var run=run(cells,false,State.ARM);set(run,"routeRound",0);
+        call(run,"windowDemand");var prepared=get(run,"workRoute");call(run,"beginRoute");
+        var flight=(GhastFlight)get(run,"flight");var goal=flight.goal();
+        check(state(run)==State.CRUISE && get(run,"workRoute")==prepared && goal.x>20,"opening material and flight geometry diverged");
+        for(var p:cells.keySet())if(!p.equals(missed)&&!p.equals(last))acknowledged(run,p);
+        call(run,"prune");move(new Vec3(13,241.3,.5));
+        ((Map<BlockPos,Integer>)get(run,"intentTick")).put(missed,0);set(run,"ticks",5);
+        call(run,"cruise",gear);check(state(run)==State.CRUISE,"fresh placement was retried before its echo window");
+        set(run,"ticks",15);call(run,"cruise",gear);
+        check(state(run)==State.FLY && missed.equals(get(run,"repairTarget")),"missed intermediate cell waited for the end of the layer");
+        call(run,"prepareRepairRoute");
+        check(state(run)==State.CRUISE && flight.goal().x>missed.getX()+3 && flight.goal().x<13,"repair flew to the block centre");
+        move(flight.goal());acknowledged(run,missed);set(run,"ticks",20);call(run,"cruise",gear);
+        check(get(run,"liveTarget")==null && flight.goal().equals(goal) && current(run).keySet().equals(Set.of(last)),"local repair lost the main waypoint or already confirmed work");
+        call(run,"publishProgress");check(((List<String>)get(run,"progress")).stream().anyMatch(line->line.contains("不含临时合成")),"missing construction ETA");
+
+        blocks.clear();move(new Vec3(0,241.3,.5));var slab=Blocks.SANDSTONE_SLAB.defaultBlockState();
+        var replacement=new BlockPos(25,240,0);var changed=run(Map.of(last,stone,replacement,slab),false,State.ARM);
+        set(changed,"routeRound",0);call(changed,"beginRoute");
+        acknowledged(changed,replacement);call(changed,"prune");
+        var oldRun=field(GhastBuilder.class,"instance").get(null);var wasRunning=field(GhastBuilder.class,"running").get(null);
+        try{
+            field(GhastBuilder.class,"instance").set(null,changed);field(GhastBuilder.class,"running").set(null,true);
+            var wrong=slab.setValue(SlabBlock.TYPE,SlabType.TOP);
+            blocks.put(replacement,wrong);GhastBuilder.blockEcho(replacement,wrong);
+            check((boolean)call(changed,"hasWorkMaterial",Map.entry(replacement,slab),GhastInventory.have),
+                "an empty replacement stack prevented removal of a wrong-state slab");
+            blocks.remove(replacement);GhastBuilder.blockEcho(replacement,Blocks.AIR.defaultBlockState());GhastBuilder.blockEcho(replacement,Blocks.AIR.defaultBlockState());
+            field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,wasRunning);
+            check(current(changed).size()==2 && ((Set<BlockPos>)get(changed,"replacements")).contains(replacement),"server break was lost or duplicated");
+            ((Map<BlockPos,GhastWorkMaterials.Requirement>)get(changed,"workMaterials")).put(replacement,GhastWorkMaterials.observe(Blocks.AIR.defaultBlockState(),new Item[]{Items.SANDSTONE_SLAB}));
+            var window=(Map<Item,Long>)call(changed,"windowDemand");
+            check(!window.containsKey(Items.SANDSTONE_SLAB),"a distant mined block reserved replacement stock");
+            set(changed,"ticks",10);call(changed,"cruise",gear);
+            check(state(changed)==State.CRUISE && get(changed,"refillTarget")==null,"distant mined block caused a premature delivery");
+            move(new Vec3(22,241.3,.5));call(changed,"cruise",gear);
+            check(state(changed)==State.SETTLE && replacement.equals(get(changed,"refillTarget")) && get(changed,"supply")==null,"missing replacement did not brake at interaction range");
+            call(changed,"transition","back","stationary");call(changed,"transition","supply","on original anchor");
+            set(changed,"supplyPosition",mount.position());set(changed,"supplyLayer",240);
+            var exact=(Map<Item,Long>)call(changed,"targetSupply",replacement,slab);
+            check(exact.equals(Map.of(Items.SANDSTONE_SLAB,1L)),"exact replacement order contained unrelated material: "+exact);
+            stock(Items.STONE,Items.SANDSTONE_SLAB);call(changed,"supply");
+            check(state(changed)==State.ARM && get(changed,"supply")==null,"late pickup submitted a duplicate order");
+        }finally{
+            field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,wasRunning);
+            blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
+        }
+        System.out.println("Passed shared layer plan, in-flight missed window, range-edge detour, cursor resume, delayed echo, mined cell and late stock");
     }
     static void materialProgress()throws Exception{
         blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();
