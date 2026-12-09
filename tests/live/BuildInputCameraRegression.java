@@ -39,7 +39,7 @@ public final class BuildInputCameraRegression {
     guiChecked=true;write(out,"input-gui-regression-0121.json",Map.of("at",java.time.Instant.now().toString(),"passed",true,"screen",screen.getClass().getName(),"windowActive",mc.isWindowActive(),"captured",mouse.isMouseGrabbed(),"clickScrollLookPointerCancelled",true,"containerAndCursorUnchanged",true,"worldMutations",0,"ordersSubmitted",0,"journal",GhastBuilder.logDirectory().toString()));
    }
    var motion=GhastBuilder.cameraMotion();var camera=mc.gameRenderer.mainCamera();
-   if(locked && motion!=null && screen==null && mc.options.getCameraType().isFirstPerson()){
+   if(locked && BuildInput.background() && motion!=null && screen==null && mc.options.getCameraType().isFirstPerson()){
     double t=(System.nanoTime()-started)/1e9;double speed=motion.horizontalDistance();double target=Math.toDegrees(Math.atan2(-motion.x,motion.z));
     var row=new LinkedHashMap<String,Object>();row.put("t",t);row.put("speed",speed);row.put("targetYaw",target);row.put("cameraYaw",camera.yRot());row.put("cameraPitch",camera.xRot());row.put("playerYaw",mc.player.getYRot());row.put("playerPitch",mc.player.getXRot());row.put("position",List.of(mc.player.getX(),mc.player.getY(),mc.player.getZ()));row.put("health",mc.player.getHealth());row.put("pose",GhastEquipment.read(mc.player).pose());
     if(movingTicks<2400)frames.add(row);if(speed>.1){movingTicks++;double error=Math.abs(net.minecraft.util.Mth.wrapDegrees(camera.yRot()-target));if(error<20){tracked++;trackingError+=error;}}

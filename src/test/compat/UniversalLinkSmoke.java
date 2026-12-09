@@ -98,6 +98,7 @@ public final class UniversalLinkSmoke {
     Class.forName("dev.cloudflight.GhastPrinterStopTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
     Class.forName("dev.cloudflight.GhastPlacementTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[]{"printer"});
     releasedMouse(loader);
+    Class.forName("dev.cloudflight.building.BuildObserverInputTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
    }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
   System.out.println("UNIVERSAL_LINK_OK game="+game+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
@@ -130,13 +131,15 @@ public final class UniversalLinkSmoke {
       else if(types[i]==long.class)arguments[i]=0L;
       else if(types[i]==double.class)arguments[i]=0d;
       else if(types[i]==int.class)arguments[i]=0;
+      else if(types[i].getName().endsWith("MouseButtonInfo"))arguments[i]=types[i].getConstructor(int.class,int.class).newInstance(0,0);
      }
      method.invoke(receiver,arguments);
      boolean expected=active&&!suffix.equals("flightConsole$keepCapture");
      if((boolean)callback.getMethod("isCancelled").invoke(ci)!=expected)throw new AssertionError("Mouse isolation/capture mismatch: "+suffix+" active="+active);
     }
     var key=controls.getMethod("key",int.class,Class.forName("net.minecraft.client.input.KeyEvent",true,loader));
-    if((boolean)key.invoke(null,0,null)!=active)throw new AssertionError("Manual key release remained locked after pause");
+    var event=key.getParameterTypes()[1].getConstructor(int.class,int.class,int.class).newInstance(67,0,0);
+    if((boolean)key.invoke(null,0,event)!=active)throw new AssertionError("Manual key release remained locked after pause");
    }
   } finally {running.setBoolean(null,wasRunning);background.setBoolean(null,wasBackground);singleton.set(null,previous);}
   System.out.println("Passed transformed free-mouse isolation: pointer, click, scroll, look and capture guards; manual controls restored after pause; no window or world");

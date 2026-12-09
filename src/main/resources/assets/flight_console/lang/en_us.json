@@ -7,5 +7,6 @@
   "key.flight_console.repair": "Start or stop equipment repair",
   "key.category.flight_console.building": "TSL Hub · Building",
   "key.flight_console.build_resume": "Resume selected building",
-  "key.flight_console.build_background": "Building: background / return to game"
+  "key.flight_console.build_background": "Building: release mouse / look around",
+  "key.flight_console.build_observe": "Building: detached camera / return to player"
 }

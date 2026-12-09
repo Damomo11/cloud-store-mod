@@ -17,6 +17,8 @@ public final class GhastHorizontalRoute {
         private final int minX,maxX,maxZ;private int x,z;
         private List<Vec3> result=List.of();private Outcome outcome=Outcome.SEARCHING;
         private boolean started,prepared,seeded,changed;private int ticks,visited,candidates,visible,directIndex;
+        private boolean adjacentChecked;
+        private int entryIndex;
         public Search(Vec3 from,Vec3 target,AABB bounds,double reach){
             this.from=from;this.target=target;this.bounds=bounds;this.reach=reach;
             minX=(int)Math.ceil(Math.max(bounds.minX,target.x-reach)*2);maxX=(int)Math.floor(Math.min(bounds.maxX,target.x+reach)*2);
@@ -35,6 +37,9 @@ public final class GhastHorizontalRoute {
             var p=point(c);double distance=Double.POSITIVE_INFINITY;
             for(var goal:goals.keySet())distance=Math.min(distance,p.distanceTo(point(goal)));
             return distance;
+        }
+        private void seed(Cell c){
+            double cost=from.distanceTo(point(c));costs.put(c,cost);open.add(new Node(c,cost,cost+heuristic(c)));
         }
         private void probe(Vec3 stand,BiPredicate<Vec3,Vec3> clear,Predicate<Vec3> view){
             if(!within(stand))return;candidates++;
@@ -56,7 +61,8 @@ public final class GhastHorizontalRoute {
             }
             result=compact.isEmpty()?List.of(from):List.copyOf(compact);outcome=Outcome.FOUND;
         }
-        public void tick(BiPredicate<Vec3,Vec3> clear,Predicate<Vec3> view){
+        public void tick(BiPredicate<Vec3,Vec3> clear,Predicate<Vec3> view){tick(clear,view,clear);}
+        public void tick(BiPredicate<Vec3,Vec3> clear,Predicate<Vec3> view,BiPredicate<Vec3,Vec3> entryClear){
             if(done())return;long until=System.nanoTime()+2_500_000L;
             if(++ticks>100){outcome=Outcome.TIME_LIMIT;return;}
             if(!started){
@@ -88,9 +94,25 @@ public final class GhastHorizontalRoute {
                     if(System.nanoTime()>=until)return;
                 }
                 if(goals.isEmpty()){outcome=Outcome.NO_PATH;return;}
-                for(var start:adjacent(from)){
-                    var p=point(start);if(!within(p)||!clear.test(from,p))continue;
-                    double cost=from.distanceTo(p);costs.put(start,cost);open.add(new Node(start,cost,cost+heuristic(start)));
+                if(!adjacentChecked){
+                    adjacentChecked=true;
+                    var near=adjacent(from);
+                    if(near.size()==1){
+                        var here=near.getFirst();
+                        near=List.of(new Cell(here.x+1,here.z),new Cell(here.x-1,here.z),new Cell(here.x,here.z+1),new Cell(here.x,here.z-1));
+                    }
+                    for(var start:near){
+                        var p=point(start);if(!within(p)||p.distanceToSqr(from)<1e-12||!clear.test(from,p))continue;
+                        seed(start);
+                    }
+                    if(!open.isEmpty())seeded=true;
+                }
+                // When the four nearest cells fail, look for a short, swept exit at the same height.
+                int cx=(int)Math.round(from.x*2),cz=(int)Math.round(from.z*2);
+                while(!seeded&&entryIndex<81){
+                    int i=entryIndex++;var cell=new Cell(cx+i%9-4,cz+i/9-4);var p=point(cell);
+                    if(within(p)&&p.distanceToSqr(from)>1e-12&&entryClear.test(from,p))seed(cell);
+                    if(System.nanoTime()>=until)return;
                 }
                 if(open.isEmpty()){outcome=changed?Outcome.SCENE_CHANGED:Outcome.START_BLOCKED;return;}
                 seeded=true;

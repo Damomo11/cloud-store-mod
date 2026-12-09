@@ -148,7 +148,7 @@ public final class FlightClient implements ClientModInitializer {
     }
     public void bind(KeyMapping mapping, InputConstants.Key key) {
         if (!key.equals(InputConstants.UNKNOWN)) for (KeyMapping other : Minecraft.getInstance().options.keyMappings)
-            if (other != mapping && MinecraftCompat.matches(other,key)) throw new IllegalArgumentException("此键已被“" + Component.translatable(other.getName()).getString() + "”占用");
+            if (other != mapping && MinecraftCompat.matches(other,key) && !dev.cloudflight.building.BuildInput.canShare(mapping,other)) throw new IllegalArgumentException("此键已被“" + Component.translatable(other.getName()).getString() + "”占用");
         mapping.setKey(key);KeyMapping.resetMapping();Minecraft.getInstance().options.save();
     }
     public String serverScope() { String scope = scope();return scope.substring(0, scope.indexOf('/')); }

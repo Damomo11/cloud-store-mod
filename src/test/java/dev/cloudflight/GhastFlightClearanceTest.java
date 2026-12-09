@@ -51,7 +51,14 @@ public final class GhastFlightClearanceTest {
             checkRoute.invoke(flight,mount);check(wide.getBoolean(flight),"an open checked corridor retained the narrow tracking limit");
             obstacles=List.of(new AABB(-.5,2.8,4,.5,3.1,6));
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight)&&!flight.clearPath(mount,Vec3.ZERO,end),"standing rider headroom was omitted from the faster sweep");
+            var entry=GhastFlight.class.getDeclaredMethod("clearEntry",HappyGhast.class,Vec3.class);entry.setAccessible(true);
+            var exit=new Vec3(-1,0,0);
+            obstacles=List.of(new AABB(.8,-1,-2,2,5,2));
+            check(!flight.clearPath(mount,Vec3.ZERO,exit)&&(boolean)entry.invoke(flight,mount,exit),"physically clear exit beside a wall was rejected");
+            obstacles=List.of(new AABB(-.8,1.9,-.2,-.6,3,.2));
+            check(!(boolean)entry.invoke(flight,mount,exit),"entry sweep clipped the standing rider");
             obstacles=List.of();loaded=false;queries=0;
+            check(!(boolean)entry.invoke(flight,mount,exit)&&queries==0,"entry sweep entered an unloaded chunk");
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight)&&!flight.pathLoaded()&&queries==0,"unloaded space was accepted as fast clearance");
         }finally{set(null,Minecraft.class,"instance",previous);}
         System.out.println("Passed production fast-route clearance: wide sweep, retained two-block corridor, standing rider headroom and unloaded chunks");

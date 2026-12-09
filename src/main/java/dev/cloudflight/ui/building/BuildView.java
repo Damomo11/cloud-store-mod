@@ -232,7 +232,7 @@ public final class BuildView implements HubView {
             if(missingCount>0)return new HeroPlan("缺料警告 · 可先施工",missingCount+" 种材料存在缺口；先使用当前可用材料","施工时按路线合成和补货，实际用料不足且无法补齐时自动暂停",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"查看缺料",()->{shell.state().buildingOnlyMissing=true;selectTab(TAB_MATERIALS);});
-            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面","运行时鼠标自由 · Esc 暂停 · "+BuildInput.backgroundLabel()+" 切换鼠标锁定",
+            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面",BuildInput.backgroundLabel()+" 环视 · "+BuildInput.observeLabel()+" 出窍 · Esc 暂停",
                 HubTheme.SUCCESS,HubTheme.SUCCESS_BG,HubTheme.SUCCESS,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"",null);
         }

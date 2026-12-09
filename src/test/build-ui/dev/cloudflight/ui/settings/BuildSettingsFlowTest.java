@@ -14,7 +14,7 @@ public final class BuildSettingsFlowTest {
   BuildProjects.selected=p.id();
   for(int width:new int[]{304,424,474,544,704}){
    var client=FlightClient.instance().construction();client.pending="";
-   var screen=new HubShellScreen();var view=new BuildSettings(FlightClient.instance());view.init(screen,0,0,width,250);
+   var screen=new HubShellScreen();var view=new BuildSettings(FlightClient.instance());view.init(null,screen,0,0,width,250);
    check(screen.buttons.stream().noneMatch(b->b.label.startsWith("复制绑定")),"copy controls visible without a pending code");
    var graphics=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(graphics,0,0,width,250);
    var font=net.minecraft.client.Minecraft.getInstance().font;
@@ -31,7 +31,7 @@ public final class BuildSettingsFlowTest {
    check(FlightClient.instance().construction().bound.equals("123456789"),"qq entry not wired");
    screen.edits.get("build-idle").accept("0");button(screen,"保存通知设置").action.run();check(screen.message.contains("一分钟"),"minimum minute bypassed");
    button(screen,"好友二维码").action.run();check(screen.modal!=null,"friend QR inaccessible");
-   var pending=new HubShellScreen();view.init(pending,0,0,width,250);
+   var pending=new HubShellScreen();view.init(null,pending,0,0,width,250);
    var bindingGraphics=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(bindingGraphics,0,0,width,250);
    var codeLine=bindingGraphics.texts.stream().filter(t->t.text().contains("1234ABCD")).findFirst().orElseThrow();
    var raw=button(pending,"复制绑定码");var command=button(pending,"复制绑定指令");

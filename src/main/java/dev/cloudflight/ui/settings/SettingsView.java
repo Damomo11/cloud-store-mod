@@ -93,7 +93,7 @@ public final class SettingsView implements HubView {
         switch (state.settingsTab) {
             case FLIGHT -> initFlight(cx, bodyY, cw, bodyH);
             case CLOUD -> initCloud(cx, bodyY, cw, bodyH);
-            case BUILDING -> building.init(shell,cx,bodyY,cw,bodyH);
+            case BUILDING -> building.init(this,shell,cx,bodyY,cw,bodyH);
             case KEYS -> initKeys(cx, bodyY, cw, bodyH);
             case UPDATES -> initUpdates(cx, bodyY, cw, bodyH);
         }
@@ -238,6 +238,13 @@ public final class SettingsView implements HubView {
         sizeSlider.active = cloud.connected();
     }
 
+    HubButton bindingButton(KeyMapping km,String prefix,int x,int y,int width){
+        String label=bindingTarget==km?"请按新快捷键…":prefix+(km.isUnbound()?"未绑定":km.getTranslatedKeyMessage().getString());
+        return shell.button(label,x,y,width,20,bindingTarget==km?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->{
+            bindingTarget=bindingTarget==km?null:km;
+            shell.rebuildPreservingFocus();
+        });
+    }
     private void initKeys(int x, int y, int w, int h) {
         KeyMapping[] mappings = {
             app.openKey(),
@@ -249,13 +256,7 @@ public final class SettingsView implements HubView {
         for (int i = 0; i < mappings.length; i++) {
             KeyMapping km = mappings[i];
             int ry = y + 32 + i * 28;
-            String label = bindingTarget == km ? "请按新快捷键…" : (km.isUnbound() ? "未绑定" : km.getTranslatedKeyMessage().getString());
-            shell.button(label, x + w - 178, ry + 2, 114, 20,
-                bindingTarget == km ? HubButton.Variant.PRIMARY : HubButton.Variant.SECONDARY,
-                () -> {
-                    bindingTarget = (bindingTarget == km) ? null : km;
-                    shell.rebuildPreservingFocus();
-                });
+            bindingButton(km,"",x+w-178,ry+2,114);
             HubButton clear = shell.button("清除", x + w - 58, ry + 2, 48, 20, HubButton.Variant.GHOST, () -> {
                 app.bind(km, InputConstants.UNKNOWN);
                 if (bindingTarget == km) bindingTarget = null;

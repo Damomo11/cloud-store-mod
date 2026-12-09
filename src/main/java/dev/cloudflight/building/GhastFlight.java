@@ -14,6 +14,7 @@ public final class GhastFlight {
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age, landingCoast;
     private Vec3 goal;
+    private Vec3 activeWaypoint;
     private Vec3 routeStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
@@ -27,9 +28,10 @@ public final class GhastFlight {
     public boolean pathLoaded(){return pathLoaded;}
     public void fixedCamera(boolean value){fixedCamera=value;}
     public void release() {
+        activeWaypoint=null;
         command(Input.EMPTY,true);
     }
-    public void coast(){command(Input.EMPTY,false);}
+    public void coast(){activeWaypoint=null;command(Input.EMPTY,false);}
     private void command(Input input,boolean force) {
         if(mc.player==null)return;
         boolean changed=force || !input.equals(lastCommand) || !input.equals(mc.player.input.keyPresses) || mc.player.isShiftKeyDown()!=input.shift();
@@ -43,7 +45,7 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){goal=point;routeStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void route(List<Vec3> points){
@@ -74,10 +76,16 @@ public final class GhastFlight {
         return clearPath(mount,from,to,.25);
     }
     private boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to,double margin){
+        return sweep(mount,from,to,from.distanceToSqr(to)<1e-12?0:margin);
+    }
+    /** Leave a tight but physically clear start, then regain normal route clearance at the entry cell. */
+    boolean clearEntry(HappyGhast mount,Vec3 to){
+        return sweep(mount,mount.position(),to,0)&&sweep(mount,to,to,.25);
+    }
+    private boolean sweep(HappyGhast mount,Vec3 from,Vec3 to,double margin){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
-        boolean stationary=delta.lengthSqr()<1e-12;
-        var body=mount.getBoundingBox().move(shift).inflate(stationary?0:margin,0,stationary?0:margin);
-        var rider=riderSpace(mount).move(shift).inflate(stationary?0:margin,0,stationary?0:margin);
+        var body=mount.getBoundingBox().move(shift).inflate(margin,0,margin);
+        var rider=riderSpace(mount).move(shift).inflate(margin,0,margin);
         int steps=Math.max(1,(int)Math.ceil(Math.max(Math.abs(delta.x),Math.abs(delta.z)) / 1.5));
         var step=delta.scale(1.0/steps);
         for(int i=0;i<steps;i++){
@@ -161,6 +169,7 @@ public final class GhastFlight {
             else if(Math.hypot(goal.x-pos.x,goal.z-pos.z)>.4)destination=new Vec3(goal.x,clearanceY,goal.z);
             else clearanceY=Double.NaN;
         }
+        activeWaypoint=destination;
         Vec3 delta=destination.subtract(pos);
         if(through && (goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS))) {
             if(nextWaypoint())return false;
@@ -197,6 +206,7 @@ public final class GhastFlight {
                         && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
                         && mc.level.noCollision(mc.player,rider.expandTowards(0,.8,0))){
                     clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
+                    activeWaypoint=new Vec3(pos.x,clearanceY,pos.z);
                     GhastBuilder.record("flight_detour",Map.of("goal",goal.toString(),"clearanceY",clearanceY,"position",pos.toString()));
                     return false;
                 }
@@ -266,4 +276,5 @@ public final class GhastFlight {
         mc.gameMode.interact(mc.player,ghast,new EntityHitResult(ghast),hand);
     }
     public Vec3 goal() { return goal; }
+    Vec3 activeWaypoint(){return goal==null?null:activeWaypoint;}
 }

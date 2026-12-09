@@ -73,6 +73,11 @@ public final class HubConstruction {
         var body=new JsonObject();body.addProperty("alerts",alerts);body.addProperty("idleMinutes",minutes);
         submit(api->request(api,"preferences",body),value->preferences=value);
     }
+    static void savedProgress(JsonObject row,BuildProjectData.Project project){
+        row.addProperty("total",project.confirmed()+project.remaining());
+        row.addProperty("remaining",project.remaining());
+        row.addProperty("retained",project.phase().equals("complete")?project.remaining():0);
+    }
     void tick(){
         var session=app.warehouse().recordsSession();String present=session==null?"":session.scope();
         if(!present.equals(scope)){scope=present;generation++;preferences=new JsonObject();code=candidate="";next=refreshAt=0;sequence=0;lastState="";revision++;}
@@ -89,7 +94,7 @@ public final class HubConstruction {
             row.addProperty("projectId",p.id());row.addProperty("serverScope",app.serverScope());row.addProperty("name",p.name());
             row.addProperty("buildingType",p.type().name());row.addProperty("dimension",p.dimension());row.addProperty("phase",p.phase());
             row.addProperty("active",false);row.addProperty("status",p.status());row.addProperty("majorFailure",false);
-            row.addProperty("total",p.confirmed()+p.remaining());row.addProperty("remaining",p.remaining());row.addProperty("retained",0);
+            savedProgress(row,p);
             row.addProperty("runId",p.journal().isEmpty()?"unstarted":Path.of(p.journal()).getFileName().toString());row.addProperty("layer",p.layer());
             if(p.id().equals(HubCloudApi.text(live,"projectId","")))for(var e:live.entrySet())row.add(e.getKey(),e.getValue());
             rows.add(row);

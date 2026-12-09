@@ -20,6 +20,7 @@ public final class GhastBuildJournal {
     private long sequence;
     private List<Map<String,Object>> lastInventory;
     private volatile String failure="";
+    private volatile String mapFailure="";
     private long ledgerRevision;
     private boolean external,closed;
 
@@ -44,7 +45,7 @@ public final class GhastBuildJournal {
         if(!failure.isEmpty()){close();throw new IllegalStateException("施工记录无法创建 "+failure);}
     }
     public Path directory() { return directory; }
-    public String failure() { return failure; }
+    public String failure() { return failure.isEmpty()?mapFailure:failure; }
     public synchronized void event(String type,Map<String,?> data) {
         if(closed)return;
         long seq=++sequence;
@@ -65,7 +66,11 @@ public final class GhastBuildJournal {
     }
     void mapProgress(MapArtProgress progress){
         if(progress==null)return;var task=progress.pending();if(task==null)return;
-        writer.execute(()->{try{task.run();}catch(Exception e){failure=e.toString();}});
+        writer.execute(()->{try{task.run();mapFailure="";}catch(Exception e){mapFailure="地图画进度写入失败 · "+e;}});
+    }
+    void flushMapProgress(MapArtProgress progress){
+        mapProgress(progress);flush();
+        if(!failure().isEmpty())throw new IllegalStateException("施工记录写入失败 · "+failure());
     }
     public JsonObject ledger(GhastDeferredWork work){
         if(!external && work.size()<=512){work.clearChanges();return work.snapshot();}

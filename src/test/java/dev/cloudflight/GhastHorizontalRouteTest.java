@@ -12,6 +12,7 @@ public final class GhastHorizontalRouteTest {
         check(search.done(),"horizontal search exceeded its bounded lifetime");
     }
     public static void main(String[] args)throws Exception{
+        castleLanterns();
         // Captured eye/working height: a confirmed Y240 cube covers the missing Y239 centre.
         var from=new Vec3(-78938.21870310638,241.76149313848967,-37853.64739851264);
         var eyeOffset=new Vec3(-.58156175278,2.41999997615815,.12568571934);
@@ -67,5 +68,29 @@ public final class GhastHorizontalRouteTest {
         run(changing,(a,b)->{if(a.equals(b)&&a.x>5)visibleNow[0]=false;return true;},p->p.x>5&&visibleNow[0]);
         check(changing.outcome()==Outcome.SCENE_CHANGED&&changing.result().isEmpty(),"changed world returned a stale interaction stand or permanent unreachable verdict");
         System.out.println("Passed captured covered-block rejection without graph expansion, true3D direct stands, negative/fractional narrow passages, collision-safe compaction and honest failure outcomes");
+    }
+    static void castleLanterns(){
+        var origin=new Vec3(-79018.61250001192,111.38877347226806,-37770.00989923905);
+        var bounds=new AABB(-79050,100,-37849,-79006,120,-37755);
+        // Captured origin and eight actual targets, with a synthetic wall just outside the mount's body.
+        var wall=new AABB(origin.x+.81,100,bounds.minZ,origin.x+2,120,bounds.maxZ);
+        BiPredicate<Vec3,Vec3> normal=(a,b)->!new AABB(a,b).inflate(a.equals(b)?.7:.95,1,.7).intersects(wall);
+        BiPredicate<Vec3,Vec3> entry=(a,b)->!new AABB(a,b).inflate(.7,1,.7).intersects(wall)&&b.x+.95<=wall.minX;
+        int[][] xz={{-79024,-37777},{-79028,-37777},{-79033,-37772},{-79033,-37768},{-79024,-37831},{-79028,-37831},{-79033,-37836},{-79033,-37840}};
+        for(var pos:xz){
+            var aim=new Vec3(pos[0]+.5,origin.y,pos[1]+.5);Predicate<Vec3> reachable=p->p.distanceTo(aim)<=3;
+            var route=new GhastHorizontalRoute.Search(origin,aim,bounds,3);
+            for(int i=0;i<=100&&!route.done();i++)route.tick(normal,reachable,entry);
+            check(route.outcome()==Outcome.FOUND,"safe same-height exit was missed at "+aim+": "+route.outcome());
+            Vec3 previous=origin;
+            for(var next:route.result()){
+                check(next.y==origin.y&&(previous==origin?entry:normal).test(previous,next),"unsafe escape path");
+                previous=next;
+            }
+            check(reachable.test(previous),"route did not reach an interaction stand");
+        }
+        var trapped=new GhastHorizontalRoute.Search(origin,origin.add(-8,0,0),bounds,2);
+        for(int i=0;i<=100&&!trapped.done();i++)trapped.tick(normal,p->p.x<origin.x-6,(a,b)->false);
+        check(trapped.outcome()==Outcome.START_BLOCKED&&trapped.result().isEmpty(),"invented an unverified exit");
     }
 }

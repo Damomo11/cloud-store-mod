@@ -93,9 +93,26 @@ public final class GhastBuilderControlTest {
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
         check(field(GhastBuilder.class,"instance").get(null)==null,"test installed a live controller");
     }
+    @SuppressWarnings("unchecked")
+    static void blockedOrigins()throws Exception{
+        var a=new BlockPos(1,240,0);var b=a.east();var stone=Blocks.STONE.defaultBlockState();
+        blocks.clear();blocks.put(a.below(),stone);blocks.put(b.below(),stone);stock(Items.STONE);
+        var origin=mount.position();
+        for(boolean moved:List.of(false,true)){
+            var r=run(Map.of(a,stone,b,stone),true,State.ARM);
+            var held=(Map<BlockPos,Vec3>)get(r,"blockedStarts");
+            for(var p:List.of(a,b)){ledger(r).defer(p,stone.toString(),"cached",false);held.put(p,origin);}
+            ledger(r).completed(241);ledger(r).beginRetry();
+            if(moved)move(origin.add(-2,0,0));
+            call(r,"nextStop");
+            if(moved)check(state(r)==State.FLY&&get(r,"repairTarget")!=null&&ledger(r).failures()==0,"new origin did not reopen the held targets");
+            else check(current(r).isEmpty()&&ledger(r).entries().stream().allMatch(e->e.state().equals("unverified")),"blocked origin condemned individually untested targets");
+        }
+        move(origin);
+    }
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
-        materialProgress();
+        blockedOrigins();materialProgress();
         cachedRetryMaterials();
         // Every route exit must return through a legal state, regardless of how that route started.
         for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){

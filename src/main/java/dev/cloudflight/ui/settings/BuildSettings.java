@@ -18,18 +18,22 @@ final class BuildSettings {
     private String player="";
     BuildSettings(FlightClient app){this.app=app;}
     private void attempt(Runnable action){try{action.run();}catch(Exception e){shell.showMessage(FlightClient.message(e),true);}}
-    void init(HubShellScreen shell,int x,int y,int w,int h){
+    void init(SettingsView settings,HubShellScreen shell,int x,int y,int w,int h){
         this.shell=shell;var client=app.construction();var prefs=client.preferences();
         String current=HubCloudApi.text(prefs,"player","");
         if(!player.equals(current)){player=current;loaded=false;qq="";minutes="5";alerts=false;}
         if(!loaded&&!prefs.isEmpty()){qq=HubCloudApi.text(prefs,"qq","");minutes=Long.toString(HubCloudApi.number(prefs,"idleMinutes",5));alerts=HubCloudApi.flag(prefs,"alerts");loaded=true;}
         boolean connected=Minecraft.getInstance().player!=null&&Minecraft.getInstance().level!=null;
         boolean enabled=connected&&BuildProjects.data().autoResume(BuildProjects.scope());
-        var resume=shell.button("断线自动续建 · "+(enabled?"开":"关"),x+12,y+28,w-24,20,enabled?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->attempt(()->{
+        var observer=BuildInput.observeKey();
+        int resumeWidth=observer==null?w-24:(w-28)/2;
+        var resume=shell.button("断线自动续建 · "+(enabled?"开":"关"),x+12,y+28,resumeWidth,20,enabled?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->attempt(()->{
             try{BuildAutoResume.configure(BuildProjects.scope(),!enabled);shell.rebuildPreservingFocus();}
             catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}
         }));
         resume.active=connected;resume.tooltip("应用于当前 MC 账号在此服务器的所有建筑。重连后核对原乐魂和原单再续建；主动暂停会取消本轮续建。");
+        if(observer!=null)settings.bindingButton(observer,"出窍观察 · ",x+16+resumeWidth,y+28,w-28-resumeWidth)
+            .tooltip("点击后按新键。施工时按该键出窍，再按一次回到本体。");
         shell.button("好友二维码",x+12,y+74,100,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BotQrModal(client)));
         var copy=shell.button("复制机器人 QQ",x+116,y+74,Math.min(122,w-140),20,HubButton.Variant.SECONDARY,()->shell.setClipboard(HubCloudApi.text(client.bot(),"qq","")));
         copy.active=!HubCloudApi.text(client.bot(),"qq","").isEmpty();

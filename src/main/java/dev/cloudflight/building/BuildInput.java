@@ -6,7 +6,6 @@ import dev.cloudflight.compat.MinecraftCompat;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,7 +14,10 @@ import net.minecraft.resources.Identifier;
 
 /** Blocks physical game input while leaving the builder's ordinary API input intact. */
 public final class BuildInput {
-    private static KeyMapping resumeKey,backgroundKey;
+    private static KeyMapping resumeKey,backgroundKey,observeKey;
+    private static net.minecraft.client.player.LocalPlayer owner;
+    private static net.minecraft.client.multiplayer.ClientLevel world;
+    private static InputConstants.Key observedPress;
     private static boolean installed,wasLocked;
     private static boolean background=true;
     private static Boolean savedFocusPause;
@@ -25,44 +27,86 @@ public final class BuildInput {
         var category=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flight_console","building"));
         resumeKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_resume",MinecraftCompat.keyboard(),InputConstants.KEY_F7,category));
         backgroundKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_background",MinecraftCompat.keyboard(),InputConstants.KEY_F9,category));
+        observeKey=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.build_observe",MinecraftCompat.keyboard(),InputConstants.KEY_C,category));
         ClientTickEvents.END_CLIENT_TICK.register(mc->{
             boolean active=locked();
             if(active){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;}
             else if(savedFocusPause!=null){mc.options.pauseOnLostFocus=savedFocusPause;savedFocusPause=null;}
-            if(active && !wasLocked){
-                background=true;
-                KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel(),"background",backgroundLabel()));
-                GhastBuilder.report("自动建造中，鼠标已释放；移动、点击和滚轮不会影响游戏。按 Esc 暂停并恢复手动操作，"+backgroundLabel()+" 可切换鼠标锁定。");
-            }
+            if(active)enter(mc);
             if(background() && mc.mouseHandler.isMouseGrabbed())mc.mouseHandler.releaseMouse();
-            if(active && !background && MinecraftCompat.screen(mc)!=null && mc.isWindowActive() && !mc.getWindow().isIconified() && !mc.mouseHandler.isMouseGrabbed()) {
-                mc.mouseHandler.grabMouse();KeyMapping.releaseAll();
+            if(active&&!background&&mc.isWindowActive()&&!mc.getWindow().isIconified()&&!mc.mouseHandler.isMouseGrabbed())capture(mc);
+            if(active){
+                if(!observing())BuildCamera.clearKeys();
+                BuildCamera.tick(mc);
+                GhastBuilder.drawGuidance(mc);
             }
             if(!active && wasLocked){
+                BuildCamera.reset();owner=null;world=null;
                 if(MinecraftCompat.screen(mc)!=null)mc.mouseHandler.releaseMouse();
                 else if(mc.player!=null&&mc.isWindowActive()&&!mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
+                KeyMapping.releaseAll();mc.mouseHandler.setIgnoreFirstMove();
             }
             wasLocked=active;
             while(resumeKey.consumeClick())if(!active && MinecraftCompat.screen(mc)==null)resume();
             while(backgroundKey.consumeClick())if(active)toggleBackground();
+            // Physical events own this scoped binding. Discard vanilla clicks accumulated outside a build.
+            while(observeKey.consumeClick()){}
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","build_controls"),(graphics,delta)->render(graphics));
     }
     public static boolean locked(){return dev.cloudflight.compat.PrinterCapabilities.supported() && Minecraft.getInstance().player!=null && GhastBuilder.active();}
     public static KeyMapping resumeKey(){return resumeKey;}
+    public static KeyMapping observeKey(){return observeKey;}
+    public static boolean canShare(KeyMapping mapping,KeyMapping other){
+        if(observeKey==null||mapping!=observeKey)return false;
+        var options=Minecraft.getInstance().options;
+        return other!=backgroundKey&&other!=resumeKey&&other!=FlightClient.instance().stopKey()
+            &&other!=options.keyUp&&other!=options.keyDown&&other!=options.keyLeft&&other!=options.keyRight&&other!=options.keyJump&&other!=options.keyShift;
+    }
     public static String resumeLabel(){return resumeKey==null?"F7":resumeKey.getTranslatedKeyMessage().getString();}
     public static boolean background(){return background && locked();}
     public static String backgroundLabel(){return backgroundKey==null?"F9":backgroundKey.getTranslatedKeyMessage().getString();}
+    public static String observeLabel(){return observeKey==null?"C":observeKey.getTranslatedKeyMessage().getString();}
+    public static boolean observing(){
+        var mc=Minecraft.getInstance();
+        return locked()&&!background&&mc.isWindowActive()&&!mc.getWindow().isIconified()&&mc.mouseHandler.isMouseGrabbed()&&MinecraftCompat.screen(mc)==null;
+    }
+    private static void enter(Minecraft mc){
+        if(mc.player==owner&&mc.level==world)return;
+        owner=mc.player;world=mc.level;background=true;BuildCamera.begin(owner.getYRot(),owner.getXRot());
+        KeyMapping.releaseAll();GhastBuilder.record("manual_input_locked",java.util.Map.of("exit","Esc","resume",resumeLabel(),"background",backgroundLabel(),"observe",observeLabel()));
+        GhastBuilder.report("自动建造中，"+backgroundLabel()+" 随身环视，"+observeLabel()+" 出窍观察，Esc 暂停。");
+    }
+    private static void capture(Minecraft mc){
+        if(mc.isWindowActive()&&!mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
+        mc.mouseHandler.setIgnoreFirstMove();
+    }
     private static void toggleBackground(){
-        background=!background;var mc=Minecraft.getInstance();
+        var mc=Minecraft.getInstance();enter(mc);
+        background=!background;BuildCamera.attach();
         if(background){if(savedFocusPause==null)savedFocusPause=mc.options.pauseOnLostFocus;mc.options.pauseOnLostFocus=false;mc.mouseHandler.releaseMouse();}
-        else if(MinecraftCompat.screen(mc)==null && mc.isWindowActive() && !mc.getWindow().isIconified())mc.mouseHandler.grabMouse();
+        else capture(mc);
         GhastBuilder.record("background_control",java.util.Map.of("enabled",background,"key",backgroundLabel()));
-        GhastBuilder.report(background?"鼠标已释放，可切换到其他应用；移动、点击和滚轮不会影响游戏，Esc 暂停。":"鼠标已锁定，人工输入仍被拦截；按 Esc 暂停后恢复手动操作。");
+        GhastBuilder.report(background?"已释放鼠标，可切换到其他应用。":"随身环视已开启，移动鼠标转头，Esc 暂停。");
+    }
+    private static void toggleObserver(){
+        var mc=Minecraft.getInstance();enter(mc);background=false;
+        if(BuildCamera.detached())BuildCamera.attach();else BuildCamera.detach(mc.player.getEyePosition());
+        capture(mc);
+    }
+    public static boolean observerInput(InputConstants.Key key,int action){
+        if(key.equals(observedPress)){
+            if(action==InputConstants.RELEASE){observedPress=null;return true;}
+            if(action!=InputConstants.PRESS)return true;
+            observedPress=null;
+        }
+        if(action!=InputConstants.PRESS||observeKey==null||!locked()||!MinecraftCompat.matches(observeKey,key))return false;
+        observedPress=key;toggleObserver();return true;
     }
     public static boolean key(int action,KeyEvent event){
         if(action==InputConstants.PRESS&&event.key()==InputConstants.KEY_ESCAPE&&BuildAutoResume.cancelWaiting())return true;
         if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && locked()){toggleBackground();return true;}
+        if(observerInput(InputConstants.getKey(event),action))return true;
         if(!locked()) {
             if(action==InputConstants.PRESS && resumeKey!=null && resumeKey.matches(event)
                     && MinecraftCompat.screen(Minecraft.getInstance())==null && Minecraft.getInstance().player!=null) {
@@ -74,6 +118,15 @@ public final class BuildInput {
             GhastBuilder.pause("玩家按 Esc 退出自动搭建");KeyMapping.releaseAll();
         }else if(action==InputConstants.PRESS && event.key()==InputConstants.KEY_F8) {
             FlightClient.instance().stop();KeyMapping.releaseAll();
+        }else if(BuildCamera.detached()&&observing()){
+            var options=Minecraft.getInstance().options;
+            boolean down=action!=InputConstants.RELEASE;
+            if(options.keyUp.matches(event))BuildCamera.key(BuildCamera.FORWARD,down);
+            if(options.keyDown.matches(event))BuildCamera.key(BuildCamera.BACK,down);
+            if(options.keyLeft.matches(event))BuildCamera.key(BuildCamera.LEFT,down);
+            if(options.keyRight.matches(event))BuildCamera.key(BuildCamera.RIGHT,down);
+            if(options.keyJump.matches(event))BuildCamera.key(BuildCamera.UP,down);
+            if(options.keyShift.matches(event))BuildCamera.key(BuildCamera.DOWN,down);
         }
         return true;
     }
@@ -86,12 +139,12 @@ public final class BuildInput {
         var project=BuildAutoResume.waiting()?BuildProjects.selected():BuildProjects.running();
         if(project==null || !project.scope().equals(BuildProjects.scope()))return;
         String title="自动搭建 · "+project.name();
-        String hint=(background?"鼠标自由 · ":"鼠标锁定 · ")+backgroundLabel()+(background?" 锁定鼠标":" 释放鼠标")+"  ·  Esc 暂停";
+        String hint=background?backgroundLabel()+" 随身环视 · "+observeLabel()+" 出窍":(BuildCamera.detached()?"出窍观察 · "+observeLabel()+" 回到本体":"随身环视 · "+observeLabel()+" 出窍")+" · "+backgroundLabel()+" 释放鼠标";
         var content=new java.util.ArrayList<String>();content.add(title);
         if(BuildAutoResume.waiting())content.add(BuildAutoResume.status());
         else if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());
-        content.add(hint);
+        if(locked())content.add(hint+" · Esc 暂停");
         int longest=content.stream().mapToInt(mc.font::width).max().orElse(0);
         int w=Math.min(g.guiWidth()-16,Math.min(310,longest+12));if(w<70)return;
         var lines=mc.font.split(net.minecraft.network.chat.Component.literal(String.join("\n",content)),w-12);

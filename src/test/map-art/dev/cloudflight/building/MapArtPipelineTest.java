@@ -13,6 +13,37 @@ import dev.cloudflight.GhastPlacementTest;
 
 public final class MapArtPipelineTest {
     static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+    static void failedPageWrite(Path dir)throws Exception{
+        var file=dir.resolve("retry.sqlite");var progress=new MapArtProgress(file,"map",10000);
+        progress.observe(0,true);progress.save();
+        try(var db=java.sql.DriverManager.getConnection("jdbc:sqlite:"+file);var sql=db.createStatement()){
+            sql.execute("CREATE TRIGGER fail_page BEFORE INSERT ON map_pages WHEN NEW.page=1 BEGIN SELECT RAISE(ABORT,'test write failure'); END");
+            progress.observe(1,true);progress.retain(8193);progress.cursor=100;
+            var failed=progress.pending();
+            try{failed.run();throw new AssertionError("fault did not abort transaction");}catch(java.sql.SQLException expected){}
+            var disk=new MapArtProgress(file,"map",10000);
+            check(disk.cursor==0&&disk.confirmed()==1&&disk.retained()==0,"partial transaction became visible");
+            sql.execute("DROP TRIGGER fail_page");
+            var retry=progress.pending();check(retry!=null,"immediate retry forgot the dirty pages");
+            progress.observe(2,true);progress.observe(8192,true);progress.cursor=200;
+            retry.run();
+            disk=new MapArtProgress(file,"map",10000);
+            check(disk.cursor==100&&disk.known(1)&&disk.skipped(8193),"retry lost the original pages or frontier");
+            progress.save();failed.run();
+            disk=new MapArtProgress(file,"map",10000);
+            check(disk.cursor==200&&disk.confirmed()==4&&disk.known(2)&&disk.known(8192)&&disk.skipped(8193)&&progress.pending()==null,"stale write or acknowledgement erased newer pages");
+            var journal=new GhastBuildJournal(dir.resolve("map-recovery"));
+            try{
+                sql.execute("CREATE TRIGGER fail_finish BEFORE UPDATE ON map_state BEGIN SELECT RAISE(ABORT,'test final save failure'); END");
+                progress.observe(8193,true);
+                try{journal.flushMapProgress(progress);throw new AssertionError("completion ignored failed final map write");}
+                catch(IllegalStateException expected){check(expected.getMessage().contains("地图画进度写入失败"),"wrong failure category");}
+                sql.execute("DROP TRIGGER fail_finish");journal.flushMapProgress(progress);
+                disk=new MapArtProgress(file,"map",10000);
+                check(journal.failure().isEmpty()&&disk.known(8193)&&disk.retained()==0,"restored storage still blocked resume or lost final update");
+            }finally{journal.close();}
+        }
+    }
     static void largeCheckpoint(Path base)throws Exception{
         var work=new GhastDeferredWork();
         for(int i=0;i<100001;i++)work.defer(new BlockPos(i,62,0),"stone","missing support",false);
@@ -61,7 +92,7 @@ public final class MapArtPipelineTest {
     }
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
-        var dir=Path.of(args[0]);var source=MapArtSource.read(dir.resolve("fixture.litematic"),args[1]);var route=new MapArtPath(source);
+        var dir=Path.of(args[0]);failedPageWrite(dir);var source=MapArtSource.read(dir.resolve("fixture.litematic"),args[1]);var route=new MapArtPath(source);
         check(source.pairs()==1199 && source.offsetX==0 && source.offsetZ==-5,"signed bounds or hole");
         var data=new BuildProjectData(dir.resolve("config/index.json"));var placement=new JsonObject();
         placement.addProperty("rotation","CLOCKWISE_90");placement.addProperty("mirror","FRONT_BACK");placement.addProperty("schematic",dir.resolve("fixture.litematic").toString());

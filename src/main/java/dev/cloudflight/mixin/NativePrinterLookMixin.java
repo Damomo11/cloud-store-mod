@@ -1,8 +1,6 @@
 package dev.cloudflight.mixin;
 
 import dev.cloudflight.building.GhastBuilder;
-import dev.cloudflight.building.BuildCamera;
-import dev.cloudflight.building.BuildInput;
 import me.aleksilassila.litematica.printer.printer.ActionManager;
 import me.aleksilassila.litematica.printer.printer.PlayerLook;
 import org.spongepowered.asm.mixin.*;
@@ -20,8 +18,6 @@ public abstract class NativePrinterLookMixin {
             manager.look=null;
             if(look!=null)GhastBuilder.record("printer_look_skipped",java.util.Map.of("yaw",look.yaw(),"pitch",look.pitch()));
             ci.cancel();
-        } else if(look!=null && BuildInput.locked()) {
-            BuildCamera.placementLook();
         }
     }
 }

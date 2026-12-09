@@ -7,5 +7,6 @@
   "key.flight_console.repair": "开始或停止修装备",
   "key.category.flight_console.building": "TSL Hub · 自动建造",
   "key.flight_console.build_resume": "恢复所选建筑",
-  "key.flight_console.build_background": "自动建造后台运行 / 返回游戏"
+  "key.flight_console.build_background": "自动建造释放鼠标 / 随身环视",
+  "key.flight_console.build_observe": "自动建造出窍观察 / 回到本体"
 }

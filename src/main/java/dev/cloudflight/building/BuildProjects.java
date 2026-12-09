@@ -233,7 +233,7 @@ public final class BuildProjects {
         data().select(project.id());data().prepared(project.id());runningId=project.id();
         var saved=new LinkedHashMap<String,Object>();
         for(String key:List.of("phase","status","mount"))saved.put(key,state.get(key).getAsString());
-        for(String key:List.of("confirmed","layer","remainingBlocks"))if(state.has(key))saved.put(key,state.get(key).getAsLong());
+        for(String key:List.of("confirmed","layer","remainingBlocks","totalTargets"))if(state.has(key))saved.put(key,state.get(key).getAsLong());
         saved.put("unresolvedOrder",state.has("unresolvedOrder") && state.get("unresolvedOrder").getAsBoolean());
         checkpoint(saved,journal);flush();
     }
@@ -616,8 +616,10 @@ public final class BuildProjects {
         boolean unresolved=Boolean.TRUE.equals(state.get("unresolvedOrder"));
         String phase=String.valueOf(state.get("phase"));boolean urgent=!p.journal().equals(journal.toString())
             || unresolved!=p.unresolvedOrder() || phase.equals("paused") || phase.equals("complete");
-        data().update(p.id(),phase,String.valueOf(state.get("status")),((Number)state.get("confirmed")).longValue(),
-            state.get("remainingBlocks") instanceof Number n?n.longValue():p.remaining(),
+        long remaining=state.get("remainingBlocks") instanceof Number n?n.longValue():p.remaining();
+        long confirmed=phase.equals("complete")&&state.get("totalTargets") instanceof Number total&&total.longValue()>=remaining
+            ?total.longValue()-remaining:((Number)state.get("confirmed")).longValue();
+        data().update(p.id(),phase,String.valueOf(state.get("status")),confirmed,remaining,
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
         FlightClient.instance().records().track(data().get(p.id()),false);
         dirty=true;if(urgent)flush();

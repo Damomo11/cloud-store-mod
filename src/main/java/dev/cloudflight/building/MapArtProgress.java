@@ -11,11 +11,15 @@ final class MapArtProgress {
     private final Path file;
     private final String identity;
     private final int limit;
+    private final long[] pageVersions;
+    private final Object writeLock=new Object();
+    private long queued,committed;
     private long count,exceptions;
     int cursor;
     private int savedCursor;
     MapArtProgress(Path file,String identity,int columns)throws Exception{
         this.file=file;this.identity=identity;limit=Math.multiplyExact(columns,2);
+        pageVersions=new long[(int)((limit+(long)PAGE_BITS-1)/PAGE_BITS)];
         if(!Files.exists(file))return;
         try(var db=open();var s=db.createStatement()){
             try(var r=s.executeQuery("SELECT identity,cursor FROM map_state WHERE id=1")){
@@ -43,25 +47,35 @@ final class MapArtProgress {
     long retained(){return exceptions;}
     boolean known(int bit){return confirmed.get(bit);}
     boolean skipped(int bit){return retained.get(bit);}
-    void observe(int bit,boolean matches){
-        if(confirmed.get(bit)!=matches){confirmed.set(bit,matches);count+=matches?1:-1;dirty.set(bit/PAGE_BITS);}
-        if(matches && retained.get(bit)){retained.clear(bit);exceptions--;dirty.set(bit/PAGE_BITS);}
+    private void changed(int bit){int page=bit/PAGE_BITS;pageVersions[page]++;dirty.set(page);}
+    synchronized void observe(int bit,boolean matches){
+        if(confirmed.get(bit)!=matches){confirmed.set(bit,matches);count+=matches?1:-1;changed(bit);}
+        if(matches && retained.get(bit)){retained.clear(bit);exceptions--;changed(bit);}
     }
-    void retain(int bit){if(!confirmed.get(bit)&&!retained.get(bit)){retained.set(bit);exceptions++;dirty.set(bit/PAGE_BITS);}}
-    void reopen(){
-        for(int i=retained.nextSetBit(0);i>=0;i=retained.nextSetBit(i+1))dirty.set(i/PAGE_BITS);
+    synchronized void retain(int bit){if(!confirmed.get(bit)&&!retained.get(bit)){retained.set(bit);exceptions++;changed(bit);}}
+    synchronized void reopen(){
+        for(int i=retained.nextSetBit(0);i>=0;i=retained.nextSetBit(i+1))changed(i);
         retained.clear();exceptions=0;cursor=0;
     }
-    record Page(int number,byte[] confirmed,byte[] retained){}
+    record Page(int number,long version,byte[] confirmed,byte[] retained){}
     @FunctionalInterface interface Write {void run()throws Exception;}
-    Write pending(){
-        if(dirty.isEmpty()&&cursor==savedCursor)return null;
+    synchronized Write pending(){
+        if(dirty.isEmpty()&&cursor==savedCursor&&queued==committed)return null;
         var pages=new ArrayList<Page>();
         for(int i=dirty.nextSetBit(0);i>=0;i=dirty.nextSetBit(i+1)){
-            int start=i*PAGE_BITS;pages.add(new Page(i,confirmed.get(start,start+PAGE_BITS).toByteArray(),retained.get(start,start+PAGE_BITS).toByteArray()));
+            int start=i*PAGE_BITS;pages.add(new Page(i,pageVersions[i],confirmed.get(start,start+PAGE_BITS).toByteArray(),retained.get(start,start+PAGE_BITS).toByteArray()));
         }
-        int frontier=cursor;dirty.clear();savedCursor=cursor;
-        return ()->write(frontier,pages);
+        int frontier=cursor;long revision=++queued;
+        return ()->{
+            synchronized(writeLock){
+                if(revision<=committed)return;
+                write(frontier,pages);
+                synchronized(this){
+                    for(var page:pages)if(pageVersions[page.number()]==page.version())dirty.clear(page.number());
+                    savedCursor=frontier;committed=revision;
+                }
+            }
+        };
     }
     void save()throws Exception{var task=pending();if(task!=null)task.run();}
     private void write(int frontier,List<Page> pages)throws Exception{

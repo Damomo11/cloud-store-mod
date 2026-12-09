@@ -3,6 +3,7 @@ package dev.cloudflight.building;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import dev.cloudflight.HubCloudApi;
 import java.io.IOException;
 import java.nio.file.*;
 import java.time.Instant;
@@ -42,9 +43,18 @@ public final class BuildProjectData {
         public String journal() {return journals.isEmpty()?"":journals.getLast();}
         public BuildingState buildingState(){return switch(phase){case "ready"->BuildingState.UNSTARTED;case "complete"->BuildingState.COMPLETE;case "paused","shelved"->BuildingState.SHELVED;default->BuildingState.BUILDING;};}
         private Project withPhase(String phase,String status,String at){return new Project(id,name,scope,dimension,fingerprint,placement,sourceSha256,mount,journals,phase,status,confirmed,remaining,layer,unresolvedOrder,createdAt,at);}
+        private Project recoverCompletedCount(JsonObject check){
+            if(!phase.equals("complete")||!scope.equals(HubCloudApi.text(check,"scope",""))
+                    ||!sourceSha256.equals(HubCloudApi.text(check,"sourceSha256",""))
+                    ||!HubCloudApi.flag(check,"scanComplete")||HubCloudApi.flag(check,"sceneInvalid")||HubCloudApi.number(check,"unknown",1)!=0)return this;
+            long total=HubCloudApi.number(check,"totalTargets",0);
+            if(total<=remaining||total-remaining<=confirmed)return this;
+            return new Project(id,name,scope,dimension,fingerprint,placement,sourceSha256,mount,journals,phase,status,total-remaining,remaining,layer,unresolvedOrder,createdAt,updatedAt);
+        }
     }
     private static final class State {
         int version=1;
+        boolean finalCountsAudited;
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
         Map<String,Boolean> directPlacement=new LinkedHashMap<>(),autoResume=new LinkedHashMap<>();
@@ -60,7 +70,7 @@ public final class BuildProjectData {
     private String warning="";
 
     public BuildProjectData(Path file) {
-        this.file=file;
+        this.file=file;state.finalCountsAudited=true;
         if(!Files.exists(file))return;
         try {
             if(Files.size(file)>16*1024*1024)throw new IOException("工程索引过大");
@@ -87,6 +97,10 @@ public final class BuildProjectData {
             if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
             if(loaded.autoResume.size()>256 || loaded.autoResume.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))throw new IOException("自动续建设置无效");
             state=loaded;
+            if(!state.finalCountsAudited){
+                state.projects.replaceAll((id,p)->p.recoverCompletedCount(state.checks.get(id)));
+                state.finalCountsAudited=true;
+            }
             // A saved worker phase describes the last run, never an automatically resumed controller.
             state.projects.replaceAll((id,p)->p.buildingState()==BuildingState.BUILDING?p.withPhase("paused","上次施工已中断 · "+p.status(),p.updatedAt()):p);
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
