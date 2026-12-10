@@ -39,6 +39,25 @@ public final class GhastSupplyDeliveryTest {
         var recovered=GhastSupply.recover(saved);GhastInventory.have=arrived;recovered.tick();
         check(recovered.pending() && (long)get(recovered,"receivedCount")==863 && original.equals(get(recovered,"requestId")),"original withdrawal did not see the 863 delivered units");
         stableFull(recovered);check(recovered.ready() && !recovered.pending() && FlightClient.instance().cloud.posts==0,"full original receipt reopened a withdrawal");
+        // The player can receive a late delivery with the builder paused, then empty the bag before resuming.
+        var paused=GhastSupply.recover(saved);var passive=GhastSupply.class.getDeclaredMethod("observePausedPickup");passive.setAccessible(true);
+        var cloud=FlightClient.instance().cloud;int calls=cloud.requests;GhastInventory.have=arrived;passive.invoke(paused);
+        set(get(paused,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);passive.invoke(paused);
+        var proof=paused.checkpoint();
+        check(proof.has("fullPickupAt") && paused.pending() && cloud.requests==calls,"paused pickup either ran an action or lost stable evidence");
+        var interrupted=proof.deepCopy();interrupted.addProperty("stage","uncertain");
+        GhastInventory.have=Map.of();var empty=GhastSupply.recover(interrupted);cloud.active=true;empty.tick();
+        check(empty.pending() && !empty.ready(),"historic pickup closed an active robot task");
+        cloud.active=false;set(empty,"next",0L);empty.tick();
+        check(empty.ready() && !empty.pending() && cloud.posts==0 && GhastInventory.have.isEmpty()
+            && GhastBuilder.events.contains("original_pickup_reconciled"),"historic receipt did not settle against an empty current bag");
+        var noProof=GhastSupply.recover(saved);noProof.tick();
+        check(noProof.pending() && !noProof.ready(),"a sent message credited an unobserved pickup");
+        var partialProof=proof.deepCopy();partialProof.addProperty("trackedRequest",true);var delivered=expected.deepCopy();
+        delivered.addProperty("minecraft:dirt",172);partialProof.add("serverDelivered",delivered);
+        var conflicting=GhastSupply.recover(partialProof);conflicting.tick();
+        check(conflicting.pending() && !conflicting.ready() && cloud.posts==0,"history overrode a conflicting tracked receipt");
+        System.out.println("EMPTY_BAG_ORIGINAL_OK 863 previously received, empty bag retained, idle task required, zero new withdrawals");
         System.out.println("CATHEDRAL_ESC_RECEIPT_OK 16 materials, 863 received, original identity, zero new orders");
     }
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}

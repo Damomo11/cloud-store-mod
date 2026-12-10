@@ -45,9 +45,13 @@ public final class BuildDeliveryModal implements ModalDialog {
             var expected=BuildMaterialPlan.counts(saved.getAsJsonObject("expected"));
             var verified=saved.has("verifiedDelta")?BuildMaterialPlan.counts(saved.getAsJsonObject("verifiedDelta")):Map.<String,Long>of();
             long total=expected.values().stream().mapToLong(Long::longValue).sum(),received=expected.entrySet().stream().mapToLong(e->Math.min(e.getValue(),verified.getOrDefault(e.getKey(),0L))).sum();
-            lines.add("上次核对已收 "+received+" / "+total+" 个；继续时会重新检查实际背包。");
-            var missing=new ArrayList<String>();expected.forEach((item,n)->{long gap=n-verified.getOrDefault(item,0L);if(gap>0)missing.add(BuildMaterialsModal.displayItem(item,item)+" ×"+gap);});
-            if(!missing.isEmpty())lines.add("上次未收齐："+String.join("、",missing));
+            if(HubCloudApi.number(saved,"fullPickupAt",0)>0){
+                lines.add("背包曾收齐本单 "+total+" 个物品。结清后按现有背包重新备料。");
+            }else{
+                lines.add("上次核对时背包实收 "+received+" / "+total+" 个。继续时会核对原单收货记录。");
+                var missing=new ArrayList<String>();expected.forEach((item,n)->{long gap=n-verified.getOrDefault(item,0L);if(gap>0)missing.add(BuildMaterialsModal.displayItem(item,item)+" ×"+gap);});
+                if(!missing.isEmpty())lines.add("上次核对时缺少 "+String.join("、",missing));
+            }
             if(!HubCloudApi.flag(saved,"trackedRequest")){
                 lines.add("这笔旧单没有可查询的交付明细。如果机器人已明确结束任务，可点击右下角确认。");
                 lines.add("系统仍会查询本人任务并等待实物稳定；按实际到账结清，之后按现场剩余需求备料。");

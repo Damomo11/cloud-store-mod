@@ -14,7 +14,7 @@ public final class BuildWorkflow {
         if(checking)return new Next(Action.SHOW_CHECK,"正在检查中…","正在后台检查现场与材料；关闭面板不会取消。",false);
         if(materialBusy)return new Next(Action.MATERIALS,"云仓合成中…","正在逐项委托云仓合成缺料；可随时停止后续任务。",false);
         if(materialPending)return new Next(Action.MATERIALS,"核对上次合成","上次合成结果待确认；请先核对库存与回执，避免重复下单。",true);
-        if(pending)return new Next(Action.RECONCILE,blockers.isEmpty()?"核对原单并继续":"先满足条件再核对原单",blockers.isEmpty()?"在绑定乐魂上直接核对原取货单与背包实收，收齐后继续施工。":blockers.getFirst(),blockers.isEmpty());
+        if(pending)return new Next(Action.RECONCILE,blockers.isEmpty()?"核对原单并继续":"先满足条件再核对原单",blockers.isEmpty()?"在绑定乐魂上核对原单的收货记录和当前背包，结清后按现场缺口继续施工。":blockers.getFirst(),blockers.isEmpty());
         boolean passed=current&&check.has("canPrepare")&&check.get("canPrepare").getAsBoolean();
         if(phase.equals("complete")){
             if(passed&&HubCloudApi.number(check,"remaining",0)>0&&blockers.isEmpty())return new Next(Action.REPAIR,"修补发现的缺块","复核发现剩余缺块；点击后重新核料、补货并修补。",true);

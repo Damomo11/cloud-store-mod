@@ -197,7 +197,7 @@ public final class BuildView implements HubView {
         }
         if(p.unresolvedOrder()){
             boolean can=blockers.isEmpty();
-            return new HeroPlan("先核对未结清的原取货单",can?"在绑定乐魂上核对本次到账，收齐后继续施工":"请先解决："+blockers.getFirst(),"系统已锁定原单，不会重复取货",
+            return new HeroPlan("先核对未结清的原取货单",can?"在绑定乐魂上核对收货记录，结清后按当前背包备料":"请先解决："+blockers.getFirst(),"系统已锁定原单，不会重复取货",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,can?"核对原单并继续":"查看未满足条件",HubButton.Variant.PRIMARY,true,next.hint(),
                 ()->{if(can)resumeOriginal(p.id());else selectTab(TAB_CONDITIONS);},"原单明细",()->shell.openModal(new BuildDeliveryModal(p.id())));
         }

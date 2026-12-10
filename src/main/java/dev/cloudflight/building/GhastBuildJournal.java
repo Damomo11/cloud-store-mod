@@ -2,7 +2,7 @@ package dev.cloudflight.building;
 
 import com.google.gson.*;
 import net.minecraft.core.BlockPos;
-import com.google.gson.GsonBuilder;
+import dev.cloudflight.HubCloudApi;
 import java.io.BufferedWriter;
 import java.nio.file.*;
 import java.sql.*;
@@ -111,6 +111,56 @@ public final class GhastBuildJournal {
             if(reader.peek()!=com.google.gson.stream.JsonToken.END_DOCUMENT)throw new java.io.IOException("施工检查点尾部数据异常");
         }
         return result;
+    }
+    /** Older loose withdrawals have no durable receipt flag. Require the whole net pickup in two distinct, post-order snapshots. */
+    static long previousFullPickup(BuildProjectData.Project project,Path root,JsonObject original){
+        String request=HubCloudApi.text(original,"requestId","");
+        long started=HubCloudApi.number(original,"started",0);
+        if(request.isEmpty() || started<=0 || !HubCloudApi.flag(original,"looseOnly"))return 0;
+        var need=BuildMaterialPlan.counts(original.getAsJsonObject("expected"));
+        var baseline=BuildMaterialPlan.counts(original.getAsJsonObject("receiptBaseline"));
+        if(need.isEmpty() || need.values().stream().anyMatch(n->n<=0))return 0;
+        long first=Long.MAX_VALUE,last=0;
+        for(String name:project.journals().reversed()){
+            var dir=Path.of(name).normalize();var file=dir.resolve("index.sqlite");
+            if(!root.equals(dir.getParent()) || !Files.isRegularFile(file))continue;
+            try(var db=DriverManager.getConnection("jdbc:sqlite:"+file.toUri()+"?mode=ro")){
+                db.setAutoCommit(false); // The checkpoint and slot rows must belong to the same commit.
+                var sql="SELECT json_extract(data,'$.supply'), json_extract(data,'$.machine.enteredAt'),"
+                    +" json_extract(data,'$.unresolvedOrder'), json_extract(data,'$.phase') FROM checkpoint WHERE id=1"
+                    +" AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.projection')=? AND json_extract(data,'$.mount')=?";
+                long at;
+                try(var query=db.prepareStatement(sql)){
+                    query.setString(1,project.id());query.setString(2,project.fingerprint());query.setString(3,project.mount());
+                    try(var row=query.executeQuery()){
+                        if(!row.next())continue;
+                        if(row.getInt(3)!=1)break;
+                        var order=JsonParser.parseString(row.getString(1)).getAsJsonObject();
+                        if(!request.equals(HubCloudApi.text(order,"requestId","")))break;
+                        if(!HubCloudApi.flag(order,"submitted") || !List.of("owner","started","expected","order","looseOnly","baseline","receiptBaseline","trackedRequest")
+                                .stream().allMatch(k->Objects.equals(original.get(k),order.get(k))))return 0;
+                        if(!"paused".equals(row.getString(4)))continue;
+                        at=Instant.parse(row.getString(2)).toEpochMilli();
+                    }
+                }
+                if(at<started || at>System.currentTimeMillis())continue;
+                var loose=new HashMap<String,Long>();
+                try(var query=db.createStatement();var rows=query.executeQuery("SELECT data FROM inventory WHERE slot BETWEEN 0 AND 35")){
+                    while(rows.next()){
+                        var item=JsonParser.parseString(rows.getString(1)).getAsJsonObject();
+                        if(!"{}".equals(HubCloudApi.text(item,"components","")))continue;
+                        long n=item.get("count").getAsBigDecimal().longValueExact();
+                        if(n>0)loose.merge(item.get("id").getAsString(),n,Math::addExact);
+                    }
+                }
+                // Loose stock alone must cover even the original box-inclusive baseline.
+                if(need.entrySet().stream().allMatch(e->loose.getOrDefault(e.getKey(),0L)-baseline.getOrDefault(e.getKey(),0L)>=e.getValue())){
+                    first=Math.min(first,at);last=Math.max(last,at);
+                    if(last-first>=1000)return last;
+                }else if(last>0)break;
+            }catch(SQLException|RuntimeException unavailable){/* Leave the original order to the live receipt check. */}
+        }
+        return 0;
     }
     static GhastDeferredWork readLedger(Path directory,JsonObject header)throws Exception{
         if(!header.has("ledgerRevision"))return GhastDeferredWork.read(header);

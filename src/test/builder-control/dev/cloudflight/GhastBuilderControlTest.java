@@ -120,6 +120,7 @@ public final class GhastBuilderControlTest {
         waypointSpeed();
         nearbyWorkSpeed();
         clusteredRepair();
+        emptyBagFlight();
         cornerSpeed();
         waypointPreview();
         materialProgress();
@@ -661,6 +662,20 @@ public final class GhastBuilderControlTest {
                 check(flight.speedLimit==.34,"an in-flight click braked twice for the same coordinate");
             }
         }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
+    }
+    @SuppressWarnings("unchecked")
+    static void emptyBagFlight()throws Exception{
+        blocks.clear();stock();move(new Vec3(0,241.3,.5));
+        var p=new BlockPos(25,240,0);var wanted=Blocks.STONE.defaultBlockState();
+        var run=run(Map.of(p,wanted),false,State.CRUISE);
+        set(run,"visibleBatch",current(run));set(run,"workY",244d);
+        ((Set<BlockPos>)get(run,"replacements")).add(p);
+        var f=(GhastFlight)get(run,"flight");f.route(List.of(new Vec3(15,244,.5)));
+        call(run,"cruise",gear);
+        check(state(run)==State.CHOOSE && Double.isNaN(f.speedLimit),"empty repair kept flying the old ascent before checking inventory");
+        call(run,"choose");check(state(run)!=State.ARM && state(run)!=State.FLY && state(run)!=State.CRUISE,"empty inventory armed a route");
+        blocks.clear();stock(Items.STONE);
+        System.out.println("EMPTY_BAG_FLIGHT_OK unfunded replacement and ascent stop before movement");
     }
     static void nearbyWorkSpeed()throws Exception{
         blocks.clear();stock(Items.STONE,Items.DIRT,Items.QUARTZ_BRICKS);move(new Vec3(0,241.3,.5));
