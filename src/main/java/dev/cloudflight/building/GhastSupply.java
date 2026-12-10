@@ -62,6 +62,7 @@ public final class GhastSupply {
         this.demand=new LinkedHashMap<>(demand);this.preflight=preflight;
         if(preflight)stage="checkTasks";
     }
+    boolean preflight(){return preflight && !pending();}
     public static GhastSupply direct(Map<Item,Long> demand,boolean preflight){
         var supply=new GhastSupply(demand,preflight);supply.looseOnly=true;return supply;
     }

@@ -74,6 +74,8 @@ public final class SimClient {
         writer.visitEnd();return type.cast(allocate(MethodHandles.lookup().defineClass(writer.toByteArray())));
     }
     public static final class World {
+        static final net.minecraft.world.attribute.EnvironmentAttributeSystem environment=net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
+        public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}
         public static BlockState getBlockState(BlockPos pos){return blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static BlockGetter getChunkForCollisions(int x,int z){return hasChunk(x,z)?mc.level:null;}
@@ -128,6 +130,25 @@ public final class SimClient {
             if(entity!=ghast || player.getVehicle()!=null)throw new AssertionError("invalid mount request");
             set(rider,"vehicle",ghast);position(ghast.position());return InteractionResult.SUCCESS;
         }
+        public static InteractionResult useItem(Player player,InteractionHand hand){
+            var stack=player.getItemInHand(hand);if(!(stack.getItem() instanceof BucketItem))throw new AssertionError("unexpected item use");
+            var eye=player.getEyePosition();var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
+                net.minecraft.world.level.ClipContext.Block.OUTLINE,stack.is(Items.BUCKET)?net.minecraft.world.level.ClipContext.Fluid.SOURCE_ONLY:net.minecraft.world.level.ClipContext.Fluid.NONE,player));
+            var pos=hit.getBlockPos();var state=World.getBlockState(pos);if(!state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED))return InteractionResult.PASS;
+            boolean fill=stack.is(Items.WATER_BUCKET);var sim=BuildSimEngine.active;sim.buckets++;
+            sim.later(sim.delay(),()->sim.echo(pos,state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED,fill)));
+            player.getInventory().setItem(player.getInventory().getSelectedSlot(),new ItemStack(fill?Items.BUCKET:Items.WATER_BUCKET));return InteractionResult.SUCCESS;
+        }
+        public static boolean startDestroyBlock(BlockPos pos,Direction side){
+            if(!GhastMiningGuard.safe(pos))throw new AssertionError("unprotected mining");
+            var sim=BuildSimEngine.active;sim.mining++;sim.later(sim.delay(),()->sim.echo(pos,Blocks.AIR.defaultBlockState()));return true;
+        }
+        public static boolean continueDestroyBlock(BlockPos pos,Direction side){return true;}
+        public static void stopDestroyBlock(){}
+        public static void handleContainerInput(int menu,int slot,int hotbar,net.minecraft.world.inventory.ContainerInput input,Player player){
+            if(input!=net.minecraft.world.inventory.ContainerInput.SWAP || slot<9 || slot>=36 || hotbar<0 || hotbar>=9)throw new AssertionError("unexpected inventory action");
+            var inv=player.getInventory();var old=inv.getItem(hotbar);inv.setItem(hotbar,inv.getItem(slot));inv.setItem(slot,old);
+        }
         public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
     }
     static void boot()throws Exception{
@@ -149,11 +170,11 @@ public final class SimClient {
         var gui=allocate(net.minecraft.client.gui.Gui.class);set(mc,"gui",gui);Object hud=gui;
         try{var member=gui.getClass().getField("hud");hud=allocate(member.getType());set(gui,"hud",hud);}catch(NoSuchFieldException older){}
         set(hud,"chat",device(net.minecraft.client.gui.components.ChatComponent.class,Chat.class));
-        set(rider,"connection",device(ClientPacketListener.class,Connection.class));
+        set(rider,"connection",device(ClientPacketListener.class,Connection.class));set(rider.connection,"playerInfoMap",new HashMap<>());
         set(mc,"gameMode",device(MultiPlayerGameMode.class,Interaction.class));set(mc,"options",allocate(Options.class));
         for(String name:List.of("keyUp","keyDown","keyLeft","keyRight","keyJump","keyShift"))set(mc.options,name,allocate(KeyMapping.class));
         set(rider,"attributes",new AttributeMap(Player.createAttributes().build()));rider.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
-        rider.containerMenu=allocate(net.minecraft.world.inventory.InventoryMenu.class);rider.containerMenu.setCarried(ItemStack.EMPTY);
+        rider.containerMenu=allocate(net.minecraft.world.inventory.InventoryMenu.class);rider.containerMenu.setCarried(ItemStack.EMPTY);set(rider,"inventoryMenu",rider.containerMenu);
         set(ghast,"attributes",new AttributeMap(HappyGhast.createAttributes().build()));set(ghast,"equipment",new EntityEquipment());
         set(ghast,"uuid",new UUID(0,1));set(ghast,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:happy_ghast")));set(rider,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:player")));set(rider,"foodData",new FoodData());
         var vanilla=ghast.getType().getDimensions();ghast.getAttribute(Attributes.SCALE).setBaseValue(1.4f/vanilla.width());mountSize=ghast.getDimensions(Pose.STANDING);
@@ -164,7 +185,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
-        var gear=new EntityEquipment();set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
+        var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
         rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
     }

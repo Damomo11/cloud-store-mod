@@ -46,7 +46,7 @@ final class GhastBuildJournal {
         events.merge(type,1,Integer::sum);
         if(type.equals("partial_delivery_closed"))partial=Map.copyOf(data);
         if(data.containsKey("faultLevel"))lastFault=type+": "+data;
-        if(Boolean.getBoolean("sim.trace") && Set.of("phase","batch_planned","cruise_degraded_to_stationary","placement_deferred","paused").contains(type))System.err.println(SimClient.time+" "+type+" "+data);
+        if(Boolean.getBoolean("sim.trace") && Set.of("failure","phase","batch_planned","cruise_degraded_to_stationary","placement_deferred","paused").contains(type))System.err.println(SimClient.time+" "+type+" "+data);
     }
     public JsonObject ledger(GhastDeferredWork work){return work.header();}
     public void checkpoint(Map<String,?> state,List<Map<String,Object>> inventory){}

@@ -2,14 +2,15 @@
 """Closed-loop, headless construction replays. Uses only the offline target classpaths."""
 import argparse
 import os
+import zipfile
 from pathlib import Path
 import subprocess
 
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--minecraft', choices=('26.3', '26.1.2', 'all'), default='26.3')
-parser.add_argument('--scenario', choices=('all', 'normal', 'tricky_blocks', 'fault_storm', 'supply_refill', 'redline_l3', 'fuzz'), default='all')
-parser.add_argument('--seeds', type=int, default=12)
+parser.add_argument('--scenario', choices=('all', 'normal', 'tricky_blocks', 'stateless_recovery', 'executor_interactions', 'fault_storm', 'supply_refill', 'redline_l3', 'fuzz'), default='all')
+parser.add_argument('--seeds', type=int, default=24)
 parser.add_argument('--max-ticks', type=int, default=25000)
 parser.add_argument('--litematic', type=Path)
 parser.add_argument('--latency', metavar='MIN:MAX', help='override packet delay in ticks (0–5)')
@@ -42,13 +43,16 @@ for target in (('26.3', '26.1.2') if args.minecraft == 'all' else (args.minecraf
     production = output / 'production'
     production.mkdir(exist_ok=True)
     building = root / 'src/main/java/dev/cloudflight/building'
-    controllers = 'BuildTime BuildCellLedger MapArtSession GhastBuilder GhastFlight GhastBuildMachine GhastDeferredWork GhastProjectionPlan LayerWorkRoute LayerSweep GhastHorizontalRoute GhastPlacement GhastBlockInteraction GhastInventory GhastSupply'.split()
+    controllers = 'BuildPlacementExecutor BuildReconciler BuildMotionCoordinator BuildSupplyCoordinator GhastNativePlacement GhastWaterlogging GhastMiningGuard BuildTime BuildCellLedger MapArtSession GhastBuilder GhastFlight GhastBuildMachine GhastDeferredWork GhastProjectionPlan LayerWorkRoute LayerSweep GhastHorizontalRoute GhastPlacement GhastBlockInteraction GhastInventory GhastSupply'.split()
     compiler = [str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-proc:none']
-    subprocess.run([*compiler, '-cp', cp, '-d', str(production), *(building / (name + '.java') for name in controllers)], check=True)
+    subprocess.run([*compiler, '-cp', cp, '-d', str(production), *((building if target=='26.3' else root/'src/versions/26.1.2/java/dev/cloudflight/building')/filename for filename in ('BuildProtocol.java','GhastPrinter.java')), *(building / (name + '.java') for name in controllers)], check=True)
     cp = str(production) + os.pathsep + cp
     sources = sorted((root / 'src/test/sim').rglob('*.java'))
     subprocess.run([*compiler, '-cp', cp, '-d', str(output), *sources], check=True)
+    agent=output/'accessor-agent.jar'
+    with zipfile.ZipFile(agent,'w') as archive:
+        archive.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\nPremain-Class: dev.cloudflight.building.SimBlockItemAccessor\n\n')
     print(f'BuildSim Minecraft {target}', flush=True)
-    subprocess.run([str(java / 'java'), '-ea', '-Djava.awt.headless=true', *network, '-cp', str(output) + os.pathsep + cp,
+    subprocess.run([str(java / 'java'), '-ea', f'-javaagent:{agent}', '-Djava.awt.headless=true', *network, '-cp', str(output) + os.pathsep + cp,
                     'dev.cloudflight.building.BuildSimEngine', args.scenario, str(args.seeds), str(args.max_ticks),
                     *([str(args.litematic.resolve())] if args.litematic else [])], cwd=output, check=True)

@@ -38,7 +38,7 @@ final class MapArtSession {
     void scanned(boolean repair){
         var map=run.plan.map;if(repair)map.progress.reopen();map.advance();run.cells.beginStrip(Map.of());
         stripStand=null;stripTry=0;stripPrinting=false;airProbe=null;
-        if(map.finished())run.complete();else run.back("preflight",false);
+        if(map.finished())run.complete();else run.stock.back("preflight");
     }
     boolean checkpoint(Map<String,Object> state,GhastBuildJournal journal){
         if(!active() || run.plan.map.progress==null)return false;
@@ -52,7 +52,7 @@ final class MapArtSession {
         return true;
     }
     Map<BlockPos,BlockState> window(){return run.plan.map.window(MC.level,128,false,0,0,false);}
-    Map<Item,Long> demand(){return run.layerDemand(window());}
+    Map<Item,Long> demand(){return run.stock.layerDemand(window());}
     Map<Item,Long> windowDemand(){
         int slots=Math.max(1,GhastMaterialWindow.receiptSlots(GhastInventory.workingSlots(run.plan.buildItems())));
         var demand=demand();var result=new LinkedHashMap<Item,Long>();
@@ -71,7 +71,7 @@ final class MapArtSession {
     boolean allowAttempt(BlockPos pos,BlockState wanted,BlockState actual){
         if(needsMapFace(pos,wanted) && actual.canBeReplaced() && realFace(pos)==null)return false;
         run.plan.map.attempted(pos);
-        if(!provenAir && !airProbeRejected && run.continuous && airProbe==null && noNeighbor(pos))airProbe=pos.immutable();
+        if(!provenAir && !airProbeRejected && run.motion.continuous && airProbe==null && noNeighbor(pos))airProbe=pos.immutable();
         return true;
     }
     boolean allowed(BlockPos pos,BlockState wanted,boolean printingStrip){
@@ -97,7 +97,7 @@ final class MapArtSession {
         if(pos.equals(airProbe)){provenAir=matches;airProbeRejected=!matches;airProbe=null;}
         if(run.cells.current.containsKey(pos)){
             run.cells.echoed.put(pos.immutable(),state);
-            if(!matches && run.continuous && run.cells.placeAttempts.containsKey(pos) && GhastPrinter.protocolRejected(expected,state))run.cells.rememberNative(pos,expected,3);
+            if(!matches && run.motion.continuous && run.cells.placeAttempts.containsKey(pos) && GhastPrinter.protocolRejected(expected,state))run.cells.rememberNative(pos,expected,3);
         }
         return true;
     }
@@ -152,18 +152,18 @@ final class MapArtSession {
             if(stripStand==null){
                 run.flight.coast();run.printer.pause();stripPrinting=false;
                 if(!run.flight.pathLoaded()){run.status="等待地图画工位区块加载";return;}
-                if(run.cells.current.keySet().stream().allMatch(this::noNeighbor) && (!run.continuous || !provenAir)){
+                if(run.cells.current.keySet().stream().allMatch(this::noNeighbor) && (!run.motion.continuous || !provenAir)){
                     throw new IllegalStateException("地图画本段缺少可借用的支撑面，请在 "+first.toShortString()+" 相邻处提供起笔支撑后继续");
                 }
                 for(var p:List.copyOf(run.cells.current.keySet()))run.deferPlacement(p,"本段候选工位均受阻");map.advance();return;
             }
-            if(run.continuous)run.flight.continueTo(stripStand);else run.flight.target(stripStand);stripSince=run.ticks;
+            if(run.motion.continuous)run.flight.continueTo(stripStand);else run.flight.target(stripStand);stripSince=run.ticks;
         }
         var loose=GhastInventory.counts(false);
-        if(run.cells.current.entrySet().stream().anyMatch(e->!run.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))&&!run.hasWorkMaterial(e,loose))){
-            if(GhastInventory.emptySlots()>0 || !run.hasLayerMaterial(loose)){
+        if(run.cells.current.entrySet().stream().anyMatch(e->!run.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))&&!run.stock.hasWorkMaterial(e,loose))){
+            if(GhastInventory.emptySlots()>0 || !run.stock.hasLayerMaterial(loose)){
                 stripPrinting=false;run.printer.pause();run.flight.coast();
-                var window=run.windowDemand();if(!window.isEmpty()){stripStand=null;run.back("supply",false);run.supplyWindow=window;return;}
+                var window=run.stock.windowDemand();if(!window.isEmpty()){stripStand=null;run.stock.back("supply");run.supplyWindow=window;return;}
             }
         }
         if(!MC.level.hasChunkAt(first)){
@@ -171,20 +171,20 @@ final class MapArtSession {
             run.flight.move(ghast);return;
         }
         boolean inRange=MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(first))<reach*reach;
-        stripPrinting=inRange && (run.continuous||ghast.position().distanceTo(stripStand)<.3);
+        stripPrinting=inRange && (run.motion.continuous||ghast.position().distanceTo(stripStand)<.3);
         if(stripPrinting)run.printer.print();else run.printer.pause();
         run.status=map.location()+" · 当前段剩 "+run.cells.current.size()+" 格";
         boolean at=run.flight.glide(ghast,inRange?.22:.34,true);
         if(!at){stripSince=run.ticks;return;}
         if(run.ticks-stripSince<65)return;
         // Predicted matches stay pending; they never turn into evidence on a change of stand.
-        if(run.awaitingConfirmation()){
+        if(run.stock.awaitingConfirmation()){
             stripPrinting=false;run.printer.pause();run.status="等待地图画服务端回包 · "+map.location();
             if(run.ticks-stripSince>240)for(var p:List.copyOf(run.cells.current.keySet()))run.deferPlacement(p,"等待服务端区块或单格确认");
             return;
         }
         if(airProbe!=null && run.cells.current.containsKey(airProbe)){airProbe=null;airProbeRejected=true;}
-        if((!run.continuous||airProbeRejected) && run.cells.current.keySet().stream().allMatch(this::noNeighbor)){
+        if((!run.motion.continuous||airProbeRejected) && run.cells.current.keySet().stream().allMatch(this::noNeighbor)){
             throw new IllegalStateException("地图画本段没有可借用的支撑面，请在 "+first.toShortString()+" 相邻处提供起笔支撑后继续");
         }
         stripTry++;stripStand=null;stripPrinting=false;run.printer.pause();
@@ -194,7 +194,7 @@ final class MapArtSession {
         return true;
     }
     private boolean needsMapFace(BlockPos p,BlockState wanted){
-        if(!run.continuous||airProbeRejected||nativePlacement(p,wanted))return true;
+        if(!run.motion.continuous||airProbeRejected||nativePlacement(p,wanted))return true;
         return !provenAir && (!noNeighbor(p) || airProbe!=null&&!airProbe.equals(p));
     }
     Direction mapSupport(BlockPos pos){

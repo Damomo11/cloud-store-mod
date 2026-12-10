@@ -1,6 +1,5 @@
 package dev.cloudflight.building;
 
-import me.aleksilassila.litematica.printer.utils.InventoryUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
@@ -25,7 +24,7 @@ final class GhastWaterlogging {
         try{
             if(!aimAtTarget(player,pos,actual,fill))return Result.BLOCKED;
             if(!player.getMainHandItem().is(item)){
-                InventoryUtils.switchToItems(player,new Item[]{item});return Result.SWITCHING;
+                BuildPlacementExecutor.selectSlot(mc,item);return Result.SWITCHING;
             }
             mc.gameMode.useItem(player,InteractionHand.MAIN_HAND);
             return Result.SENT;

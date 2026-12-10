@@ -11,6 +11,7 @@
     "NativePrinterBatchRenderMixin",
     "NativePrinterBatchTargetMixin",
     "NativePrinterPacketsMixin",
+    "NativePrinterOwnershipMixin",
     "NativePrinterLookMixin",
     "NativePrinterCameraMixin",
     "NativePrinterObserverHandsMixin",

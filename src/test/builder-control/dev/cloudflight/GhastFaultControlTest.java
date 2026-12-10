@@ -35,12 +35,12 @@ final class GhastFaultControlTest {
     static void anchor()throws Exception{
         var run=run(Map.of(other,stone),false,State.CHOOSE);call(run,"transition","back","fixture");call(run,"transition","supply","fixture");
         var order=(GhastSupply)memory.allocateInstance(GhastSupply.class);set(order,"submitted",true);set(order,"requestId","original");set(run,"supply",order);
-        set(run,"supplyLayer",240);set(run,"supplyPosition",mount.position().add(.5,0,0));set(run,"printAfterSupply",true);set(run,"reconciling",true);
+        set(run,"supplyLayer",240);set(run,"supplyPosition",mount.position().add(.5,0,0));set(run,"stop",3);set(run,"reconciling",true);
         call(run,"checkSupplyPosition");call(run,"checkSupplyPosition");
-        check(get(run,"supplyPosition").equals(mount.position()) && !(boolean)get(run,"printAfterSupply") && order.pending() && get(run,"supply")==order
+        check(get(run,"supplyPosition").equals(mount.position()) && (int)get(run,"stop")==0 && order.pending() && get(run,"supply")==order
             && "original".equals(get(order,"requestId")) && events("supply_anchor_drifted",LOCAL_RECOVER)==1,"drift changed original order or reused its route");
-        set(run,"supplyLayer",239);set(run,"printAfterSupply",true);call(run,"checkSupplyPosition");
-        check((int)get(run,"supplyLayer")==240 && !(boolean)get(run,"printAfterSupply"),"changed layer retained old print anchor");
+        set(run,"supplyLayer",239);set(run,"stop",3);call(run,"checkSupplyPosition");
+        check((int)get(run,"supplyLayer")==240 && (int)get(run,"stop")==0,"changed layer retained old print anchor");
         set(run,"reconciling",false);set(order,"stage","check");set(order,"ready",true);
         try{call(run,"supply");throw new AssertionError("left anchor with unresolved order");}
         catch(IllegalStateException failure){check(order.pending()&&get(run,"supply")==order&&GhastRecovery.level(failure,true)==FATAL_PAUSE,"unresolved original lost");}

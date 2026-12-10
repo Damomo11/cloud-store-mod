@@ -62,9 +62,11 @@ public final class GhastPrinter {
         var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
         range.setLayerBelow(y);
     }
-    public void print(){Configs.Core.WORK_SWITCH.setBooleanValue(true);}
+    boolean enabled;
+    public void print(){enabled=true;Configs.Core.WORK_SWITCH.setBooleanValue(false);}
+
     public boolean continuous(){return continuous;}
-    public void pause(){Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
+    public void pause(){enabled=false;Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
     public void close() {
         if(closed)return;closed=true;
         try {

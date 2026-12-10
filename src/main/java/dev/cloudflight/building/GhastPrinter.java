@@ -53,7 +53,7 @@ public final class GhastPrinter {
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
             integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));
             integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,2);
-            PrinterGate.install(GhastBuilder::permits,(items,count)->false,pos -> pos instanceof BlockPos p && GhastBuilder.contains(p));
+            PrinterGate.install(()->false,(items,count)->false,pos -> pos instanceof BlockPos p && GhastBuilder.contains(p));
         }catch(RuntimeException | LinkageError error){
             try{close();}catch(RuntimeException restore){error.addSuppressed(restore);}
             throw error;
@@ -69,9 +69,11 @@ public final class GhastPrinter {
         var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
         if(range.shouldFollowPlayer())range.toggleShouldFollowPlayer();range.setLayerBelow(y);
     }
-    public void print(){Configs.Core.WORK_SWITCH.setBooleanValue(true);}
+    boolean enabled;
+    public void print(){enabled=true;Configs.Core.WORK_SWITCH.setBooleanValue(false);}
+
     public boolean continuous(){return continuous;}
-    public void pause(){Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
+    public void pause(){enabled=false;Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
     public void close() {
         if(closed)return;closed=true;
         try {

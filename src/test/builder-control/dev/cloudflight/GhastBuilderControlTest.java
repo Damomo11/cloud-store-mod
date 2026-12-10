@@ -35,14 +35,27 @@ public final class GhastBuilderControlTest {
         throw new NoSuchFieldException(key);
     }
     static Object get(Object owner,String key)throws Exception{
-        try{return field(owner.getClass(),key).get(owner);}catch(NoSuchFieldException absent){if(!(owner instanceof GhastBuilder))throw absent;return get(get(owner,"cells"),key);}
+        Object target=fieldOwner(owner,key);return field(target.getClass(),key).get(target);
+    }
+    static Object fieldOwner(Object owner,String key)throws Exception{
+        try{field(owner.getClass(),key);return owner;}catch(NoSuchFieldException absent){
+            if(owner instanceof GhastBuilder)for(String part:List.of("motion","stock","cells")){
+                var target=field(owner.getClass(),part).get(owner);
+                try{field(target.getClass(),key);return target;}catch(NoSuchFieldException ignored){}
+            }
+            throw absent;
+        }
     }
     static void set(Object owner,String key,Object value)throws Exception{
-        try{field(owner.getClass(),key).set(owner,value);}catch(NoSuchFieldException absent){if(!(owner instanceof GhastBuilder))throw absent;set(get(owner,"cells"),key,value);}
+        Object target=fieldOwner(owner,key);field(target.getClass(),key).set(target,value);
     }
     static Object call(Object owner,String name,Object... args)throws Exception{
-        var method=Arrays.stream(owner.getClass().getDeclaredMethods()).filter(m->m.getName().equals(name)&&m.getParameterCount()==args.length).findFirst().orElseThrow();method.setAccessible(true);
+        var parts=new ArrayList<Object>();parts.add(owner);
+        if(owner instanceof GhastBuilder)for(String part:List.of("motion","stock","reconciler"))parts.add(get(owner,part));
+        for(var part:parts){var found=Arrays.stream(part.getClass().getDeclaredMethods()).filter(m->m.getName().equals(name)&&m.getParameterCount()==args.length).findFirst();
+            if(found.isEmpty())continue;var method=found.get();method.setAccessible(true);owner=part;
         try{return method.invoke(owner,args);}catch(InvocationTargetException e){if(e.getCause() instanceof Exception cause)throw cause;throw (Error)e.getCause();}
+        }throw new NoSuchMethodException(name);
     }
     static State state(GhastBuilder run)throws Exception{return ((GhastBuildMachine)get(run,"machine")).state();}
     @SuppressWarnings("unchecked")static Map<BlockPos,BlockState> current(GhastBuilder run)throws Exception{return (Map<BlockPos,BlockState>)get(run,"current");}
@@ -198,12 +211,12 @@ public final class GhastBuilderControlTest {
             targets(r).put(286,new LinkedHashMap<>(Map.of(upper,stone)));
             if(atSupply){
                 call(r,"transition","back","existing refill cycle");call(r,"transition","supply","back already stable");
-                set(r,"supplyPosition",mount.position());set(r,"supplyLayer",285);set(r,"printAfterSupply",true);
+                set(r,"supplyPosition",mount.position());set(r,"supplyLayer",285);
                 set(r,"supplyWindow",Map.of(Items.POLISHED_BLACKSTONE_BUTTON,4L));call(r,"supply");
             }else call(r,"cruise",gear);
             check(state(r)==State.CHOOSE&&get(r,"supply")==null&&current(r).size()==4,
                 "unsupported Y285 targets re-entered a refill despite their placement condition: carried="+carried+", supply="+atSupply);
-            check(!atSupply||!(boolean)get(r,"printAfterSupply")&&((Map<?,?>)get(r,"supplyWindow")).isEmpty(),"cancelled empty refill retained its cruise continuation");
+            check(!atSupply||((Map<?,?>)get(r,"supplyWindow")).isEmpty(),"cancelled empty refill retained its cruise continuation");
             call(r,"choose");check(current(r).isEmpty()&&ledger(r).entries().size()==4&&ledger(r).failures()==0,"unsupported targets were discarded instead of cached");
             call(r,"choose");check(state(r)==State.ARM&&(int)get(r,"layer")==286,"unsupported targets prevented the next layer after leaving refill");
         }
@@ -216,7 +229,7 @@ public final class GhastBuilderControlTest {
         echoes(mixedEcho).put(pending,stone);call(mixedEcho,"confirm");check(current(mixedEcho).isEmpty()&&state(mixedEcho)==State.CHOOSE,"late receipt could not leave support classification");
         blocks.clear();GhastInventory.have=Map.of();
         var realShortage=run(Map.of(p,stone),false,State.CRUISE);call(realShortage,"cruise",gear);
-        check(state(realShortage)==State.SETTLE&&get(realShortage,"afterSettle").equals("supply")&&(boolean)get(realShortage,"resumeCruise"),"real material shortage lost the stable original-position refill flow");
+        check(state(realShortage)==State.BACK && get(realShortage,"supply")==null && get(realShortage,"supplyPosition")==null,"real material shortage lost the stable original-position refill flow");
         System.out.println("Passed captured Y285 refill loop: support versus stock, cruise and pre-order supply entry, upper-layer continuation, mixed delayed receipt and genuine shortage");
 
         // Captured Y73 temple: a blocked, wrong-facing bed foot left its head in a zero-order refill loop.
@@ -694,7 +707,7 @@ public final class GhastBuilderControlTest {
             var branch=new Vec3(-5,241.3,2);flight.route(List.of(branch));
             check(call(run,"guidanceWaypoints","cruise").equals(List.of(branch)) && ((List<?>)call(run,"guidanceWaypoints","supply")).isEmpty(),"replanning or supplying retained stale waypoints");
             var work=call(run,"routeFor",5d);var route=(List<LayerRoute.Point>)get(run,"route");check(route.size()>2,"preview fixture needs multiple legs");
-            set(run,"stop",2);set(run,"repeatLeg",true);set(run,"baseWorkY",241.3);set(run,"upperWorkY",242.3);
+            set(run,"stop",1);set(run,"baseWorkY",241.3);set(run,"upperWorkY",242.3);
             ((List<Boolean>)get(work,"raised")).set(1,true);
             var preview=(List<Vec3>)call(run,"guidanceWaypoints","cruise");
             check(preview.getFirst().equals(branch) && preview.get(1).equals(new Vec3(branch.x,242.3,branch.z))

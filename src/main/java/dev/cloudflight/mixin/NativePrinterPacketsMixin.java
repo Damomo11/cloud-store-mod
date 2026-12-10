@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/** Server receipt listener only; it never plans or sends construction clicks. */
 @Mixin(value=ClientPacketListener.class,remap=false)
 public abstract class NativePrinterPacketsMixin {
     @Inject(method="handleBlockUpdate",at=@At("TAIL"))

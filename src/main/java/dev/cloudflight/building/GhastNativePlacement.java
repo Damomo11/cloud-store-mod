@@ -14,6 +14,30 @@ import net.minecraft.world.phys.*;
 /** After an orientation rejection, ask the actual BlockItem what this support click would place. */
 public final class GhastNativePlacement {
     private GhastNativePlacement(){}
+    record Click(BlockHitResult hit,float yaw,float pitch){}
+    static Click click(LocalPlayer player,BlockPos pos,BlockState wanted,BlockItem item){
+        var world=player.level();var eye=player.getEyePosition();var reach=player.blockInteractionRange();
+        var required=GhastPlacement.support(wanted);var hits=new ArrayList<BlockHitResult>();
+        for(var side:Direction.values()){
+            var neighbor=pos.relative(side);
+            if(required!=null && required!=side || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
+            hits.addAll(GhastPlacement.placementHits(world,player,eye,neighbor,side.getOpposite(),reach));
+        }
+        var lantern=GhastPlacement.lanternSideHit(player,eye,pos,wanted,reach);if(lantern!=null)hits.add(lantern);
+        float yaw=player.getYRot(),pitch=player.getXRot();
+        try{
+            for(var hit:hits)for(int pose=-1;pose<20;pose++){
+                player.setYRot(pose<0?yaw:pose<12?pose%4*90:(pose-12)*45+22.5f);
+                player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
+                var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,player.getMainHandItem(),hit));
+                if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
+                var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
+                if(placed!=null && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)
+                    return new Click(hit,player.getYRot(),player.getXRot());
+            }
+            return null;
+        }finally{player.setYRot(yaw);player.setXRot(pitch);}
+    }
     public static Action select(LocalPlayer player,BlockPos pos,BlockState wanted,Action action){
         var items=action.getRequiredItems(wanted.getBlock());
         if(items==null || items.length!=1 || !(items[0] instanceof BlockItem item))return action;

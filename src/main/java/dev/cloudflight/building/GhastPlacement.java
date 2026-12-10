@@ -79,6 +79,21 @@ public final class GhastPlacement {
         }
         return null;
     }
+    static java.util.List<BlockHitResult> placementHits(BlockGetter world,LocalPlayer player,Vec3 eye,BlockPos pos,Direction face,double reach){
+        var hits=new java.util.ArrayList<BlockHitResult>();
+        var normal=Vec3.atLowerCornerOf(face.getUnitVec3i());
+        for(var shape:world.getBlockState(pos).getShape(world,pos).toAabbs()){
+            var box=shape.move(pos);
+            var surface=box.getCenter().add(normal.multiply(box.getXsize(),box.getYsize(),box.getZsize()).scale(.5));
+            if(eye.subtract(surface).dot(normal)<=0)continue;
+            for(double across:new double[]{0,-.36,.36})for(double vertical:new double[]{0,-.36,.36}){
+                var aim=surface.subtract(normal.scale(.001)).add(face.getStepX()==0?across*box.getXsize():0,
+                    face.getStepY()==0?vertical*box.getYsize():0,face.getStepZ()==0?(face.getStepY()==0?across:vertical)*box.getZsize():0);
+                var hit=trace(world,player,eye,aim,pos,face,reach);if(hit!=null)hits.add(hit);
+            }
+        }
+        return hits;
+    }
     private static BlockHitResult trace(BlockGetter world,LocalPlayer player,Vec3 eye,Vec3 aim,BlockPos pos,Direction face,double reach){
         var hit=world.clip(new ClipContext(eye,aim,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,player));
         return hit.getType()==HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) && (face==null || hit.getDirection()==face)

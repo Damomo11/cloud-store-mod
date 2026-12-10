@@ -249,7 +249,8 @@ public final class GhastPlacementTest {
         Object run=null,previous=null;boolean wasRunning=false;java.lang.reflect.Field instance=null,running=null;
         if(transformed){
             var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);run=constructor.newInstance();
-            field(run,GhastBuilder.class,"continuous",true);
+            var part=GhastBuilder.class.getDeclaredField("motion");part.setAccessible(true);var motion=part.get(run);
+            field(motion,motion.getClass(),"continuous",true);
             instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);previous=instance.get(null);instance.set(null,run);
             running=GhastBuilder.class.getDeclaredField("running");running.setAccessible(true);wasRunning=running.getBoolean(null);running.setBoolean(null,true);
         }

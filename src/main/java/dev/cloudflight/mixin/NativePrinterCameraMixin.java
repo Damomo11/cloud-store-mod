@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/** Observer camera only; placement pose is selected by BuildPlacementExecutor. */
 @Pseudo
 @Mixin(value=Camera.class,remap=false)
 public abstract class NativePrinterCameraMixin {

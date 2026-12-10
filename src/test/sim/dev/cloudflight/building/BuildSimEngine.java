@@ -29,7 +29,9 @@ public final class BuildSimEngine {
     final GhastBuildMachine machine;
     int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,ordersBeforeFault=-1;
     double loss;
-    boolean drifted,stockLost;
+    boolean drifted,stockLost,dismounted;
+    int mining,buckets,candles,walls;
+    final Map<BlockPos,BlockState> wall=new HashMap<>();
     final String original="00000000-0000-4000-8000-000000000001";
     long injected=-1,elapsed,activeTicks,firstTenThousand;
 
@@ -37,7 +39,7 @@ public final class BuildSimEngine {
         active=this;this.scenario=scenario;this.limit=limit;this.seed=seed;random=new Random(seed);
         machine=(GhastBuildMachine)field(GhastBuilder.class,"machine").get(run);
         reset(new Vec3(-2,65.8,0));
-        set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.continuous=true;run.flight.fixedCamera(true);
+        set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.motion.continuous=true;run.flight.fixedCamera(true);
         set(run,"observedMount",ghast);set(run,"mountHealth",ghast.getHealth());set(run,"connection",mc.getConnection());
         field(GhastBuilder.class,"instance").set(null,run);
         field(GhastBuilder.class,"running").set(null,true);
@@ -51,7 +53,7 @@ public final class BuildSimEngine {
         if(scenario.equals("zero_863")||scenario.equals("partial_629")){
             set(rider,"vehicle",null);position(ghast.position());run.transition("back","recover saved pickup");
             var supply=original(scenario.equals("zero_863")?863:629);
-            set(run,"supply",supply);set(run,"reconciling",true);set(run,"supplyPosition",ghast.position());set(run,"supplyLayer",run.layer);
+            set(run.stock,"supply",supply);set(run,"reconciling",true);set(run.stock,"supplyPosition",ghast.position());set(run.stock,"supplyLayer",run.layer);
             run.transition("supply","original receipt");
             if(scenario.equals("partial_629")){add(Items.STONE,566);supply.confirmLegacyPartial(original);}
         }
@@ -74,10 +76,6 @@ public final class BuildSimEngine {
         check(amount==0,"delivery exceeded inventory capacity");
     }
     int slot(Item item){var inv=rider.getInventory();for(int slot=0;slot<36;slot++)if(inv.getItem(slot).is(item))return slot;return -1;}
-    void select(int slot){
-        var inv=rider.getInventory();if(slot<9){inv.setSelectedSlot(slot);return;}
-        var prior=inv.getItem(0);inv.setItem(0,inv.getItem(slot));inv.setItem(slot,prior);inv.setSelectedSlot(0);
-    }
     public void request(String path,JsonObject body,Consumer<JsonObject> callback){
         var reply=new JsonObject();
         switch(path){
@@ -117,72 +115,77 @@ public final class BuildSimEngine {
     int delay(){return random.nextInt(maxDelay-minDelay+1)+minDelay;}
     InteractionResult use(BlockHitResult hit,InteractionHand hand){
         if(GhastBuilder.beforeUse(rider,mc.level,hand,hit)==InteractionResult.FAIL)return InteractionResult.FAIL;
-        var pos=hit.getBlockPos();var actual=World.getBlockState(pos);
-        if(!actual.hasProperty(BlockStateProperties.OPEN))return InteractionResult.PASS;
-        if(inFlight.add(pos)){toggles++;GhastBuilder.record("place_packet",Map.of());later(delay(),()->{inFlight.remove(pos);echo(pos,actual.cycle(BlockStateProperties.OPEN));});}
-        return InteractionResult.SUCCESS;
-    }
-    void print(){
-        if(!run.printer.enabled||!GhastBuilder.permits())return;
-        for(var entry:List.copyOf(run.cells.current.entrySet())){
-            var pos=entry.getKey();var wanted=entry.getValue();var actual=World.getBlockState(pos);
-            if(GhastPlacement.secondary(wanted)||inFlight.contains(pos)||!World.hasChunkAt(pos) || !GhastBuilder.contains(pos)
-                    || rider.getEyePosition().distanceTo(Vec3.atCenterOf(pos))>=rider.blockInteractionRange()-.25)continue;
-            var kind=GhastBlockInteraction.difference(wanted,actual);
-            if(kind==GhastBlockInteraction.Kind.USE)continue;
-            if(kind==GhastBlockInteraction.Kind.REBUILD && !actual.canBeReplaced()){
-                inFlight.add(pos);later(delay(),()->{inFlight.remove(pos);echo(pos,Blocks.AIR.defaultBlockState());});return;
-            }
-            int slot=slot(wanted.getBlock().asItem());if(slot<0)continue;select(slot);
-            var hit=new BlockHitResult(Vec3.atCenterOf(pos.below()).add(0,.5,0),Direction.UP,pos.below(),false);
-            if(GhastBuilder.beforeUse(rider,mc.level,InteractionHand.MAIN_HAND,hit)==InteractionResult.FAIL)continue;
-            attempts++;GhastBuilder.record("place_packet",Map.of());boolean nativeMode=GhastBuilder.nativePlacement(pos,wanted);
-            if(nativeMode)nativeClicks++;
-            var result=wanted;
-            if(wanted.getBlock() instanceof StairBlock){
-                if(!nativeMode && !scenario.equals("litematic"))result=wanted.cycle(BlockStateProperties.HORIZONTAL_FACING);
-                else if(nativeMode){
-                    float yaw=rider.getYRot();try{
-                        rider.setYRot(wanted.getValue(BlockStateProperties.HORIZONTAL_FACING).toYRot());
-                        result=wanted.getBlock().getStateForPlacement(new net.minecraft.world.item.context.BlockPlaceContext(rider,InteractionHand.MAIN_HAND,rider.getMainHandItem(),hit));
-                    }finally{rider.setYRot(yaw);}
-                }
-            }
-            if(wanted.getBlock() instanceof TrapDoorBlock)result=wanted.setValue(BlockStateProperties.OPEN,false);
-            final var placed=result;
-            inFlight.add(pos);later(delay(),()->{
-                inFlight.remove(pos);
-                if(random.nextDouble()<loss){drops++;return;}
-                int held=slot(wanted.getBlock().asItem());if(held<0)return;rider.getInventory().getItem(held).shrink(1);
-                echo(pos,placed);
-                if(wanted.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
-                if(wanted.getBlock() instanceof BedBlock)echo(pos.relative(placed.getValue(BedBlock.FACING)),placed.setValue(BedBlock.PART,BedPart.HEAD));
-                if(storm() && rollbacks==0 && placed.is(Blocks.STONE)){rollbacks++;later(12,()->echo(pos,Blocks.AIR.defaultBlockState()));}
-            });return;
+        var held=rider.getItemInHand(hand);var clicked=hit.getBlockPos();var actual=World.getBlockState(clicked);
+        if(actual.hasProperty(BlockStateProperties.OPEN) && held.isEmpty()){
+            toggles++;later(delay(),()->echo(clicked,actual.cycle(BlockStateProperties.OPEN)));return InteractionResult.SUCCESS;
         }
+        if(actual.getBlock() instanceof CandleBlock && held.is(Items.FIRE_CHARGE)){
+            candles++;later(delay(),()->echo(clicked,actual.setValue(CandleBlock.LIT,true)));return InteractionResult.SUCCESS;
+        }
+        if(!(held.getItem() instanceof BlockItem block))return InteractionResult.PASS;
+        var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,held,hit));
+        if(ctx==null || !ctx.canPlace())return InteractionResult.PASS;
+        var pos=ctx.getClickedPos();var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);
+        if(state==null)return InteractionResult.PASS;
+        if(actual.getBlock() instanceof CandleBlock && clicked.equals(pos) && state!=actual)candles++;
+        boolean protocol=hit.getBlockPos().equals(pos) && actual.canBeReplaced();
+        if(protocol){
+            state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
+                new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
+            if(state!=null && block.getBlock() instanceof StairBlock && !scenario.equals("litematic"))state=state.cycle(StairBlock.FACING);
+        }else nativeClicks++;
+        if(protocol && state!=null && state.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
+        if(state==null || !inFlight.add(pos))return InteractionResult.PASS;
+        final var placed=state;attempts++;GhastBuilder.record("place_packet",Map.of());
+        later(delay(),()->{
+            inFlight.remove(pos);if(random.nextDouble()<loss){drops++;return;}
+            if(held.isEmpty())return;held.shrink(1);echo(pos,placed);
+            if(placed.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
+            if(placed.getBlock() instanceof BedBlock)echo(pos.relative(placed.getValue(BedBlock.FACING)),placed.setValue(BedBlock.PART,BedPart.HEAD));
+            if(storm() && rollbacks==0 && placed.is(Blocks.STONE)){rollbacks++;later(12,()->echo(pos,Blocks.AIR.defaultBlockState()));}
+        });return InteractionResult.SUCCESS;
     }
-    boolean storm(){return scenario.equals("fault_storm")||scenario.equals("fuzz");}
+    boolean interactions(){return scenario.equals("tricky_blocks") || scenario.equals("executor_interactions");}
+    boolean recovery(){return scenario.equals("stateless_recovery");}
+    boolean storm(){return recovery() || scenario.equals("fault_storm")||scenario.equals("fuzz");}
     void tick()throws Throwable{
         time++;rider.tickCount++;drain();
         if(machine.state()==GhastBuildMachine.State.CRUISE && injected<0){
             if(scenario.equals("wounded")){health-=1;injected=time;}
-            if(scenario.equals("escaped_order")){set(run,"supply",original(863));injected=time;}
+            if(scenario.equals("escaped_order")){set(run.stock,"supply",original(863));injected=time;}
         }
         if(scenario.equals("zero_863") && GhastBuilder.pendingSupply().has("fatal") && !GhastBuilder.pendingSupply().get("fatal").getAsString().isEmpty() && injected<0)injected=time;
         if(injected==time)ordersBeforeFault=orders.size();
         run.tick();activeTicks++;if(!GhastBuilder.active())return;
-        print();drain();physics();
+        drain();physics();
         if(storm() && !drifted && machine.state()==GhastBuildMachine.State.SUPPLY && GhastBuilder.pendingOrder()){
             double angle=scenario.equals("fuzz")?random.nextDouble()*Math.TAU:0;
-            position(ghast.position().add(.5*Math.cos(angle),0,.5*Math.sin(angle)));drifted=true;
+            double distance=recovery()?.8:.5;position(ghast.position().add(distance*Math.cos(angle),0,distance*Math.sin(angle)));drifted=true;
         }
         if(storm() && chunkReloads==0 && machine.state()==GhastBuildMachine.State.CRUISE && !run.cells.current.isEmpty()){
             var pos=run.cells.current.keySet().iterator().next();int x=pos.getX()>>4,z=pos.getZ()>>4;long key=GhastProjectionPlan.chunkKey(x,z);
             unloaded.add(key);chunkReloads++;later(9,()->{unloaded.remove(key);snapshot(x,z);});
         }
-        if(storm() && obstacles==0 && attempts>0 && ghast.getDeltaMovement().horizontalDistance()>.09){
+        if(!recovery() && storm() && obstacles==0 && attempts>0 && ghast.getDeltaMovement().horizontalDistance()>.09){
             var ahead=BlockPos.containing(ghast.position().add(ghast.getDeltaMovement().normalize().scale(1.6)));obstacles++;
             var wall=ahead.above(random.nextInt(2));var old=World.getBlockState(wall);blocks.put(wall,Blocks.STONE.defaultBlockState());later(15,()->blocks.put(wall,old));
+        }
+        if(recovery() && machine.state()==GhastBuildMachine.State.CRUISE && attempts>=3 && !dismounted){
+            set(rider,"vehicle",null);position(ghast.position());dismounted=true;
+        }
+        if(recovery() && dismounted){
+            if(!wall.isEmpty() && machine.state()!=GhastBuildMachine.State.CRUISE){blocks.putAll(wall);wall.clear();}
+            if(count("cruise_degraded_to_stationary")==0 && walls<12 && wall.isEmpty() && machine.state()==GhastBuildMachine.State.CRUISE && run.flight.goal()!=null){
+                var direction=run.flight.goal().subtract(ghast.position()).multiply(1,0,1);
+                if(direction.length()>2){
+                    var front=BlockPos.containing(ghast.position().add(direction.normalize().scale(1.1)));
+                    for(int height=0;height<4;height++)for(int offset=-2;offset<=2;offset++){
+                        var pos=front.offset(Math.abs(direction.x)>Math.abs(direction.z)?0:offset,height,Math.abs(direction.x)>Math.abs(direction.z)?offset:0);
+                        wall.put(pos,World.getBlockState(pos));blocks.put(pos,Blocks.STONE.defaultBlockState());
+                    }
+                    walls++;
+                }
+            }
         }
         if(scenario.equals("supply_refill") && attempts>2 && !stockLost && machine.state()==GhastBuildMachine.State.CRUISE){
             int slot=slot(Items.COBBLESTONE);if(slot>=0){rider.getInventory().setItem(slot,ItemStack.EMPTY);stockLost=true;}
@@ -212,8 +215,10 @@ public final class BuildSimEngine {
             if(scenario.equals("zero_863"))check(orders.isEmpty() && run.status.contains("0/863"),"empty pickup was not verified");
         }else{
             check(confirmed+remaining==blueprint.size() && count("paused")==0,"ledger/world disagree");
-            if(!scenario.equals("litematic"))check(remaining==(scenario.equals("tricky_blocks")?1:0),"unexpected residual: "+run.cells.deferred.entries());
-            if(scenario.equals("tricky_blocks"))check(nativeClicks>0 && count("printer_protocol_rejected")>0 && toggles>0 && run.cells.deferred.failed(new BlockPos(16,65,0)),"missing tricky branch");
+            if(!scenario.equals("litematic"))check(remaining==(interactions()?1:0),"unexpected residual: "+run.cells.deferred.entries());
+            if(interactions())check(nativeClicks>0 && count("printer_protocol_rejected")>0 && toggles>0 && run.cells.deferred.failed(new BlockPos(16,65,0)),"missing tricky branch: native="+nativeClicks+" rejected="+count("printer_protocol_rejected")+" toggles="+toggles);
+            if(recovery())check(dismounted && walls>=2 && count("flight_collision_stop")>=2 && count("cruise_degraded_to_stationary")>0 && drifted && count("supply_anchor_drifted")>0 && rollbacks>0 && chunkReloads>0,"missing recovery fault: walls="+walls+" events="+journal.events);
+            if(scenario.equals("executor_interactions"))check(buckets>0 && mining>=2 && candles>=2,"missing interactions: buckets="+buckets+" mining="+mining+" candles="+candles);
             if(scenario.equals("fault_storm"))check(drops>0 && lostEchoes>0 && rollbacks>0 && chunkReloads>0 && obstacles>0 && drifted && count("supply_anchor_drifted")>0,"missing storm fault");
             if(scenario.equals("supply_refill"))check(stockLost && orders.size()>1 && count("shortage_next_batch")>0,"no real shortage/refill");
             if(scenario.equals("partial_629"))check(count("partial_delivery_closed")==1 && !orders.contains(original)
@@ -237,10 +242,18 @@ public final class BuildSimEngine {
             blueprint.put(pos,(x%5==0?Blocks.COBBLESTONE:Blocks.STONE).defaultBlockState());
             if(x%6==2 && z==1)blueprint.put(pos.above(),Blocks.OAK_FENCE.defaultBlockState());
         }
+        if(scenario.equals("executor_interactions")){
+            var fence=Blocks.OAK_FENCE.defaultBlockState();var candle=Blocks.CANDLE.defaultBlockState();
+            blueprint.put(origin.south(2),fence.setValue(BlockStateProperties.WATERLOGGED,true));blocks.put(origin.south(2),fence);
+            blueprint.put(origin.east().south(2),candle.setValue(CandleBlock.CANDLES,2).setValue(CandleBlock.LIT,true));blocks.put(origin.east().south(2),candle);
+            var slab=Blocks.OAK_SLAB.defaultBlockState();var slabPos=origin.east(3).south(2);
+            blueprint.put(slabPos,slab.setValue(SlabBlock.TYPE,SlabType.DOUBLE));blocks.put(slabPos,slab);
+            blocks.put(origin.east(7).south(2),Blocks.DIRT.defaultBlockState());
+        }
         if(scenario.equals("supply_refill"))add(Items.BEDROCK,31*64);
-        if(scenario.equals("tricky_blocks")||scenario.equals("fuzz")&&random.nextBoolean()){
+        if(interactions()||scenario.equals("fuzz")&&random.nextBoolean()){
             blueprint.put(origin,Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING,Direction.EAST));
-            if(scenario.equals("tricky_blocks")){
+            if(interactions()){
                 blueprint.put(origin.east(2),Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.OPEN,true));
                 var door=Blocks.OAK_DOOR.defaultBlockState();blueprint.put(origin.east(4),door);blueprint.put(origin.east(4).above(),door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
                 var bed=BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:red_bed")).defaultBlockState().setValue(BedBlock.FACING,Direction.EAST);
@@ -274,14 +287,14 @@ public final class BuildSimEngine {
             bounds=source.regions().stream().map(region->new Box(move.apply(region.first()),move.apply(region.last()),"sim")).toList();position(new Vec3(-2,base+1.8,0));
             source.cells().forEach((pos,state)->{var target=move.apply(pos);blueprint.put(target,state);if(target.getY()==base)blocks.put(target.below(),Blocks.STONE.defaultBlockState());});sim.maxDelay=5;sim.execute();return;
         }
-        for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
+        for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}
             case "fuzz" -> {for(int seed=1;seed<=Integer.parseInt(args[1]);seed++)play(name,seed,limit);}
             default -> play(name,1,limit);
         }
         if(args[0].equals("all") && limit>=25_000){var bench=play("throughput",1,limit);
-            check(bench.activeTicks>=10_001 && bench.firstTenThousand<1_000_000_000L,"throughput below 10,001 active ticks/second");
+            check(bench.activeTicks>=10_001 && bench.firstTenThousand<500_050_000L,"active throughput below 1,000x game time");
             System.out.printf(Locale.ROOT,"10,001 active ticks: %.2f ms PASS%n",bench.firstTenThousand/1e6);}
     }
 }
