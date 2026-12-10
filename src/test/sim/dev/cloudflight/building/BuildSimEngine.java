@@ -2,6 +2,7 @@ package dev.cloudflight.building;
 
 import com.google.gson.*;
 import fi.dy.masa.litematica.selection.Box;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
 import net.minecraft.core.*;
@@ -26,6 +27,7 @@ public final class BuildSimEngine {
     final Set<BlockPos> inFlight=new HashSet<>();
     final List<String> orders=new ArrayList<>();
     final NavigableMap<Long,List<Runnable>> events=new TreeMap<>();
+    private long lastPacketAt;
     final GhastBuildMachine machine;
     int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,ordersBeforeFault=-1;
     double loss;
@@ -65,6 +67,11 @@ public final class BuildSimEngine {
         saved.addProperty("stage","receive");saved.addProperty("requestId",original);saved.addProperty("deliveryKind","SENT");return GhastSupply.recover(saved);
     }
     void later(int delay,Runnable action){events.computeIfAbsent(time+delay,key->new ArrayList<>()).add(action);}
+    // The play connection preserves send order, including look changes surrounding a click.
+    void send(Runnable action){
+        lastPacketAt=Math.max(lastPacketAt,time+delay());
+        events.computeIfAbsent(lastPacketAt,key->new ArrayList<>()).add(action);
+    }
     void drain(){while(!events.isEmpty()&&events.firstKey()<=time)events.pollFirstEntry().getValue().forEach(Runnable::run);}
     void add(Item item,int amount){
         var inv=rider.getInventory();
@@ -113,37 +120,64 @@ public final class BuildSimEngine {
         blocks.put(pos,state);GhastBuilder.blockEcho(pos,state);
     }
     int delay(){return random.nextInt(maxDelay-minDelay+1)+minDelay;}
+    boolean canInteract(BlockPos pos){
+        return !mc.level.isOutsideBuildHeight(pos) && rider.isWithinBlockInteractionRange(pos,1.0);
+    }
+    BlockState serverState(BlockPos pos){return server.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+    private boolean stillCarried(ItemStack stack){
+        if(stack.isEmpty())return false;
+        var inventory=rider.getInventory();
+        for(int slot=0;slot<inventory.getContainerSize();slot++)if(inventory.getItem(slot)==stack)return true;
+        return false;
+    }
     InteractionResult use(BlockHitResult hit,InteractionHand hand){
         if(GhastBuilder.beforeUse(rider,mc.level,hand,hit)==InteractionResult.FAIL)return InteractionResult.FAIL;
         var held=rider.getItemInHand(hand);var clicked=hit.getBlockPos();var actual=World.getBlockState(clicked);
         if(actual.hasProperty(BlockStateProperties.OPEN) && held.isEmpty()){
-            toggles++;later(delay(),()->echo(clicked,actual.cycle(BlockStateProperties.OPEN)));return InteractionResult.SUCCESS;
+            send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock())){
+                toggles++;echo(clicked,state.cycle(BlockStateProperties.OPEN));
+            }});return InteractionResult.SUCCESS;
         }
         if(actual.getBlock() instanceof CandleBlock && held.is(Items.FIRE_CHARGE)){
-            candles++;later(delay(),()->echo(clicked,actual.setValue(CandleBlock.LIT,true)));return InteractionResult.SUCCESS;
+            send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock()) && stillCarried(held)){
+                candles++;held.shrink(1);echo(clicked,state.setValue(CandleBlock.LIT,true));
+            }});return InteractionResult.SUCCESS;
         }
         if(!(held.getItem() instanceof BlockItem block))return InteractionResult.PASS;
         var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,held,hit));
         if(ctx==null || !ctx.canPlace())return InteractionResult.PASS;
-        var pos=ctx.getClickedPos();var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);
-        if(state==null)return InteractionResult.PASS;
-        if(actual.getBlock() instanceof CandleBlock && clicked.equals(pos) && state!=actual)candles++;
-        boolean protocol=hit.getBlockPos().equals(pos) && actual.canBeReplaced();
-        if(protocol){
-            state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
-                new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
-            if(state!=null && block.getBlock() instanceof StairBlock && !scenario.equals("litematic"))state=state.cycle(StairBlock.FACING);
-        }else nativeClicks++;
-        if(protocol && state!=null && state.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
-        if(state==null || !inFlight.add(pos))return InteractionResult.PASS;
-        final var placed=state;attempts++;GhastBuilder.record("place_packet",Map.of());
-        later(delay(),()->{
+        var pos=ctx.getClickedPos();
+        if(!inFlight.add(pos))return InteractionResult.PASS;
+        attempts++;GhastBuilder.record("place_packet",Map.of());
+        send(()->{
             inFlight.remove(pos);if(random.nextDouble()<loss){drops++;return;}
-            if(held.isEmpty())return;held.shrink(1);echo(pos,placed);
+            if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held))return;
+            var placed=serverPlacement(block,held,hand,hit,pos);
+            if(placed==null)return;
+            if(serverState(pos).getBlock() instanceof CandleBlock)candles++;
+            held.shrink(1);echo(pos,placed);
             if(placed.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
             if(placed.getBlock() instanceof BedBlock)echo(pos.relative(placed.getValue(BedBlock.FACING)),placed.setValue(BedBlock.PART,BedPart.HEAD));
             if(storm() && rollbacks==0 && placed.is(Blocks.STONE)){rollbacks++;later(12,()->echo(pos,Blocks.AIR.defaultBlockState()));}
         });return InteractionResult.SUCCESS;
+    }
+    private BlockState serverPlacement(BlockItem block,ItemStack stack,InteractionHand hand,BlockHitResult hit,BlockPos pos){
+        float yaw=rider.getYRot(),pitch=rider.getXRot();
+        try{
+            readingServer=true;rider.setYRot(serverYaw);rider.setXRot(serverPitch);
+            var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,stack,hit));
+            if(ctx==null || !ctx.canPlace() || !pos.equals(ctx.getClickedPos()))return null;
+            var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);
+            if(state==null)return null;
+            if(!hit.getBlockPos().equals(pos) || !serverState(pos).canBeReplaced()){nativeClicks++;return state;}
+            state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
+                new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
+            if(state!=null && !scenario.equals("litematic")){
+                if(block.getBlock() instanceof StairBlock)state=state.cycle(StairBlock.FACING);
+                if(block.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
+            }
+            return state;
+        }finally{readingServer=false;rider.setYRot(yaw);rider.setXRot(pitch);}
     }
     boolean interactions(){return scenario.equals("tricky_blocks") || scenario.equals("executor_interactions");}
     boolean recovery(){return scenario.equals("stateless_recovery");}
@@ -204,8 +238,13 @@ public final class BuildSimEngine {
         boolean red=Set.of("zero_863","wounded","escaped_order").contains(scenario);
         check(red?machine.state()==GhastBuildMachine.State.PAUSED:machine.state()==GhastBuildMachine.State.COMPLETE,"did not converge at tick "+time+" seed="+seed+" "+machine.state()+" "+run.status+" "+journal.lastFault);
         int confirmed=0;for(var entry:blueprint.entrySet()){
-            var pos=entry.getKey();boolean matches=run.plan.matchesAt(pos,entry.getValue(),server.getOrDefault(pos,Blocks.AIR.defaultBlockState()));
-            if(matches)confirmed++;else if(!red)check(run.cells.deferred.entries().stream().anyMatch(row->row.pos().equals(pos)&&!row.reason().isBlank()),"unaccounted target "+pos+" phase="+machine.state()+" "+run.status+" "+journal.lastFault);
+            var pos=entry.getKey();var actual=serverState(pos);
+            if(run.plan.matchesAt(pos,entry.getValue(),actual)){confirmed++;continue;}
+            if(!red){
+                var reason=run.cells.deferred.entries().stream().filter(row->row.pos().equals(pos)).map(GhastDeferredWork.Entry::reason).findFirst().orElse("");
+                if(!interactions() || !pos.equals(new BlockPos(16,65,0)) || reason.isBlank() || !run.cells.deferred.failed(pos))
+                    throw new AssertionError("unbuilt target "+pos+" expected="+entry.getValue()+" actual="+actual+" reason="+reason);
+            }
         }
         long remaining=run.cells.deferred.failures();
         if(red){
@@ -215,7 +254,7 @@ public final class BuildSimEngine {
             if(scenario.equals("zero_863"))check(orders.isEmpty() && run.status.contains("0/863"),"empty pickup was not verified");
         }else{
             check(confirmed+remaining==blueprint.size() && count("paused")==0,"ledger/world disagree");
-            if(!scenario.equals("litematic"))check(remaining==(interactions()?1:0),"unexpected residual: "+run.cells.deferred.entries());
+            check(remaining==(interactions()?1:0),"unexpected residual: "+run.cells.deferred.entries());
             if(interactions())check(nativeClicks>0 && count("printer_protocol_rejected")>0 && toggles>0 && run.cells.deferred.failed(new BlockPos(16,65,0)),"missing tricky branch: native="+nativeClicks+" rejected="+count("printer_protocol_rejected")+" toggles="+toggles);
             if(recovery())check(dismounted && walls>=2 && count("flight_collision_stop")>=2 && count("cruise_degraded_to_stationary")>0 && drifted && count("supply_anchor_drifted")>0 && rollbacks>0 && chunkReloads>0,"missing recovery fault: walls="+walls+" events="+journal.events);
             if(scenario.equals("executor_interactions"))check(buckets>0 && mining>=2 && candles>=2,"missing interactions: buckets="+buckets+" mining="+mining+" candles="+candles);
@@ -231,7 +270,7 @@ public final class BuildSimEngine {
         if(scenario.equals("fuzz")){minDelay=random.nextInt(3);maxDelay=minDelay+random.nextInt(6-minDelay);loss=.03+.12*random.nextDouble();}
         var origin=new BlockPos(0,64,0);
         if(scenario.equals("throughput")){
-            for(int floor=0;floor<100;floor++)blueprint.put(origin.offset(floor%2*9,floor,0),Blocks.STONE.defaultBlockState());
+            for(int floor=0;floor<150;floor++)blueprint.put(origin.offset(floor%2*9,floor,0),Blocks.STONE.defaultBlockState());
             return;
         }
         int length=scenario.equals("supply_refill")?45:storm()?17+random.nextInt(9):9;
@@ -275,18 +314,22 @@ public final class BuildSimEngine {
         ghast.setDeltaMovement(0,1.5,0);physics();check(collisions==1 && ghast.getDeltaMovement().y==0,"ceiling did not stop rider");
         System.out.println("Collision: mount wall + rider-only ceiling PASS");
     }
+    static BuildSimEngine replay(Path path,int limit)throws Throwable{
+        var sim=new BuildSimEngine("litematic",0,limit);var source=SimSchematic.load(path);
+        var low=source.regions().stream().map(SimSchematic.Region::first).reduce(BlockPos::min).orElseThrow();
+        var high=source.regions().stream().map(SimSchematic.Region::last).reduce(BlockPos::max).orElseThrow();
+        long base=Math.min(64L,319L-((long)high.getY()-low.getY()));
+        check(base>=-64 && (long)high.getX()-low.getX()<30_000_000 && (long)high.getZ()-low.getZ()<30_000_000,"schematic exceeds simulated world dimensions");
+        java.util.function.UnaryOperator<BlockPos> move=pos->new BlockPos(pos.getX()-low.getX(),(int)(base+pos.getY()-low.getY()),pos.getZ()-low.getZ());
+        bounds=source.regions().stream().map(region->new Box(move.apply(region.first()),move.apply(region.last()),"sim")).toList();position(new Vec3(-2,base+1.8,0));
+        source.cells().forEach((pos,state)->{var target=move.apply(pos);blueprint.put(target,state);if(target.getY()==base)blocks.put(target.below(),Blocks.STONE.defaultBlockState());});
+        sim.maxDelay=5;sim.execute();return sim;
+    }
     public static void main(String[] args)throws Throwable{
         boot();checkCollision();int limit=Integer.parseInt(args[2]);
-        if(args.length==4){
-            var sim=new BuildSimEngine("litematic",0,limit);var source=SimSchematic.load(java.nio.file.Path.of(args[3]));
-            var low=source.regions().stream().map(SimSchematic.Region::first).reduce(BlockPos::min).orElseThrow();
-            var high=source.regions().stream().map(SimSchematic.Region::last).reduce(BlockPos::max).orElseThrow();
-            long base=Math.min(64L,319L-((long)high.getY()-low.getY()));
-            check(base>=-64 && (long)high.getX()-low.getX()<30_000_000 && (long)high.getZ()-low.getZ()<30_000_000,"schematic exceeds simulated world dimensions");
-            java.util.function.UnaryOperator<BlockPos> move=pos->new BlockPos(pos.getX()-low.getX(),(int)(base+pos.getY()-low.getY()),pos.getZ()-low.getZ());
-            bounds=source.regions().stream().map(region->new Box(move.apply(region.first()),move.apply(region.last()),"sim")).toList();position(new Vec3(-2,base+1.8,0));
-            source.cells().forEach((pos,state)->{var target=move.apply(pos);blueprint.put(target,state);if(target.getY()==base)blocks.put(target.below(),Blocks.STONE.defaultBlockState());});sim.maxDelay=5;sim.execute();return;
-        }
+        if(args.length==4){replay(Path.of(args[3]),limit);return;}
+        if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
+        if(args[0].equals("environment"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}
@@ -294,7 +337,8 @@ public final class BuildSimEngine {
             default -> play(name,1,limit);
         }
         if(args[0].equals("all") && limit>=25_000){var bench=play("throughput",1,limit);
-            check(bench.activeTicks>=10_001 && bench.firstTenThousand<500_050_000L,"active throughput below 1,000x game time");
+            check(bench.activeTicks>=10_001,"throughput fixture ended early at "+bench.activeTicks+" active ticks");
+            check(bench.firstTenThousand<500_050_000L,"active throughput below 1,000x game time");
             System.out.printf(Locale.ROOT,"10,001 active ticks: %.2f ms PASS%n",bench.firstTenThousand/1e6);}
     }
 }

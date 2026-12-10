@@ -5,11 +5,9 @@ import dev.cloudflight.building.GhastBuildMachine.State;
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.util.*;
-import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.*;
-import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.entity.ai.attributes.*;
@@ -92,22 +90,16 @@ public final class GhastBuilderControlTest {
     static void acknowledged(GhastBuilder run,BlockPos p)throws Exception{var wanted=current(run).get(p);blocks.put(p,wanted);echoes(run).put(p,wanted);}
     static void stock(Item... items){var map=new LinkedHashMap<Item,Long>();for(var item:items)map.put(item,64L);GhastInventory.have=map;}
     static void boot()throws Exception{
-        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
-        var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
-        for(var block:List.of(Blocks.AIR,Blocks.STONE,Blocks.DARK_OAK_FENCE))bind.invoke(block.builtInRegistryHolder(),Set.of());
+        SimVanillaData.load();
         var uf=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");uf.setAccessible(true);memory=(sun.misc.Unsafe)uf.get(null);
         client=(Minecraft)memory.allocateInstance(Minecraft.class);field(Minecraft.class,"instance").set(null,client);
         var world=GhastPlacementTest.class.getDeclaredMethod("world");world.setAccessible(true);client.level=(net.minecraft.client.multiplayer.ClientLevel)world.invoke(null);
         blocks=(Map<BlockPos,BlockState>)field(GhastPlacementTest.class,"cells").get(null);
         client.player=(LocalPlayer)memory.allocateInstance(LocalPlayer.class);client.player.input=new net.minecraft.client.player.ClientInput();set(client.player,"eyeHeight",1.62f);
+        set(client.player,"level",client.level);
         var equipment=new EntityEquipment();set(client.player,"equipment",equipment);set(client.player,"inventory",new net.minecraft.world.entity.player.Inventory(client.player,equipment));
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
-        var bedItem=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed")).asItem();
-        for(var item:List.of(Items.STONE,Items.LANTERN,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem,
-                Items.QUARTZ_BRICKS,Items.CHISELED_QUARTZ_BLOCK,Items.BONE_BLOCK,Items.DIRT)){
-            var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==bedItem?1:64).build());}catch(NoSuchMethodException older){}
-        }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
         check(field(GhastBuilder.class,"instance").get(null)==null,"test installed a live controller");
     }
@@ -362,7 +354,7 @@ public final class GhastBuilderControlTest {
         // A fresh retry has no bulk-route radius. Exercise the actual cruise speed request.
         for(double radius:new double[]{0,.1,4.11})for(var block:List.of(Blocks.STONE,Blocks.CHEST)){
             blocks.clear();stock(block.asItem());move(new Vec3(-78927.79777300628,243.00396313809836,-37781.105010995845));
-            var far=new BlockPos(-78961,240,-37853);var transfer=run(Map.of(far,block.defaultBlockState()),true,State.CRUISE);
+            var far=new BlockPos(-78961,240,-37853);blocks.put(far.below(),stone);var transfer=run(Map.of(far,block.defaultBlockState()),true,State.CRUISE);
             if(radius>0)call(transfer,"routeFor",radius);set(transfer,"retryTarget",far);set(transfer,"workY",242.86686665049098);
             var flight=(GhastFlight)get(transfer,"flight");flight.route(List.of(new Vec3(-78959,242.86686665049098,-37850.5)));
             call(transfer,"cruise",gear);
@@ -370,7 +362,7 @@ public final class GhastBuilderControlTest {
             check(flight.stopAtGoal==(block==Blocks.CHEST),"fast transfer lost the native final parking requirement");
             check(state(transfer)==State.CRUISE&&ledger(transfer).entries().isEmpty(),"speed correction changed the original work or receipt state");
         }
-        blocks.clear();stock(Items.CHEST);move(new Vec3(0,242.8,0));
+        blocks.clear();blocks.put(p.below(),stone);stock(Items.CHEST);move(new Vec3(0,242.8,0));
         var nativeStop=run(Map.of(p,Blocks.CHEST.defaultBlockState()),true,State.CRUISE);
         var parked=(GhastFlight)get(nativeStop,"flight");parked.route(List.of(mount.position()));parked.arrived=true;
         call(nativeStop,"cruise",gear);check(state(nativeStop)==State.PRINT,"a verified native parking stop entered a second settle loop");

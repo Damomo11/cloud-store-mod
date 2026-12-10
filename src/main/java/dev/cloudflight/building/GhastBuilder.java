@@ -825,6 +825,10 @@ public final class GhastBuilder {
     boolean canClickFrom(BlockPos p,BlockState wanted,Vec3 eye){
         var actual=MC.level.getBlockState(p);double reach=MC.player.blockInteractionRange()-.15;
         if(!actual.canBeReplaced())return GhastPlacement.visibleHit(MC.level,MC.player,eye,p,null,reach)!=null;
+        if(nativePlacement(p,wanted)){
+            var stack=stock.requiredItem(p,wanted);
+            if(stack.getItem() instanceof BlockItem item)return GhastNativePlacement.click(MC.player,eye,p,wanted,item,stack)!=null;
+        }
         var side=GhastPlacement.supportAt(MC.level,p,wanted);
         if(side==null)return mapSession.realFace(p,eye)!=null;
         return GhastPlacement.visibleHit(MC.level,MC.player,eye,p.relative(side),side.getOpposite(),reach)!=null

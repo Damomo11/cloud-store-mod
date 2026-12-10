@@ -16,7 +16,10 @@ public final class GhastNativePlacement {
     private GhastNativePlacement(){}
     record Click(BlockHitResult hit,float yaw,float pitch){}
     static Click click(LocalPlayer player,BlockPos pos,BlockState wanted,BlockItem item){
-        var world=player.level();var eye=player.getEyePosition();var reach=player.blockInteractionRange();
+        return click(player,player.getEyePosition(),pos,wanted,item,player.getMainHandItem());
+    }
+    static Click click(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,BlockItem item,ItemStack stack){
+        var world=player.level();var reach=player.blockInteractionRange();
         var required=GhastPlacement.support(wanted);var hits=new ArrayList<BlockHitResult>();
         for(var side:Direction.values()){
             var neighbor=pos.relative(side);
@@ -29,7 +32,7 @@ public final class GhastNativePlacement {
             for(var hit:hits)for(int pose=-1;pose<20;pose++){
                 player.setYRot(pose<0?yaw:pose<12?pose%4*90:(pose-12)*45+22.5f);
                 player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
-                var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,player.getMainHandItem(),hit));
+                var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
                 if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
                 var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
                 if(placed!=null && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)

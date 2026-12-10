@@ -8,15 +8,14 @@ import java.lang.invoke.*;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.function.Predicate;
-import net.minecraft.SharedConstants;
 import net.minecraft.client.*;
 import net.minecraft.client.multiplayer.*;
 import net.minecraft.client.player.*;
 import net.minecraft.core.*;
-import net.minecraft.core.component.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
-import net.minecraft.server.Bootstrap;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.world.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
@@ -46,9 +45,14 @@ public final class SimClient {
     static List<Box> bounds;
     static long time;
     static boolean shift;
+    static boolean readingServer;
+    static float serverYaw,serverPitch;
+    private static float sentYaw,sentPitch;
+    private static Input serverInput=Input.EMPTY;
     static int inputPackets,collisions;
     static float health;
     private static WorldBorder border;
+    private static RegistryAccess registries;
     private static sun.misc.Unsafe memory;
     private static MethodHandle ridden;
     private static EntityDimensions mountSize;
@@ -76,7 +80,8 @@ public final class SimClient {
     public static final class World {
         static final net.minecraft.world.attribute.EnvironmentAttributeSystem environment=net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
         public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}
-        public static BlockState getBlockState(BlockPos pos){return blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static RegistryAccess registryAccess(){return registries;}
+        public static BlockState getBlockState(BlockPos pos){return readingServer?BuildSimEngine.active.serverState(pos):blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static BlockGetter getChunkForCollisions(int x,int z){return hasChunk(x,z)?mc.level:null;}
         public static boolean hasChunk(int x,int z){return !unloaded.contains(GhastProjectionPlan.chunkKey(x,z));}
@@ -124,7 +129,19 @@ public final class SimClient {
         public static boolean isNoAi(){return false;}
         public static boolean isShiftKeyDown(){return false;}
     }
-    public static final class Connection {public static void send(Packet<?> packet){if(packet instanceof net.minecraft.network.protocol.game.ServerboundPlayerInputPacket)inputPackets++;}}
+    private static void sendLook(float yaw,float pitch){
+        if(yaw==sentYaw && pitch==sentPitch)return;
+        sentYaw=yaw;sentPitch=pitch;
+        BuildSimEngine.active.send(()->{serverYaw=yaw;serverPitch=pitch;});
+    }
+    public static final class Connection {
+        public static void send(Packet<?> packet){
+            if(packet instanceof ServerboundPlayerInputPacket input){
+                inputPackets++;BuildSimEngine.active.send(()->serverInput=input.input());
+            }else if(packet instanceof ServerboundMovePlayerPacket move && move.hasRotation())
+                sendLook(move.getYRot(sentYaw),move.getXRot(sentPitch));
+        }
+    }
     public static final class Interaction {
         public static InteractionResult interact(Player player,Entity entity,EntityHitResult hit,InteractionHand hand){
             if(entity!=ghast || player.getVehicle()!=null)throw new AssertionError("invalid mount request");
@@ -134,14 +151,20 @@ public final class SimClient {
             var stack=player.getItemInHand(hand);if(!(stack.getItem() instanceof BucketItem))throw new AssertionError("unexpected item use");
             var eye=player.getEyePosition();var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
                 net.minecraft.world.level.ClipContext.Block.OUTLINE,stack.is(Items.BUCKET)?net.minecraft.world.level.ClipContext.Fluid.SOURCE_ONLY:net.minecraft.world.level.ClipContext.Fluid.NONE,player));
-            var pos=hit.getBlockPos();var state=World.getBlockState(pos);if(!state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED))return InteractionResult.PASS;
-            boolean fill=stack.is(Items.WATER_BUCKET);var sim=BuildSimEngine.active;sim.buckets++;
-            sim.later(sim.delay(),()->sim.echo(pos,state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED,fill)));
-            player.getInventory().setItem(player.getInventory().getSelectedSlot(),new ItemStack(fill?Items.BUCKET:Items.WATER_BUCKET));return InteractionResult.SUCCESS;
+            var pos=hit.getBlockPos();var waterlogged=net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
+            if(hit.getType()!=HitResult.Type.BLOCK || !World.getBlockState(pos).hasProperty(waterlogged))return InteractionResult.PASS;
+            boolean fill=stack.is(Items.WATER_BUCKET);var sim=BuildSimEngine.active;
+            int slot=player.getInventory().getSelectedSlot();
+            sim.send(()->{
+                var state=sim.serverState(pos);
+                if(!sim.canInteract(pos) || !state.hasProperty(waterlogged) || state.getValue(waterlogged)==fill || player.getInventory().getItem(slot)!=stack)return;
+                sim.buckets++;player.getInventory().setItem(slot,new ItemStack(fill?Items.BUCKET:Items.WATER_BUCKET));
+                sim.echo(pos,state.setValue(waterlogged,fill));
+            });return InteractionResult.SUCCESS;
         }
         public static boolean startDestroyBlock(BlockPos pos,Direction side){
             if(!GhastMiningGuard.safe(pos))throw new AssertionError("unprotected mining");
-            var sim=BuildSimEngine.active;sim.mining++;sim.later(sim.delay(),()->sim.echo(pos,Blocks.AIR.defaultBlockState()));return true;
+            var sim=BuildSimEngine.active;sim.send(()->{if(sim.canInteract(pos)){sim.mining++;sim.echo(pos,Blocks.AIR.defaultBlockState());}});return true;
         }
         public static boolean continueDestroyBlock(BlockPos pos,Direction side){return true;}
         public static void stopDestroyBlock(){}
@@ -152,15 +175,8 @@ public final class SimClient {
         public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
     }
     static void boot()throws Exception{
-        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        registries=SimVanillaData.load();
         var unsafe=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafe.setAccessible(true);memory=(sun.misc.Unsafe)unsafe.get(null);
-        var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
-        for(var block:BuiltInRegistries.BLOCK)bind.invoke(block.builtInRegistryHolder(),Set.of());
-        for(var item:BuiltInRegistries.ITEM)bind.invoke(item.builtInRegistryHolder(),Set.of());
-        try{
-            var bound=Holder.Reference.class.getMethod("areComponentsBound");var components=Holder.Reference.class.getMethod("bindComponents",DataComponentMap.class);
-            for(var item:BuiltInRegistries.ITEM){var holder=item.builtInRegistryHolder();if(!(boolean)bound.invoke(holder))components.invoke(holder,DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE,item instanceof BlockItem block && block.getBlock() instanceof net.minecraft.world.level.block.BedBlock?1:64).build());}
-        }catch(NoSuchMethodException older){}
         mc=device(Minecraft.class,Client.class);field(Minecraft.class,"instance").set(null,mc);set(mc,"gameThread",Thread.currentThread());
         mc.level=device(ClientLevel.class,World.class);border=new WorldBorder();
         projection=device(WorldSchematic.class,Source.class);placement=device(SchematicPlacement.class,Selection.class);manager=device(SchematicPlacementManager.class,Placements.class);
@@ -185,6 +201,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        readingServer=false;serverInput=Input.EMPTY;serverYaw=serverPitch=sentYaw=sentPitch=0;
         var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
         rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
@@ -198,12 +215,19 @@ public final class SimClient {
         rider.setBoundingBox(rider.getType().getDimensions().makeBoundingBox(passenger));
     }
     static void physics()throws Throwable{
-        var keys=rider.input.keyPresses;
+        // The real riding client sends its end-of-tick look even when the keys stay held.
+        sendLook(rider.getYRot(),rider.getXRot());BuildSimEngine.active.drain();
+        var keys=serverInput;
         if(rider.getVehicle()==ghast && keys.shift()){set(rider,"vehicle",null);position(ghast.position());}
+        var drift=ghast.getDeltaMovement();
+        ghast.setDeltaMovement(Math.abs(drift.x)<.003?0:drift.x,Math.abs(drift.y)<.003?0:drift.y,Math.abs(drift.z)<.003?0:drift.z);
         if(rider.getVehicle()==ghast){
             int forward=(keys.forward()?1:0)-(keys.backward()?1:0),side=(keys.left()?1:0)-(keys.right()?1:0);
-            rider.zza=forward;rider.xxa=side*(forward==0?1:.70710677f);rider.setJumping(keys.jump());ghast.setYRot(rider.getYRot());
-            var local=(Vec3)ridden.invoke(ghast,rider,Vec3.ZERO);
+            rider.zza=forward;rider.xxa=side*(forward==0?1:.70710677f);rider.setJumping(keys.jump());ghast.setYRot(serverYaw);
+            float pitch=rider.getXRot();
+            Vec3 local;
+            try{rider.setXRot(serverPitch);local=(Vec3)ridden.invoke(ghast,rider,Vec3.ZERO);}
+            finally{rider.setXRot(pitch);}
             ghast.moveRelative((float)ghast.getAttributeValue(Attributes.FLYING_SPEED)*5/3,local);
         }
         position(ghast.position());var velocity=ghast.getDeltaMovement();if(velocity.lengthSqr()==0)return;
@@ -212,6 +236,6 @@ public final class SimClient {
         if(!moved.equals(velocity))collisions++;
         position(ghast.position().add(moved));
         var coast=new Vec3(moved.x==velocity.x?velocity.x:0,moved.y==velocity.y?velocity.y:0,moved.z==velocity.z?velocity.z:0).scale(.91);
-        ghast.setDeltaMovement(coast.lengthSqr()<1e-12?Vec3.ZERO:coast);
+        ghast.setDeltaMovement(coast);
     }
 }
