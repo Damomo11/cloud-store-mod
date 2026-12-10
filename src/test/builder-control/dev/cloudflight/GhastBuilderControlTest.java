@@ -87,7 +87,8 @@ public final class GhastBuilderControlTest {
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
         var bedItem=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed")).asItem();
-        for(var item:List.of(Items.STONE,Items.LANTERN,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem)){
+        for(var item:List.of(Items.STONE,Items.LANTERN,Items.SANDSTONE_SLAB,Items.DARK_OAK_BUTTON,Items.POLISHED_BLACKSTONE_BUTTON,Items.CHEST,bedItem,
+                Items.QUARTZ_BRICKS,Items.CHISELED_QUARTZ_BLOCK,Items.BONE_BLOCK,Items.DIRT)){
             var holder=item.builtInRegistryHolder();try{if(!(boolean)holder.getClass().getMethod("areComponentsBound").invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==bedItem?1:64).build());}catch(NoSuchMethodException older){}
         }
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
@@ -114,8 +115,10 @@ public final class GhastBuilderControlTest {
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
         blockedOrigins();
         realtimeRoute();
+        mixedBatchShortage();
         routeBatches();
         waypointSpeed();
+        cornerSpeed();
         waypointPreview();
         materialProgress();
         cachedRetryMaterials();
@@ -511,6 +514,46 @@ public final class GhastBuilderControlTest {
         }
         System.out.println("Passed shared layer plan, in-flight missed window, range-edge detour, cursor resume, delayed echo, mined cell and late stock");
     }
+    static void mixedBatchShortage()throws Exception{
+        blocks.clear();move(new Vec3(-4,241.3,.5));GhastInventory.empty=0;
+        try{
+            var cells=new LinkedHashMap<BlockPos,BlockState>();
+            var missing=List.of(Blocks.CHISELED_QUARTZ_BLOCK,Blocks.QUARTZ_BRICKS,Blocks.BONE_BLOCK,Blocks.CHISELED_QUARTZ_BLOCK,Blocks.QUARTZ_BRICKS);
+            for(int x=0;x<missing.size();x++)cells.put(new BlockPos(x,240,0),missing.get(x).defaultBlockState());
+            for(int x=5;x<15;x++)cells.put(new BlockPos(x,240,0),Blocks.DIRT.defaultBlockState());
+            var future=new BlockPos(30,240,0);cells.put(future,Blocks.STONE.defaultBlockState());
+            var run=run(cells,false,State.CHOOSE);set(run,"routeRound",0);set(run,"layerMaterialsChecked",false);
+            GhastInventory.have=Map.of(Items.CHISELED_QUARTZ_BLOCK,2L,Items.QUARTZ_BRICKS,2L,Items.BONE_BLOCK,1L,Items.DIRT,10L);
+            call(run,"choose");check(state(run)==State.ARM && !current(run).containsKey(future),"unfunded future target entered the first load");
+            call(run,"beginRoute");move(new Vec3(2,241.3,.5));set(run,"ticks",10);
+            var sent=new BlockPos(2,240,0);var air=Blocks.AIR.defaultBlockState();
+            var instance=field(GhastBuilder.class,"instance");var running=field(GhastBuilder.class,"running");
+            var oldRun=instance.get(null);boolean oldActive=running.getBoolean(null);
+            try{
+                instance.set(null,run);running.setBoolean(null,true);
+                set(run,"lastMaterialTarget",sent);set(run,"lastPrintMaterial",Items.BONE_BLOCK);
+                ((Set<BlockPos>)get(run,"pendingEvidence")).add(sent);
+                ((Map<BlockPos,Integer>)get(run,"intentTick")).put(sent,10);
+                check(GhastBuilder.waitingForMaterialSwitch(air,new Item[]{Items.QUARTZ_BRICKS})
+                    && !GhastBuilder.waitingForMaterialSwitch(air,new Item[]{Items.BONE_BLOCK})
+                    && !GhastBuilder.waitingForMaterialSwitch(air,new Item[]{}),"unconfirmed placement failed to isolate a different block material");
+                set(run,"ticks",22);
+                check(!GhastBuilder.waitingForMaterialSwitch(air,new Item[]{Items.QUARTZ_BRICKS}),"a missing confirmation locked material switching");
+                set(run,"ticks",10);GhastBuilder.blockEcho(sent,air);
+                check(!GhastBuilder.waitingForMaterialSwitch(air,new Item[]{Items.QUARTZ_BRICKS}),"server response did not release the material change");
+            }finally{instance.set(null,oldRun);running.setBoolean(null,oldActive);}
+            GhastInventory.have=Map.of(Items.DIRT,10L); // Units consumed at five wrong positions on the captured Y144 run.
+            call(run,"cruise",gear);
+            check(state(run)==State.CRUISE && get(run,"refillTarget")==null,"an ordinary missing item interrupted a funded pass");
+            check(current(run).size()==10 && current(run).values().stream().allMatch(s->s.is(Blocks.DIRT)),"unpaid ordinary targets stayed in the current projection");
+            for(var p:List.copyOf(current(run).keySet()))acknowledged(run,p);
+            GhastInventory.empty=20;GhastInventory.have=Map.of(Items.BONE_BLOCK,1L);
+            call(run,"transition","choose","dirt pass finished");call(run,"choose");
+            var need=Map.of(Items.CHISELED_QUARTZ_BLOCK,2L,Items.QUARTZ_BRICKS,2L,Items.BONE_BLOCK,1L,Items.STONE,1L);
+            check(state(run)==State.BACK && get(run,"supplyWindow").equals(need) && current(run).size()==6,"the next load did not combine all five gaps with new work");
+            System.out.println("MIXED_BATCH_SHORTAGE_OK five ordinary gaps deferred, funded dirt finished, gaps combined with the next pickup");
+        }finally{blocks.clear();stock(Items.STONE);GhastInventory.empty=27;move(new Vec3(0,241.8,0));}
+    }
     static void routeBatches()throws Exception{
         blocks.clear();stock();move(new Vec3(-6,241.3,.5));GhastInventory.empty=4; // one receipt slot
         try{
@@ -604,6 +647,34 @@ public final class GhastBuilderControlTest {
                 check(flight.speedLimit==.34,"an in-flight click braked twice for the same coordinate");
             }
         }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
+    }
+    @SuppressWarnings("unchecked")
+    static void cornerSpeed()throws Exception{
+        var bend=new LayerRoute.Point(.5,.5);var onward=new LayerRoute.Point(.5,20.5);
+        var far=new BlockPos(0,240,20);var edge=new BlockPos(5,240,0);var stone=Blocks.STONE.defaultBlockState();
+        try{
+            for(var variant:List.of("open","wall","edge")){
+                blocks.clear();stock(Items.STONE);move(new Vec3(-10,241.3,.5));
+                var cells=new LinkedHashMap<BlockPos,BlockState>();cells.put(far,stone);if(variant.equals("edge"))cells.put(edge,stone);
+                var run=run(cells,false,State.CRUISE);set(run,"routeRound",0);call(run,"windowDemand");
+                var work=get(run,"workRoute");var batches=(List<List<BlockPos>>)get(work,"batches");
+                batches.clear();batches.add(List.of());batches.add(List.copyOf(cells.keySet()));
+                var raised=(List<Boolean>)get(work,"raised");raised.clear();raised.add(false);raised.add(false);
+                for(var p:cells.keySet())((Map<BlockPos,Integer>)get(work,"owners")).put(p,1);
+                set(run,"route",List.of(bend,onward));set(run,"activeLeg",0);set(run,"stop",1);set(run,"ticks",1);set(run,"workY",241.3);
+                var flight=(GhastFlight)get(run,"flight");var apex=new Vec3(bend.x(),241.3,bend.z());flight.route(List.of(apex));
+                if(variant.equals("wall"))flight.cornerRoom=.75;
+                set(mount,"deltaMovement",new Vec3(.30,0,0));move(apex.add(-4.2,0,0));call(run,"cruise",gear);
+                if(variant.equals("open"))check(flight.speedLimit==.34 && flight.goal().equals(apex),"an open right angle braked on approach");
+                move(apex.add(-.6,0,0));call(run,"cruise",gear);
+                if(variant.equals("open")){
+                    check((int)get(run,"activeLeg")==1 && flight.goal().z==onward.z() && apex.equals(flight.passStart) && current(run).containsKey(far),
+                        "an open funded bend waited for the exact waypoint or skipped its downstream work");
+                }else check((int)get(run,"activeLeg")==0 && flight.speedLimit<.1 && !flight.stopAtGoal && current(run).size()==cells.size(),
+                    variant+" failed to protect the bend or its last placement window, speed="+flight.speedLimit);
+            }
+        }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
+        System.out.println("ADAPTIVE_CORNER_OK open right angle holds cruise speed and switches early; limited clearance and a grazing cell slow the same turn");
     }
     static void materialProgress()throws Exception{
         blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();

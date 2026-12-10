@@ -15,7 +15,7 @@ public final class GhastFlight {
     private int stable, age, landingCoast;
     private Vec3 goal;
     private Vec3 activeWaypoint;
-    private Vec3 routeStart;
+    private Vec3 routeStart,passStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
     private Vec3 progressAnchor;
@@ -45,9 +45,10 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=passStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
+    public void followPass(Vec3 from,Vec3 to){continueTo(to);passStart=from;}
     public void route(List<Vec3> points){
         if(points.isEmpty())throw new IllegalArgumentException("补修路线为空");
         if(mc.player==null || !(mc.player.getVehicle() instanceof HappyGhast mount))throw new IllegalStateException("路线移动需要乐魂驾驶位");
@@ -77,6 +78,14 @@ public final class GhastFlight {
     public AABB riderSpace(HappyGhast mount){return riderSpace(mc.player.getBoundingBox(),mount.getBoundingBox());}
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
         return clearPath(mount,from,to,.25);
+    }
+    /** Clearance around the corner and the first few blocks of its outgoing leg, including the rider. */
+    double turnRoom(HappyGhast mount,Vec3 bend,Vec3 onward,double limit){
+        if(limit<=0)return 0;
+        var out=onward.subtract(bend);var end=bend.add(out.scale(Math.min(1,LayerSweep.TURN_ZONE/Math.max(.01,out.length()))));
+        if(sweep(mount,bend,end,limit))return limit;
+        for(double margin:new double[]{2,.75,.25})if(margin<limit && sweep(mount,bend,end,margin))return margin;
+        return 0;
     }
     private boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to,double margin){
         return sweep(mount,from,to,from.distanceToSqr(to)<1e-12?0:margin);
@@ -148,15 +157,20 @@ public final class GhastFlight {
         return routeSteering(pos,from,to,velocity,false);
     }
     public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity,boolean wide){
+        return routeSteering(pos,from,to,velocity,wide,false);
+    }
+    public static Vec3 routeSteering(Vec3 pos,Vec3 from,Vec3 to,Vec3 velocity,boolean wide,boolean through){
         var delta=to.subtract(pos);if(delta.length()<ARRIVAL_RADIUS && velocity.length()*10<ARRIVAL_RADIUS)return Vec3.ZERO;
         var line=to.subtract(from).multiply(1,0,1);double length=line.length();
-        if(length<1e-6)return steering(delta,velocity,false);
-        if(delta.lengthSqr()<.25)return delta.subtract(velocity.scale(10));
+        if(length<1e-6 || through && Math.abs(to.y-from.y)>.2)return steering(delta,velocity,through);
         var direction=line.scale(1/length);var offset=pos.subtract(from).multiply(1,0,1);
+        // Counter sideways riding inertia without braking along a continuous printing pass.
+        if(through)velocity=velocity.subtract(direction.scale(velocity.dot(direction)));
+        if(delta.lengthSqr()<.25)return delta.subtract(velocity.scale(10));
         double along=Math.clamp(offset.dot(direction),0,length);
         var across=pos.subtract(from.add(direction.scale(along))).multiply(1,0,1);
         // Faster tracking needs the wider swept clearance, including rider headroom.
-        var aim=direction.scale(Math.min(wide?4:2,length-along)).subtract(across.scale(4));
+        var aim=direction.scale(Math.min(wide && !through?4:2,length-along)).subtract(across.scale(4));
         return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
     }
     private boolean stalled(Vec3 pos){
@@ -178,8 +192,11 @@ public final class GhastFlight {
                 var a=new LayerRoute.Point(routeStart.x,routeStart.z);var b=new LayerRoute.Point(goal.x,goal.z);
                 double angle=LayerSweep.turn(a,b,new LayerRoute.Point(next.x,next.z));
                 through=Math.abs(in.y)<.2 && Math.abs(out.y)<.2 && (wideRoute || angle<1e-6 || passGoal && angle<=Math.PI/9);
-                if(through && pos.distanceTo(goal)>.2)
-                    speedLimit=Math.min(speedLimit,LayerSweep.turnSpeed(angle,pos.distanceTo(goal),velocity.horizontalDistance()));
+                double distance=pos.distanceTo(goal);
+                if(through && angle>1e-6 && distance>.2 && distance<=LayerSweep.TURN_ZONE){
+                    double room=turnRoom(mount,goal,next,LayerSweep.TURN_ZONE);
+                    speedLimit=Math.min(speedLimit,LayerSweep.turnSpeed(angle,distance,velocity.horizontalDistance(),room));
+                }
             }
             if(!through || !(goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS)))break;
             var before=last;
@@ -204,8 +221,9 @@ public final class GhastFlight {
         }
         stable=0;
         if(age>1200 || stalled)throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂飞行工位停滞，目标 "+goal);
-        Vec3 steer=!through && routeStart!=null && Double.isNaN(clearanceY)
-            ?routeSteering(pos,routeStart,goal,velocity,wideRoute):steering(delta,velocity,through);
+        var lineStart=routeStart!=null?routeStart:passStart;
+        Vec3 steer=lineStart!=null && Double.isNaN(clearanceY)
+            ?routeSteering(pos,lineStart,goal,velocity,wideRoute,through):steering(delta,velocity,through);
         if(steer.length()<.1){coast();return false;}
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));
@@ -226,7 +244,7 @@ public final class GhastFlight {
                 if(mc.level.noCollision(mount,up) && mc.level.noCollision(mc.player,riderUp)
                         && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
                         && mc.level.noCollision(mc.player,rider.expandTowards(0,.8,0))){
-                    clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
+                    passStart=null;clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
                     activeWaypoint=new Vec3(pos.x,clearanceY,pos.z);
                     GhastBuilder.record("flight_detour",Map.of("goal",goal.toString(),"clearanceY",clearanceY,"position",pos.toString()));
                     return false;

@@ -26,7 +26,12 @@ public final class PrinterMaterialTest extends NativePrinterMaterialMixin {
         var harness=new PrinterMaterialTest();
         for(var entry:java.util.Map.of("action",(Object)action,"ctx",(Object)ctx).entrySet()){var f=NativePrinterMaterialMixin.class.getDeclaredField(entry.getKey());f.setAccessible(true);f.set(harness,entry.getValue());}
         var method=NativePrinterMaterialMixin.class.getDeclaredMethod("flightConsole$workMaterials",net.minecraft.core.BlockPos.class,java.util.concurrent.atomic.AtomicReference.class,org.spongepowered.asm.mixin.injection.callback.CallbackInfo.class);method.setAccessible(true);
-        method.invoke(harness,ctx.blockPos,new java.util.concurrent.atomic.AtomicReference<Boolean>(false),new org.spongepowered.asm.mixin.injection.callback.CallbackInfo("executeIteration",false));
+        for(boolean waiting:new boolean[]{true,false}){
+            GhastBuilder.waiting=waiting;
+            var ci=new org.spongepowered.asm.mixin.injection.callback.CallbackInfo("executeIteration",true);
+            method.invoke(harness,ctx.blockPos,new java.util.concurrent.atomic.AtomicReference<Boolean>(false),ci);
+            check(ci.isCancelled()==waiting,"material change guard did not gate the native action before inventory switching");
+        }
         check(GhastBuilder.requirement.items().equals(java.util.List.of(expected)),"upstream "+step+" material did not reach the coordinator");
         check(GhastBuilder.requirement.current(actual),"observed work lost its actual-state binding");
     }

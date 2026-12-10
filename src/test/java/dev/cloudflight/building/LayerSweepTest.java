@@ -87,10 +87,17 @@ public final class LayerSweepTest {
             "an intermediate waypoint shortened the click window");
         check(Double.isInfinite(LayerSweep.untilExit(from,new Point(2,0),new Point(2,1),from,4)),
             "a turn entirely inside reach was treated as a missed deadline");
-        check(LayerSweep.turnSpeed(0,.01,.34)==.34 && LayerSweep.turnSpeed(Math.toRadians(15),.01,.34)==.34,
+        check(LayerSweep.turnSpeed(0,.01,.34,0)==.34 && LayerSweep.turnSpeed(Math.toRadians(15),.01,.34,5)==.34,
             "an ordinary waypoint cut cruise speed");
-        check(LayerSweep.turnSpeed(Math.PI/2,5,.34)==.34 && LayerSweep.turnSpeed(Math.PI/2,.2,.34)<LayerSweep.turnSpeed(Math.PI/2,1.8,.34),
+        check(LayerSweep.turnSpeed(Math.PI/2,5,.34,.75)==.34 && LayerSweep.turnSpeed(Math.PI/2,.2,.34,.75)<LayerSweep.turnSpeed(Math.PI/2,1.8,.34,.75),
             "corner braking was not limited to the necessary approach distance");
+        check(LayerSweep.turnSpeed(Math.PI/4,.2,.34,5)==.34 && LayerSweep.turnSpeed(Math.PI/2,.2,.34,5)==.34,
+            "open bends needlessly lost cruising speed");
+        check(LayerSweep.turnSpeed(Math.PI/2,.2,.34,.75)<.1 && LayerSweep.turnSpeed(Math.PI,.2,.34,5)<.1,
+            "a narrow corridor or reversal retained excessive forward speed");
+        check(LayerSweep.turnLead(Math.PI/2,.3,5,12)==3 && LayerSweep.turnLead(Math.PI/2,.3,.75,12)==0
+            && LayerSweep.turnLead(Math.PI,.3,5,12)==0 && LayerSweep.turnLead(Math.PI/2,.3,5,.4)<=.1,
+            "turn anticipation exceeded the remaining clearance or skipped a short leg");
         var rnd=new Random(319);
         for(int trial=0;trial<75;trial++){
             var next=new Point(rnd.nextDouble()*30-15,rnd.nextDouble()*30-15);
@@ -111,6 +118,23 @@ public final class LayerSweepTest {
         verify(sweep,dense,Set.of());
         var baseline=new LayerWorkRoute(dense,from,4.4);
         check(sweep.route().distance()<baseline.route().distance(),"dense floor did not benefit from continuous passes");
+        // Start to one side of a diagonal wing. The approach and one straight pass cover its full width.
+        for(int sign:new int[]{-1,1}){
+            var wing=new ArrayList<BlockPos>();
+            for(int x=0;x<60;x++)for(int edge=-4;edge<=4;edge++)wing.add(new BlockPos(x,144,sign*x+edge));
+            var entry=new Point(-10,sign*12);
+            var diagonal=new LayerWorkRoute(wing,entry,3.75,true,Set.of(),Set.of(),0,3.75,0);
+            verify(diagonal,wing,Set.of());
+            check(diagonal.route().stops().size()<=2,"clear diagonal wing was split into "+diagonal.route().stops().size()+" waypoints");
+            var stands=Set.of(wing.get(174),wing.get(377));
+            var nativeWing=new LayerWorkRoute(wing,entry,3.75,true,stands,Set.of(),0,3.75,0);
+            verify(nativeWing,wing,stands);
+        }
+        var oblique=new ArrayList<BlockPos>();
+        for(int x=0;x<90;x++)for(int edge=-2;edge<=2;edge++)oblique.add(new BlockPos(x,144,(int)Math.round(x*.37)+edge));
+        var arbitrary=new LayerWorkRoute(oblique,new Point(-7,17),3.75,true,Set.of(),Set.of(),0,3.75,0);
+        verify(arbitrary,oblique,Set.of());
+        check(arbitrary.route().stops().size()<=2,"off-axis straight corridor became a staircase");
         var line=new ArrayList<BlockPos>();for(int x=0;x<36;x++)line.add(new BlockPos(x,0,0));
         var parked=Set.of(line.get(10),line.get(12));
         var local=new LayerWorkRoute(line,from,4,true,parked,Set.of(line.get(20)),3,2.5,.5);

@@ -18,9 +18,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class NativePrinterMaterialMixin {
     @Shadow private Action action;
     @Shadow private SchematicBlockContext ctx;
-    @Inject(method="executeIteration",at=@At("HEAD"))
+    @Inject(method="executeIteration",at=@At("HEAD"),cancellable=true)
     private void flightConsole$workMaterials(BlockPos pos,AtomicReference<Boolean> skip,CallbackInfo ci) {
-        if(GhastBuilder.active())GhastBuilder.observeWorkItems(pos,ctx.currentState,action.getRequiredItems(ctx.requiredState.getBlock()));
+        if(!GhastBuilder.active())return;
+        var items=action.getRequiredItems(ctx.requiredState.getBlock());
+        GhastBuilder.observeWorkItems(pos,ctx.currentState,items);
+        if(GhastBuilder.waitingForMaterialSwitch(ctx.currentState,items))ci.cancel();
     }
     @Inject(method="hasPendingPlacement",at=@At("HEAD"),cancellable=true)
     private void flightConsole$carriedMaterialPriority(Item item,CallbackInfoReturnable<Boolean> ci) {

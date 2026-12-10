@@ -44,12 +44,16 @@ public final class GhastFlightClearanceTest {
             var flight=new GhastFlight();var end=new Vec3(0,0,10);set(flight,GhastFlight.class,"goal",end);
             var checkRoute=GhastFlight.class.getDeclaredMethod("checkRoute",HappyGhast.class);checkRoute.setAccessible(true);
             var wide=GhastFlight.class.getDeclaredField("wideRoute");wide.setAccessible(true);
+            var corner=GhastFlight.class.getDeclaredMethod("turnRoom",HappyGhast.class,Vec3.class,Vec3.class,double.class);corner.setAccessible(true);
+            check((double)corner.invoke(flight,mount,Vec3.ZERO,end,5)==5,"an open bend lost its fast turning room");
             obstacles=List.of(new AABB(-2,-1,-2,-1,5,12),new AABB(1,-1,-2,2,5,12));
+            check((double)corner.invoke(flight,mount,Vec3.ZERO,end,5)==.25,"narrow bend ignored the mount width");
             check(flight.clearPath(mount,Vec3.ZERO,end),"a two-block corridor lost its original narrow route");
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight),"fast tracking was enabled without its additional lateral clearance");
             obstacles=List.of(new AABB(-3,-1,-2,-1.6,5,12),new AABB(1.6,-1,-2,3,5,12));
             checkRoute.invoke(flight,mount);check(wide.getBoolean(flight),"an open checked corridor retained the narrow tracking limit");
             obstacles=List.of(new AABB(-.5,2.8,4,.5,3.1,6));
+            check((double)corner.invoke(flight,mount,Vec3.ZERO,end,5)==0,"the fast corner clipped the rider's head");
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight)&&!flight.clearPath(mount,Vec3.ZERO,end),"standing rider headroom was omitted from the faster sweep");
             var entry=GhastFlight.class.getDeclaredMethod("clearEntry",HappyGhast.class,Vec3.class);entry.setAccessible(true);
             var exit=new Vec3(-1,0,0);
@@ -58,6 +62,7 @@ public final class GhastFlightClearanceTest {
             obstacles=List.of(new AABB(-.8,1.9,-.2,-.6,3,.2));
             check(!(boolean)entry.invoke(flight,mount,exit),"entry sweep clipped the standing rider");
             obstacles=List.of();loaded=false;queries=0;
+            check((double)corner.invoke(flight,mount,Vec3.ZERO,end,5)==0 && queries==0,"an unloaded bend permitted a fast turn");
             check(!(boolean)entry.invoke(flight,mount,exit)&&queries==0,"entry sweep entered an unloaded chunk");
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight)&&!flight.pathLoaded()&&queries==0,"unloaded space was accepted as fast clearance");
             loaded=true;obstacles=List.of();set(client.player,LocalPlayer.class,"vehicle",mount);

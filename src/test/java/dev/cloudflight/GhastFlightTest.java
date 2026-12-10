@@ -61,6 +61,24 @@ public final class GhastFlightTest {
             arrived=GhastFlight.passed(before,recovery,observed,.2);
         }
         check(arrived,"observed diagonal stop failed to converge with measured riding inertia");
+        double maxPassError=0;
+        for(float yaw:new float[]{-36.44322f,0,37,141.9271f})for(int delay:new int[]{1,2,3}){
+            var start=new Vec3(-79027.5,146.33,-37764.5);var end=start.add(-63,0,-48);
+            var axis=end.subtract(start).normalize();var pos=start;var velocity=Vec3.ZERO;
+            var queued=new java.util.ArrayDeque<Input>();for(int i=0;i<delay;i++)queued.add(Input.EMPTY);
+            boolean crossed=false;double error=0;
+            for(int tick=0;tick<900 && !crossed;tick++){
+                var steer=GhastFlight.routeSteering(pos,start,end,velocity,false,true);
+                queued.add(GhastFlight.steeringInput(steer,yaw,false,false,velocity.horizontalDistance()>.34));
+                velocity=velocity.add(acceleration(queued.removeFirst(),yaw)).scale(.91);
+                var previous=pos;pos=pos.add(velocity);var displacement=pos.subtract(start);
+                error=Math.max(error,displacement.subtract(axis.scale(displacement.dot(axis))).length());
+                crossed=GhastFlight.passed(previous,pos,end,.2);
+            }
+            check(crossed && error<.5,"diagonal printing pass drifted "+error+" blocks at yaw "+yaw+" and delay "+delay);
+            maxPassError=Math.max(maxPassError,error);
+        }
+        System.out.printf(java.util.Locale.ROOT,"DIAGONAL_FLIGHT_OK maximum cross-track error %.3f blocks with delayed riding input%n",maxPassError);
         for(float yaw:new float[]{0,37,-122.120026f,179}) {
             var points=new Vec3[]{new Vec3(9,0,0),new Vec3(9,0,11),new Vec3(-8,0,11),new Vec3(-8,0,-5)};
             Vec3 pos=new Vec3(-3,0,-7),velocity=new Vec3(.18,0,.09);int next=0,ticks=0,movingArrivals=0;

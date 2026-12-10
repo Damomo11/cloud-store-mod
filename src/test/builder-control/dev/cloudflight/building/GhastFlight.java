@@ -8,11 +8,14 @@ public final class GhastFlight {
     Iterable<Vec3> queuedWaypoints(){return points.size()<2?List.of():points.subList(1,points.size());}
     public void target(Vec3 point){points=List.of(point);}
     public void continueTo(Vec3 point){points=List.of(point);}
+    public Vec3 passStart;
+    public void followPass(Vec3 from,Vec3 to){passStart=from;points=List.of(to);}
     public static Vec3 heightTarget(Vec3 p,double height){return Math.abs(height-p.y)>.2?new Vec3(p.x,height,p.z):null;}
     boolean movingBetweenStops(){return false;}
     Vec3 corner(HappyGhast g,Vec3 dest){return null;}
     public List<Vec3> points=List.of();
     public double speedLimit=Double.NaN;
+    public double cornerRoom=5;
     public boolean stopAtGoal;
     public boolean arrived;
     public void release(){}
@@ -27,6 +30,7 @@ public final class GhastFlight {
         return goal!=null&&work.stream().anyMatch(p->goal.add(offset).distanceToSqr(p)<reach*reach);
     }
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){return true;}
+    double turnRoom(HappyGhast mount,Vec3 bend,Vec3 onward,double limit){return Math.min(limit,cornerRoom);}
     public boolean clearEntry(HappyGhast mount,Vec3 to){return true;}
     public net.minecraft.world.phys.AABB riderSpace(HappyGhast mount){return net.minecraft.client.Minecraft.getInstance().player.getBoundingBox();}
     public boolean pathLoaded(){return true;}
