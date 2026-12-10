@@ -77,6 +77,8 @@ public final class UniversalLinkSmoke {
   }
   if(fabric.isModLoaded("litematica-printer") && !game.startsWith("1.") && !game.equals("26.2")) {
    if(!printerSupported)throw new AssertionError("Verified printer was disabled: "+game);
+   var renderer=Class.forName("fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo",false,loader);
+   if(Arrays.stream(renderer.getDeclaredMethods()).noneMatch(m->m.getName().contains("visibleWork")))throw new AssertionError("Projection mesh did not bind to the active route batch");
    Class<?> handler=Class.forName("me.aleksilassila.litematica.printer.handler.handlers.PrintHandler",false,loader);
    if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("buildingTargetWorld")))throw new AssertionError("Printer did not bind to building target data");
    if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("carriedMaterialPriority")))throw new AssertionError("Printer did not release depleted-material priority");

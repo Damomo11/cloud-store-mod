@@ -66,8 +66,11 @@ public final class GhastPrinter {
     private void bool(ConfigBoolean config,boolean value){booleans.put(config,config.getBooleanValue());config.setBooleanValue(value);}
     private void option(ConfigOptionList config,fi.dy.masa.malilib.config.IConfigOptionListEntry value){options.put(config,config.getOptionListValue());config.setOptionListValue(value);}
     private void integer(ConfigInteger config,int value){integers.put(config,config.getIntegerValue());config.setIntegerValue(value);}
+    public void refreshProjection(){fi.dy.masa.litematica.util.SchematicWorldRefresher.INSTANCE.updateAll();}
+    public void refreshProjection(BlockPos pos){fi.dy.masa.litematica.util.SchematicWorldRefresher.INSTANCE.markSchematicChunkForRenderUpdate(pos);}
     public void layer(int y) {
-        pause();var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
+        pause();Configs.Placement.PLACE_SAME_ITEM_FIRST.setBooleanValue(GhastBuilder.stripActive());
+        var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
         if(range.shouldFollowPlayer())range.toggleShouldFollowPlayer();range.setLayerBelow(y);
     }
     public void print(){Configs.Core.WORK_SWITCH.setBooleanValue(true);}

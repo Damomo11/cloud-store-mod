@@ -6,6 +6,8 @@ public final class GhastPrinter {
         return false;
     }
     public static boolean requiresLook(net.minecraft.world.level.block.state.BlockState state){return state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock || state.getBlock() instanceof net.minecraft.world.level.block.BedBlock;}
+    public void refreshProjection(){}
+    public void refreshProjection(net.minecraft.core.BlockPos pos){}
     public int pauses,prints;
     public void pause(){pauses++;}
     public void print(){prints++;}

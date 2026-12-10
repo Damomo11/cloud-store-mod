@@ -45,6 +45,37 @@ public final class LayerSweepTest {
         }
         System.out.printf(Locale.ROOT,"Tower geometry: %d layers, %d cells, %.2f vs archived %.2f. All assigned cells verified.%n",layers,count,total,reference);
     }
+    /** Replay the exported first layer using the actual starting eye, height and receipt slots. */
+    private static void replayBatches(String file)throws Exception{
+        var row=com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of(file))).getAsJsonObject();
+        var start=row.getAsJsonArray("start");var from=new Point(start.get(0).getAsDouble(),start.get(1).getAsDouble());
+        double r=LayerSweep.radius(row.get("reach").getAsDouble()-.25,row.get("vertical").getAsDouble(),.2);
+        int y=row.get("layer").getAsInt(),slots=row.get("slots").getAsInt();
+        var materials=new LinkedHashMap<BlockPos,String>();
+        for(var cell:row.getAsJsonArray("cells")){
+            var p=cell.getAsJsonArray();materials.put(new BlockPos(p.get(0).getAsInt(),y,p.get(1).getAsInt()),p.get(2).getAsString());
+        }
+        var route=new LayerWorkRoute(materials.keySet(),from,r,true,Set.of(),Set.of(),0,r,0);
+        verify(route,materials.keySet(),Set.of());
+        var cells=route.batches.stream().flatMap(Collection::stream).toList();
+        var uses=cells.stream().map(p->Map.of(materials.get(p),1L)).toList();
+        var have=new HashMap<String,Long>();row.getAsJsonObject("held").entrySet().forEach(e->have.put(e.getKey(),e.getValue().getAsLong()));
+        int rounds=0;
+        for(int first=0;first<cells.size();rounds++){
+            var batch=LayerSupplyRoute.prefix(uses,first,have,slots,i->(int)((64-have.getOrDefault(i,0L)%64)%64),i->64,i->false);
+            check(batch.end()>first,"no funded work");
+            var exact=new TreeMap<String,Long>();
+            for(var p:cells.subList(first,batch.end()))exact.merge(materials.get(p),1L,Long::sum);
+            check(exact.equals(batch.demand()),"pickup did not match actual batch positions");
+            if(first==0)System.out.println("First batch cells="+batch.end()+" slots="+slots+" materials="+exact);
+            exact.forEach((item,n)->have.computeIfPresent(item,(k,v)->Math.max(0,v-n)));
+            first=batch.end();
+        }
+        var a=from;var lanes=new ArrayList<Point>();
+        for(var b:route.route().stops()){if(a.distance(b)>40)lanes.add(b);a=b;}
+        System.out.printf(Locale.ROOT,"Y%d cells=%d batches=%d radius=%.3f path=%.2f logged=%.2f long passes=%s%n",
+            y,cells.size(),rounds,r,route.route().distance(),row.get("loggedDistance").getAsDouble(),lanes);
+    }
     public static void main(String[] args)throws Exception{
         var from=new Point(0,0);var center=new Point(10,0);
         check(LayerSweep.nearest(from,center,4).equals(new Point(6,0)),"radial approach");
@@ -52,6 +83,14 @@ public final class LayerSweepTest {
         check(LayerSweep.window(from,new Point(20,0),new Point(10,4),4)!=null,"tangent");
         check(LayerSweep.window(from,new Point(20,0),new Point(10,4.01),4)==null,"outside tangent");
         check(LayerSweep.radius(4,5,.3)<=0,"unreachable vertical offset");
+        check(LayerSweep.untilExit(new Point(3,0),new Point(5,0),new Point(10,0),new Point(5,0),3)==5,
+            "an intermediate waypoint shortened the click window");
+        check(Double.isInfinite(LayerSweep.untilExit(from,new Point(2,0),new Point(2,1),from,4)),
+            "a turn entirely inside reach was treated as a missed deadline");
+        check(LayerSweep.turnSpeed(0,.01,.34)==.34 && LayerSweep.turnSpeed(Math.toRadians(15),.01,.34)==.34,
+            "an ordinary waypoint cut cruise speed");
+        check(LayerSweep.turnSpeed(Math.PI/2,5,.34)==.34 && LayerSweep.turnSpeed(Math.PI/2,.2,.34)<LayerSweep.turnSpeed(Math.PI/2,1.8,.34),
+            "corner braking was not limited to the necessary approach distance");
         var rnd=new Random(319);
         for(int trial=0;trial<75;trial++){
             var next=new Point(rnd.nextDouble()*30-15,rnd.nextDouble()*30-15);
@@ -86,12 +125,18 @@ public final class LayerSweepTest {
         var loop=List.of(new BlockPos(0,0,12),new BlockPos(18,0,12),new BlockPos(18,0,0));
         var future=new LayerWorkRoute(loop,from,2,false,Set.of(),Set.of(),0,2,0);
         var lastLeg=future.route().stops().getLast();
-        check(future.revisit(from,lastLeg,0,2)>0,"free future coverage became an immediate detour");
-        check(future.revisit(from,from,0,2)==0,"in-range urgent work sent away");
+        check(future.revisit(from,lastLeg,0,2,future.route().stops())>0,"free future coverage became an immediate detour");
+        check(future.revisit(from,from,0,2,future.route().stops())==0,"in-range urgent work sent away");
+        if(args.length==1)replayBatches(args[0]);
         if(args.length==2)replay(args[0],args[1]);
         var uses=List.of(Map.of("stone",1L),Map.of("stone",1L),Map.of("wood",1L),Map.of("tool",1L),Map.of("tool",1L));
         check(LayerSupplyRoute.stops(uses,Map.of("stone",2L),1,t->2,"tool"::equals).equals(List.of(2,3)),"route handoffs or retained tool counted twice");
         check(LayerSupplyRoute.stops(uses,Map.of("stone",2L,"wood",1L,"tool",1L),3,t->2,"tool"::equals).isEmpty(),"carried palette was ordered twice");
+        var actual=List.of(Map.of("dirt",40L),Map.of("red",1L),Map.of("dirt",25L),Map.of("blue",1L));
+        var partial=LayerSupplyRoute.prefix(actual,0,Map.of("dirt",3L,"blue",5L),1,t->t.equals("dirt")?61:0,t->64,t->false);
+        check(partial.end()==2 && partial.demand().equals(Map.of("dirt",40L,"red",1L)),"surplus colour crossed an unfunded dirt position");
+        var paired=LayerSupplyRoute.prefix(List.of(Map.of("a",64L),Map.of("b",1L,"c",1L)),0,Map.of(),2,t->0,t->64,t->false);
+        check(paired.end()==1 && paired.demand().equals(Map.of("a",64L)),"reserved part of an unfunded compound action");
         check(LayerSweep.receiptSeconds(0,true)==0 && LayerSweep.receiptSeconds(2,true)>LayerSweep.receiptSeconds(2,false),"receipt estimates");
         System.out.printf(Locale.ROOT,"Covered %d dense cells; %.2f vs %.2f blocks. Verified mixed heights, parking and 75 local detours.%n",
             dense.size(),sweep.route().distance(),baseline.route().distance());

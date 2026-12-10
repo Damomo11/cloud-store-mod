@@ -114,6 +114,9 @@ public final class GhastBuilderControlTest {
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
         blockedOrigins();
         realtimeRoute();
+        routeBatches();
+        waypointSpeed();
+        waypointPreview();
         materialProgress();
         cachedRetryMaterials();
         // Every route exit must return through a legal state, regardless of how that route started.
@@ -466,8 +469,8 @@ public final class GhastBuilderControlTest {
 
         blocks.clear();move(new Vec3(0,241.3,.5));var slab=Blocks.SANDSTONE_SLAB.defaultBlockState();
         var replacement=new BlockPos(25,240,0);var changed=run(Map.of(last,stone,replacement,slab),false,State.ARM);
-        set(changed,"routeRound",0);call(changed,"beginRoute");
-        acknowledged(changed,replacement);call(changed,"prune");
+        stock(Items.STONE,Items.SANDSTONE_SLAB);set(changed,"routeRound",0);call(changed,"windowDemand");call(changed,"beginRoute");
+        acknowledged(changed,replacement);call(changed,"prune");stock(Items.STONE);
         var oldRun=field(GhastBuilder.class,"instance").get(null);var wasRunning=field(GhastBuilder.class,"running").get(null);
         try{
             field(GhastBuilder.class,"instance").set(null,changed);field(GhastBuilder.class,"running").set(null,true);
@@ -476,19 +479,21 @@ public final class GhastBuilderControlTest {
             check((boolean)call(changed,"hasWorkMaterial",Map.entry(replacement,slab),GhastInventory.have),
                 "an empty replacement stack prevented removal of a wrong-state slab");
             blocks.remove(replacement);GhastBuilder.blockEcho(replacement,Blocks.AIR.defaultBlockState());GhastBuilder.blockEcho(replacement,Blocks.AIR.defaultBlockState());
-            field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,wasRunning);
-            check(current(changed).size()==2 && ((Set<BlockPos>)get(changed,"replacements")).contains(replacement),"server break was lost or duplicated");
-            ((Map<BlockPos,GhastWorkMaterials.Requirement>)get(changed,"workMaterials")).put(replacement,GhastWorkMaterials.observe(Blocks.AIR.defaultBlockState(),new Item[]{Items.SANDSTONE_SLAB}));
+            var queued=(Map<BlockPos,BlockState>)get(changed,"nextBatch");
+            check(current(changed).keySet().equals(Set.of(last)) && queued.keySet().equals(Set.of(replacement)),
+                "duplicate break echoes lost a cell or interrupted the active batch");
+            check(!GhastBuilder.visibleInProjection(replacement) && !GhastBuilder.contains(replacement)
+                && GhastBuilder.visibleInProjection(last),"renderer or printer exposed an unfunded cell");
             var window=(Map<Item,Long>)call(changed,"windowDemand");
-            check(!window.containsKey(Items.SANDSTONE_SLAB),"a distant mined block reserved replacement stock");
-            set(changed,"ticks",10);call(changed,"cruise",gear);
-            check(state(changed)==State.CRUISE && get(changed,"refillTarget")==null,"distant mined block caused a premature delivery");
-            move(new Vec3(22,241.3,.5));call(changed,"cruise",gear);
-            check(state(changed)==State.SETTLE && replacement.equals(get(changed,"refillTarget")) && get(changed,"supply")==null,"missing replacement did not brake at interaction range");
-            call(changed,"transition","back","stationary");call(changed,"transition","supply","on original anchor");
-            set(changed,"supplyPosition",mount.position());set(changed,"supplyLayer",240);
-            var exact=(Map<Item,Long>)call(changed,"targetSupply",replacement,slab);
-            check(exact.equals(Map.of(Items.SANDSTONE_SLAB,1L)),"exact replacement order contained unrelated material: "+exact);
+            check(!window.containsKey(Items.SANDSTONE_SLAB),"a replacement used this load's stock");
+            move(new Vec3(22,241.3,.5));set(changed,"ticks",10);call(changed,"cruise",gear);
+            check(state(changed)==State.CRUISE && get(changed,"refillTarget")==null,"an in-range mined cell interrupted the funded work");
+            field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,wasRunning);
+            acknowledged(changed,last);call(changed,"transition","choose","end of batch");call(changed,"choose");
+            check(state(changed)==State.BACK && current(changed).keySet().equals(Set.of(replacement))
+                && get(changed,"supplyWindow").equals(Map.of(Items.SANDSTONE_SLAB,1L))
+                && ((Map<?,?>)get(changed,"visibleBatch")).containsKey(replacement),"last-batch repair was lost or overordered");
+            call(changed,"transition","supply","on original anchor");set(changed,"supplyPosition",mount.position());set(changed,"supplyLayer",240);
             stock(Items.STONE,Items.SANDSTONE_SLAB);call(changed,"supply");
             check(state(changed)==State.ARM && get(changed,"supply")==null,"late pickup submitted a duplicate order");
         }finally{
@@ -496,6 +501,99 @@ public final class GhastBuilderControlTest {
             blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
         }
         System.out.println("Passed shared layer plan, in-flight missed window, range-edge detour, cursor resume, delayed echo, mined cell and late stock");
+    }
+    static void routeBatches()throws Exception{
+        blocks.clear();stock();move(new Vec3(-6,241.3,.5));GhastInventory.empty=4; // one receipt slot
+        try{
+            var stone=Blocks.STONE.defaultBlockState();var slab=Blocks.SANDSTONE_SLAB.defaultBlockState();
+            var cells=new LinkedHashMap<BlockPos,BlockState>();
+            for(int x=0;x<70;x++)cells.put(new BlockPos(x,240,0),stone);
+            var tail=new BlockPos(70,240,0);cells.put(tail,slab);
+            var run=run(cells,false,State.CHOOSE);set(run,"routeRound",0);set(run,"layerMaterialsChecked",false);call(run,"choose");
+            check(state(run)==State.BACK && get(run,"supplyWindow").equals(Map.of(Items.STONE,64L)),"first order included a later colour or exceeded real receipt space");
+            check(current(run).size()==64 && current(run).keySet().stream().allMatch(p->p.getX()<64),"print mask diverged from the first order");
+            GhastInventory.have=Map.of(Items.STONE,60L,Items.SANDSTONE_SLAB,1L);
+            call(run,"selectBatch",GhastInventory.have,true);
+            check(current(run).size()==60&&!current(run).containsKey(tail),"a partial receipt sent the printer after surplus materials beyond the first shortage");
+            call(run,"transition","supply","partial receipt");call(run,"transition","arm","funded prefix");call(run,"beginRoute");
+            var goal=((GhastFlight)get(run,"flight")).goal();
+            check(goal.x<64 && goal.x>52,"last waypoint was not clipped to funded positions");
+            move(goal);
+            for(var p:List.copyOf(current(run).keySet()))acknowledged(run,p);
+            // A newly mined block behind us needs to be included with regular work, exactly once.
+            var repair=new BlockPos(5,240,0);call(run,"prune");blocks.remove(repair);
+            targets(run).get(240).put(repair,stone);
+            ((Map<BlockPos,BlockState>)get(run,"nextBatch")).put(repair,stone);
+            ((Set<BlockPos>)get(run,"replacements")).add(repair);
+            GhastInventory.have=Map.of(Items.SANDSTONE_SLAB,1L);
+            call(run,"transition","choose","prefix confirmed");call(run,"choose");
+            check(state(run)==State.BACK && current(run).size()==12 && (int)get(run,"layer")==240,"advanced the layer instead of promoting its remainder");
+            check(get(run,"supplyWindow").equals(Map.of(Items.STONE,11L,Items.SANDSTONE_SLAB,1L)),"next plan did not combine the mined cell with ten ordinary placements and the carried slab");
+
+            blocks.clear();stock();move(new Vec3(-6,241.3,.5));GhastInventory.empty=5;
+            cells.clear();
+            for(int x=0;x<200;x++)cells.put(new BlockPos(x,240,0),stone);
+            var distant=new BlockPos(199,240,0);cells.put(distant,slab);
+            var debt=run(cells,false,State.CHOOSE);set(debt,"layerMaterialsChecked",false);
+            ((Set<BlockPos>)get(debt,"replacements")).add(distant);
+            call(debt,"choose");
+            check(get(debt,"supplyWindow").equals(Map.of(Items.STONE,64L,Items.SANDSTONE_SLAB,1L)) &&
+                current(debt).containsKey(distant) && current(debt).size()==65,"a distant owed repair slipped past the next receipt");
+            GhastInventory.empty=0;stock(Items.STONE);
+            var full=run(cells,false,State.CHOOSE);set(full,"layerMaterialsChecked",false);
+            ((Set<BlockPos>)get(full,"replacements")).add(distant);
+            call(full,"choose");
+            check(state(full)==State.ARM && current(full).size()==64 && !current(full).containsKey(distant)
+                && ((Map<?,?>)get(full,"nextBatch")).containsKey(distant),"a mined cell blocked funded work with a full inventory");
+        }finally{GhastInventory.empty=27;blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));}
+    }
+    @SuppressWarnings("unchecked")
+    static void waypointPreview()throws Exception{
+        blocks.clear();stock(Items.STONE);move(new Vec3(0,241.3,0));
+        var cells=new LinkedHashMap<BlockPos,BlockState>();
+        for(int x=0;x<5;x++)for(int z=0;z<5;z++)cells.put(new BlockPos(18*x,240,19*z),Blocks.STONE.defaultBlockState());
+        var run=run(cells,false,State.CRUISE);set(run,"observedMount",mount);
+        var flight=(GhastFlight)get(run,"flight");var queue=new ArrayList<Vec3>();
+        for(int i=1;i<=14;i++)queue.add(new Vec3(i,241.3,1));flight.route(queue);
+        var instance=field(GhastBuilder.class,"instance");var running=field(GhastBuilder.class,"running");
+        var previous=instance.get(null);boolean active=running.getBoolean(null);var oldGizmos=get(client,"perTickGizmos");
+        try{
+            var collector=new net.minecraft.gizmos.SimpleGizmoCollector();set(client,"perTickGizmos",collector);
+            instance.set(null,run);running.setBoolean(null,true);call(run,"drawGuidance",client);
+            var drawn=collector.getGizmos().stream().map(g->g.gizmo()).toList();
+            var lines=drawn.stream().filter(net.minecraft.gizmos.LineGizmo.class::isInstance).map(net.minecraft.gizmos.LineGizmo.class::cast).toList();
+            var labels=drawn.stream().filter(net.minecraft.gizmos.TextGizmo.class::isInstance).map(net.minecraft.gizmos.TextGizmo.class::cast).toList();
+            check(drawn.size()==30 && lines.size()==10 && labels.size()==10,"preview did not render ten lines, markers and labels");
+            var from=client.player.getBoundingBox().getCenter();
+            for(int i=0;i<10;i++){
+                check(lines.get(i).start().equals(from) && lines.get(i).end().equals(queue.get(i)) && labels.get(i).text().equals(""+(i+1)),"rendered route or numbering out of order");from=queue.get(i);
+            }
+            var branch=new Vec3(-5,241.3,2);flight.route(List.of(branch));
+            check(call(run,"guidanceWaypoints","cruise").equals(List.of(branch)) && ((List<?>)call(run,"guidanceWaypoints","supply")).isEmpty(),"replanning or supplying retained stale waypoints");
+            var work=call(run,"routeFor",5d);var route=(List<LayerRoute.Point>)get(run,"route");check(route.size()>2,"preview fixture needs multiple legs");
+            set(run,"stop",2);set(run,"repeatLeg",true);set(run,"baseWorkY",241.3);set(run,"upperWorkY",242.3);
+            ((List<Boolean>)get(work,"raised")).set(1,true);
+            var preview=(List<Vec3>)call(run,"guidanceWaypoints","cruise");
+            check(preview.getFirst().equals(branch) && preview.get(1).equals(new Vec3(branch.x,242.3,branch.z))
+                && preview.get(2).equals(new Vec3(route.get(1).x(),242.3,route.get(1).z())),"repair did not rejoin the scheduled leg at its raised height");
+            set(run,"repairTarget",cells.keySet().iterator().next());check(((List<?>)call(run,"guidanceWaypoints","fly")).isEmpty(),"a pending repair search drew its obsolete route");
+        }finally{instance.set(null,previous);running.setBoolean(null,active);set(client,"perTickGizmos",oldGizmos);move(new Vec3(0,241.8,0));}
+        System.out.println("Passed native gizmo preview: ten numbered points from the rider, live reroute, lowered/raised legs and supply reset");
+    }
+    static void waypointSpeed()throws Exception{
+        blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();
+        var behind=new BlockPos(-3,240,0);var far=new BlockPos(30,240,0);
+        try{
+            for(double x:new double[]{0,2.7}){
+                move(new Vec3(x,241.3,.5));set(mount,"deltaMovement",new Vec3(.30,0,0));
+                var run=run(Map.of(behind,stone,far,stone),false,State.CRUISE);set(run,"workY",241.3);
+                var flight=(GhastFlight)get(run,"flight");flight.route(List.of(new Vec3(20,241.3,.5)));
+                call(run,"cruise",gear);
+                check(flight.speedLimit==(x==0?.34:0),"speed "+flight.speedLimit+" ignored the real remaining click distance at "+x);
+                ((Map<BlockPos,Integer>)get(run,"intentTick")).put(behind,0);call(run,"cruise",gear);
+                check(flight.speedLimit==.34,"an in-flight click braked twice for the same coordinate");
+            }
+        }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
     }
     static void materialProgress()throws Exception{
         blocks.clear();stock(Items.STONE);var stone=Blocks.STONE.defaultBlockState();

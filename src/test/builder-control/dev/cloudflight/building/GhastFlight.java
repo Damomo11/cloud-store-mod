@@ -5,6 +5,7 @@ import net.minecraft.world.phys.Vec3;
 /** Input boundary; routes are checked separately by the production geometry fixtures. */
 public final class GhastFlight {
     List<Vec3> remainingWaypoints(){return points.size()<2?List.of():List.copyOf(points.subList(1,points.size()));}
+    Iterable<Vec3> queuedWaypoints(){return points.size()<2?List.of():points.subList(1,points.size());}
     public void target(Vec3 point){points=List.of(point);}
     public void continueTo(Vec3 point){points=List.of(point);}
     public static Vec3 heightTarget(Vec3 p,double height){return Math.abs(height-p.y)>.2?new Vec3(p.x,height,p.z):null;}
@@ -18,6 +19,7 @@ public final class GhastFlight {
     public void coast(){}
     public void route(List<Vec3> values){points=List.copyOf(values);}
     public Vec3 goal(){return points.isEmpty()?null:points.getFirst();}
+    Vec3 activeWaypoint(){return goal();}
     public boolean glide(HappyGhast mount,double speed){return glide(mount,speed,false);}
     public boolean glide(HappyGhast mount,double speed,boolean stop){speedLimit=speed;stopAtGoal=stop;return arrived;}
     public static boolean printHeight(double actual,double planned){return actual>=planned-.2;}

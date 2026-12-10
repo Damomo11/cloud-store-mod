@@ -61,6 +61,27 @@ final class LayerSweep {
         return Math.acos(Math.clamp(((b.x()-a.x())*(c.x()-b.x()) + (b.z()-a.z())*(c.z()-b.z())) / d, -1, 1));
     }
 
+    /** Horizontal distance left before a currently reachable cell leaves this pass or its continuation. */
+    static double untilExit(Point a,Point b,Point onward,Point cell,double radius){
+        var hit=window(a,b,cell,radius);
+        if(hit==null)return 0;
+        double d=a.distance(b);
+        if(hit.leave()<1-EPS)return d*hit.leave();
+        if(onward==null)return Double.POSITIVE_INFINITY;
+        var next=window(b,onward,cell,radius);
+        if(next==null)return d;
+        return next.leave()<1-EPS?d+b.distance(onward)*next.leave():Double.POSITIVE_INFINITY;
+    }
+
+    /** Vanilla riding retains about .91 of horizontal speed per tick while coasting. */
+    static double turnSpeed(double angle,double distance,double velocity){
+        double cruise=.34;
+        if(angle<=Math.PI/9)return cruise;
+        double cos=Math.cos(angle/2);
+        double atTurn=Math.max(.08,cruise*cos*cos);
+        return Math.min(cruise,atTurn+.09*Math.max(0,distance-.2-2*velocity));
+    }
+
     static Route plan(List<Point> cells, Set<Point> parked, Point start, double radius) {
         if (cells.isEmpty()) return new Route(List.of(), 0);
         Point far = Collections.max(cells, Comparator.comparingDouble(start::distance));

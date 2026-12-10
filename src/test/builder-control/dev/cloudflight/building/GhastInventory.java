@@ -7,7 +7,8 @@ public final class GhastInventory {
     public static Map<Item,Long> counts(boolean boxes){return have;}
     public static int workingSlots(Set<Item> items){return 27;}
     public static int mergeRoom(Item item){return 0;}
-    public static int emptySlots(){return 27;}
+    public static int empty=27;
+    public static int emptySlots(){return empty;}
     public boolean active(){return false;}
     public String step(){return "";}
 }

@@ -51,15 +51,18 @@ public final class GhastFlight {
     public void route(List<Vec3> points){
         if(points.isEmpty())throw new IllegalArgumentException("补修路线为空");
         if(mc.player==null || !(mc.player.getVehicle() instanceof HappyGhast mount))throw new IllegalStateException("路线移动需要乐魂驾驶位");
-        target(points.getFirst());routeSteps.addAll(points.subList(1,points.size()));
+        continueTo(points.getFirst());routeSteps.addAll(points.subList(1,points.size()));
         routeStart=mount.position();
         checkRoute(mount);
     }
-    private void checkRoute(HappyGhast mount){wideRoute=clearPath(mount,mount.position(),goal,.75);}
+    private void checkRoute(HappyGhast mount){
+        wideRoute=clearPath(mount,mount.position(),goal,.75)
+            && (routeSteps.isEmpty() || clearPath(mount,goal,routeSteps.getFirst(),.75));
+    }
     private boolean nextWaypoint(){
         if(routeSteps.isEmpty())return false;
         var previous=goal;boolean following=routeStart!=null;
-        release();waypoint(routeSteps.removeFirst());if(following){
+        waypoint(routeSteps.removeFirst());if(following){
             routeStart=previous;
             if(mc.player.getVehicle() instanceof HappyGhast mount)checkRoute(mount);
         }return true;
@@ -97,6 +100,7 @@ public final class GhastFlight {
         return true;
     }
     List<Vec3> remainingWaypoints(){return List.copyOf(routeSteps);}
+    Iterable<Vec3> queuedWaypoints(){return Collections.unmodifiableCollection(routeSteps);}
     boolean movingBetweenStops(){return !routeSteps.isEmpty();}
     Vec3 corner(HappyGhast ghast,Vec3 to){
         var from=ghast.position();
@@ -160,10 +164,30 @@ public final class GhastFlight {
         if(progressAnchor==null || pos.distanceToSqr(progressAnchor)>=.04){progressAnchor=pos;still=0;}
         return ++still>120;
     }
-    private boolean move(HappyGhast mount,boolean through,double speedLimit) {
+    private boolean move(HappyGhast mount,boolean passGoal,double speedLimit) {
         if(goal==null)return true;
-        age++;
         Vec3 pos=mount.position(), velocity=mount.getDeltaMovement();
+        boolean through;
+        // Advance straight intermediate waypoints in this tick. Keep checked, narrow
+        // changes of direction and the requested final parking point under landing control.
+        while(true){
+            through=passGoal;
+            var next=routeSteps.peekFirst();
+            if(routeStart!=null && next!=null){
+                var in=goal.subtract(routeStart);var out=next.subtract(goal);
+                var a=new LayerRoute.Point(routeStart.x,routeStart.z);var b=new LayerRoute.Point(goal.x,goal.z);
+                double angle=LayerSweep.turn(a,b,new LayerRoute.Point(next.x,next.z));
+                through=Math.abs(in.y)<.2 && Math.abs(out.y)<.2 && (wideRoute || angle<1e-6 || passGoal && angle<=Math.PI/9);
+                if(through && pos.distanceTo(goal)>.2)
+                    speedLimit=Math.min(speedLimit,LayerSweep.turnSpeed(angle,pos.distanceTo(goal),velocity.horizontalDistance()));
+            }
+            if(!through || !(goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS)))break;
+            var before=last;
+            if(!nextWaypoint()){goal=null;return true;}
+            last=before;
+            if(routeSteps.isEmpty()){through=passGoal;break;} // Let the printer evaluate the final stand before accepting arrival.
+        }
+        age++;
         Vec3 destination=goal;
         if(!Double.isNaN(clearanceY)) {
             if(pos.y<clearanceY-.4)destination=new Vec3(pos.x,clearanceY,pos.z);
@@ -172,10 +196,6 @@ public final class GhastFlight {
         }
         activeWaypoint=destination;
         Vec3 delta=destination.subtract(pos);
-        if(through && (goal.distanceToSqr(pos)<=ARRIVAL_RADIUS*ARRIVAL_RADIUS || last!=null && passed(last,pos,goal,ARRIVAL_RADIUS))) {
-            if(nextWaypoint())return false;
-            goal=null;return true;
-        }
         boolean stalled=stalled(pos);
         last=pos;
         if(!through && settled(goal.subtract(pos),velocity)) {
@@ -228,7 +248,8 @@ public final class GhastFlight {
         mc.player.setXRot(BuildCamera.approachPitch(mc.player.getXRot(),Math.clamp(pitch,-89,89),.05f));
         float rotation=net.minecraft.util.Mth.wrapDegrees(yaw-mount.getYRot());
         boolean aligned=Math.abs(rotation)<35 || Math.abs(pitch)>80;
-        command(landingInput(new Input(aligned && Math.abs(pitch-mc.player.getXRot())<18,false,false,false,false,false,false),!through && delta.lengthSqr()<.25),false);
+        boolean forward=aligned && Math.abs(pitch-mc.player.getXRot())<18 && speedLimit>0 && velocity.horizontalDistance()<=speedLimit;
+        command(landingInput(new Input(forward,false,false,false,false,false,false),!through && delta.lengthSqr()<.25),false);
         return false;
     }
     public static boolean descentReady(Vec3 delta,Vec3 velocity) {

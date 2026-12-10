@@ -20,6 +20,24 @@ final class LayerWorkRoute {
     boolean covers(Collection<BlockPos> remaining){return targets.containsAll(remaining);}
     int owner(BlockPos p){return owners.getOrDefault(p,-1);}
     double radiusAt(int i){return raised.get(i) ? upperRadius : radius;}
+    /** Keep the planned flight up to the last work in this load, including any necessary native stand. */
+    LayerRoute.Route prefixRoute(Set<BlockPos> cells){
+        int last=-1;
+        for(var p:cells)last=Math.max(last,owner(p));
+        if(last<0)return new LayerRoute.Route(List.of(),0);
+        var path=new ArrayList<>(route.stops().subList(0,last+1));
+        if(sweeping){
+            var a=last==0?start:path.get(last-1);var b=path.get(last);
+            double until=0;
+            for(var p:batches.get(last))if(cells.contains(p)){
+                if(stationary.contains(p)){until=1;break;}
+                var w=LayerSweep.window(a,b,point(p),radiusAt(last));
+                if(w!=null)until=Math.max(until,(w.enter()+w.leave())*.5);
+            }
+            path.set(last,LayerSweep.at(a,b,until));
+        }
+        return new LayerRoute.Route(List.copyOf(path),length(start,path));
+    }
     List<BlockPos> near(double x,double z,double r){
         var result=new ArrayList<BlockPos>();
         for(int cx=(int)Math.floor(x-r)>>4;cx<=(int)Math.floor(x+r)>>4;cx++)
@@ -147,14 +165,16 @@ final class LayerWorkRoute {
             if(window==null || parked.contains(p) && point(p).distance(end)>r+1e-7)continue;
             owners.put(p,path.size());batch.add(p);deadlines.put(p,parked.contains(p)?1:window.leave());
         }
-        batch.sort(Comparator.comparingDouble(deadlines::get));
+        batch.sort(Comparator.<BlockPos>comparingDouble(deadlines::get)
+            .thenComparingDouble(p->a.distance(point(p)))
+            .thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX));
         path.add(end);raised.add(high);batches.add(batch);
     }
     /** Choose the least extra horizontal travel among all future passes and an open-ended final visit. */
-    int revisit(Point from,Point target,int first,double currentRadius){
-        double best=Double.POSITIVE_INFINITY;int at=batches.size();Point a=from;
-        for(int i=first;i<batches.size();i++){
-            var b=route.stops().get(i);double r=i==first?currentRadius:radiusAt(i);
+    int revisit(Point from,Point target,int first,double currentRadius,List<Point> path){
+        double best=Double.POSITIVE_INFINITY;int at=path.size();Point a=from;
+        for(int i=first;i<path.size();i++){
+            var b=path.get(i);double r=i==first?currentRadius:radiusAt(i);
             if(r<=0){a=b;continue;}
             if(LayerSweep.window(a,b,target,r)!=null)return i;
             double direct=a.distance(b);
@@ -165,8 +185,8 @@ final class LayerWorkRoute {
             }
             a=b;
         }
-        double lastRadius=batches.isEmpty()?currentRadius:radiusAt(batches.size()-1);
-        return lastRadius>0 && Math.max(0,a.distance(target)-lastRadius)<best ? batches.size() : at;
+        double lastRadius=path.isEmpty()?currentRadius:radiusAt(path.size()-1);
+        return lastRadius>0 && Math.max(0,a.distance(target)-lastRadius)<best ? path.size() : at;
     }
     double remainingSeconds(Point from,int first,Set<BlockPos> pending,double climb){
         double seconds=0;int counted=0;

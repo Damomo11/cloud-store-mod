@@ -60,6 +60,13 @@ public final class GhastFlightClearanceTest {
             obstacles=List.of();loaded=false;queries=0;
             check(!(boolean)entry.invoke(flight,mount,exit)&&queries==0,"entry sweep entered an unloaded chunk");
             checkRoute.invoke(flight,mount);check(!wide.getBoolean(flight)&&!flight.pathLoaded()&&queries==0,"unloaded space was accepted as fast clearance");
+            loaded=true;obstacles=List.of();set(client.player,LocalPlayer.class,"vehicle",mount);
+            var forward=new net.minecraft.world.entity.player.Input(true,false,false,false,false,false,false);
+            set(flight,GhastFlight.class,"lastCommand",forward);flight.route(List.of(end,end.add(0,0,10)));
+            var advance=GhastFlight.class.getDeclaredMethod("nextWaypoint");advance.setAccessible(true);
+            var command=GhastFlight.class.getDeclaredField("lastCommand");command.setAccessible(true);
+            check((boolean)advance.invoke(flight) && command.get(flight)==forward && flight.goal().equals(end.add(0,0,10)),
+                "switching an intermediate waypoint released the riding input");
         }finally{set(null,Minecraft.class,"instance",previous);}
         System.out.println("Passed production fast-route clearance: wide sweep, retained two-block corridor, standing rider headroom and unloaded chunks");
     }
