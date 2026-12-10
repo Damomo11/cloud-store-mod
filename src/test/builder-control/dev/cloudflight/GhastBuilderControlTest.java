@@ -68,6 +68,7 @@ public final class GhastBuilderControlTest {
     static GhastBuilder run(Map<BlockPos,BlockState> wanted,boolean retry,State phase)throws Exception{
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);var run=constructor.newInstance();
         var plan=(GhastProjectionPlan)memory.allocateInstance(GhastProjectionPlan.class);set(plan,"world",client.level);set(plan,"done",true);set(plan,"others",List.of());set(plan,"tallByLayer",new HashMap<>());set(plan,"targets",new TreeMap<Integer,Map<BlockPos,BlockState>>());set(plan,"obstructed",new HashSet<>());
+        set(plan,"costs",new IdentityHashMap<>());
         set(plan,"buildItems",new LinkedHashSet<>(wanted.values().stream().map(s->s.getBlock().asItem()).toList()));
         var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
         set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));

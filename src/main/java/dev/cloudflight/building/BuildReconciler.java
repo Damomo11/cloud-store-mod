@@ -184,16 +184,6 @@ final class BuildReconciler {
     void choose() {
         if(session.mapArt()){session.transition("arm","准备地图画条带工位");return;}
         if(session.motion.continuous)session.flight.coast();session.prune();
-        for(var e:List.copyOf(session.cells.current.entrySet())){
-            var p=e.getKey();if(!MC.level.hasChunkAt(p))continue;
-            var actual=MC.level.getBlockState(p);
-            if(session.plan.matchesAt(p,e.getValue(),actual))continue;
-            if(session.plan.generatedOnly(e.getValue())){
-                session.deferUnchanged(p,"等待主方块或现场条件生成该位置");continue;
-            }
-            if(GhastBlockInteraction.difference(e.getValue(),actual)==GhastBlockInteraction.Kind.CONTEXT)
-                session.deferUnchanged(p,"需方块实体数据、邻接条件或人工设置 · "+GhastBlockInteraction.outstanding(e.getValue(),actual));
-        }
         if(session.hasSelectedBatch() && session.stock.layerMaterialsChecked){
             var have=GhastInventory.counts(false);
             session.stock.checkBatchStock(have);
@@ -248,10 +238,16 @@ final class BuildReconciler {
                 session.advanceLayer(next.get().getKey());
             }
         }
-        for(var e:List.copyOf(session.cells.current.entrySet())){
-            if(!MC.level.hasChunkAt(e.getKey()))continue;
-            if(session.retryingLayer && !session.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))
-                    && !session.placeable(e.getKey(),e.getValue()))session.deferPlacement(e.getKey(),"上层完成后仍不满足支撑或放置条件");
+        for(var entry:List.copyOf(session.cells.current.entrySet())){
+            var pos=entry.getKey();var wanted=entry.getValue();
+            if(!MC.level.hasChunkAt(pos) || session.freshIntent(pos))continue;
+            var actual=MC.level.getBlockState(pos);
+            if(session.plan.matchesAt(pos,wanted,actual))continue;
+            var manual=session.plan.manualPlacementReason(wanted,actual);
+            if(manual!=null)session.deferUnchanged(pos,manual);
+            else if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.CONTEXT)
+                session.deferUnchanged(pos,"需方块实体数据、邻接条件或人工设置 · "+GhastBlockInteraction.outstanding(wanted,actual));
+            else if(session.retryingLayer && !session.placeable(pos,wanted))session.deferPlacement(pos,"上层完成后仍不满足支撑或放置条件");
         }
         if(session.cells.current.isEmpty()){session.transition("choose","本批无法放置位置已记录，继续向上");return;}
         if(session.stock.awaitingConfirmation()){session.printer.pause();session.flight.coast();session.transition("confirm","本层已放置，等待服务端确认");return;}

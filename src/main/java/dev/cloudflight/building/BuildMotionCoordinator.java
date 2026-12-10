@@ -174,7 +174,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         entryUnloaded=false;
         return GhastRepairRoute.layerEntry(from,height,toward,session.plan.enclosingBox(),failedEntryColumns,(start,end)->{
             boolean clear=session.flight.clearPath(ghast,start,end);
-            if(!clear && session.flight.pathLoaded() && start.equals(from) && end.y==from.y)clear=session.flight.clearEntry(ghast,end);
+            if(!clear && session.flight.pathLoaded() && start.equals(from) && end.y>=from.y)clear=session.flight.clearEntry(ghast,end);
             if(!session.flight.pathLoaded())entryUnloaded=true;return clear;
         });
     }
@@ -446,6 +446,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             }
         }
         if(session.cells.current.isEmpty() && !held.isEmpty()){
+            if(session.retryingLayer){blockedStarts.keySet().removeAll(held.keySet());return;}
             held.forEach(session.cells::keepOnLayer);
             throw new IllegalStateException(blockedDepartureReason());
         }

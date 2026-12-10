@@ -138,9 +138,9 @@ public final class BuildSimEngine {
                 toggles++;echo(clicked,state.cycle(BlockStateProperties.OPEN));
             }});return InteractionResult.SUCCESS;
         }
-        if(actual.getBlock() instanceof CandleBlock && held.is(Items.FIRE_CHARGE)){
+        if(actual.getBlock() instanceof AbstractCandleBlock && held.is(Items.FIRE_CHARGE)){
             send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock()) && stillCarried(held)){
-                candles++;held.shrink(1);echo(clicked,state.setValue(CandleBlock.LIT,true));
+                candles++;held.shrink(1);echo(clicked,state.setValue(AbstractCandleBlock.LIT,true));
             }});return InteractionResult.SUCCESS;
         }
         if(!(held.getItem() instanceof BlockItem block))return InteractionResult.PASS;

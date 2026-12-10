@@ -4,7 +4,9 @@ import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
@@ -19,6 +21,7 @@ final class SimSupplyRegressionTest {
         blueprint.put(pos,state);blocks.put(pos.below(),Blocks.STONE.defaultBlockState());
     }
     static void run(int limit)throws Throwable{
+        compositePlacements(limit);
         var variants=new BuildSimEngine("first_click_forms",1,limit);
         target(ORIGIN,Blocks.DEAD_BRAIN_CORAL_WALL_FAN.defaultBlockState().setValue(BaseCoralWallFanBlock.FACING,Direction.WEST).setValue(BlockStateProperties.WATERLOGGED,false));
         blocks.put(ORIGIN.east(),Blocks.STONE.defaultBlockState());
@@ -62,6 +65,22 @@ final class SimSupplyRegressionTest {
         var composter=new BuildSimEngine("composter_level",1,limit);target(ORIGIN,Blocks.COMPOSTER.defaultBlockState().setValue(ComposterBlock.LEVEL,3));
         composter.execute(Set.of(ORIGIN));check(composter.delivered==1 && "没有安全的状态交互".equals(composter.journal.lastDeferred.get("reason")),"composter triggered extra supply or bypassed safe deferral: "+composter.journal.lastDeferred);
         inventoryMerge();
+    }
+    private static void compositePlacements(int limit)throws Throwable{
+        var sim=new BuildSimEngine("composite_placements",1,limit);
+        var pot=ORIGIN.east(2);var cake=ORIGIN.east(4);
+        var lit=BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:light_blue_candle_cake")).defaultBlockState().setValue(BlockStateProperties.LIT,true);
+        target(pot,Blocks.POTTED_DANDELION.defaultBlockState());
+        target(cake,lit);
+        target(ORIGIN,Blocks.STONE.defaultBlockState());blueprint.put(ORIGIN.above(),Blocks.STONE.defaultBlockState());
+        sim.add(Items.STONE,2);
+        sim.execute(Set.of(pot,cake));
+        check(sim.orders.isEmpty() && sim.attempts==2 && "CELL_DEFER".equals(sim.journal.lastDeferred.get("faultLevel"))
+            && sim.run.cells.deferred.entries().stream().allMatch(entry->entry.reason().contains("人工放置")),
+            "composite targets caused a pickup or lost their manual placement reason: "+sim.run.cells.deferred.entries());
+        var ignition=new BuildSimEngine("existing_candle_cake",1,limit);
+        target(cake,lit);blocks.put(cake,lit.setValue(BlockStateProperties.LIT,false));
+        ignition.execute();check(ignition.candles==1 && ignition.delivered==1,"existing candle cake needs only ignition");
     }
     private static void inventoryMerge()throws Exception{
         var sim=new BuildSimEngine("inventory_merge",1,0);var inventory=rider.getInventory();

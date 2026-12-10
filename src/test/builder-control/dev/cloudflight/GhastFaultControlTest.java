@@ -108,6 +108,10 @@ final class GhastFaultControlTest {
         var receipt=(GhastSupply)memory.allocateInstance(GhastSupply.class);set(receipt,"stage","check");set(receipt,"ready",true);set(run,"supply",receipt);
         call(run,"supply");check(state(run)==State.CHOOSE && current(run).isEmpty() && (long)get(run,"confirmed")==1 && ledger(run).excluded(other)
             && get(run,"supply")==null && events("supply_targets_reviewed",LOCAL_RECOVER)>0,"empty refill did not prune confirmed vs obstructed work");blocks.clear();
+        var pot=run(Map.of(cell,Blocks.POTTED_DANDELION.defaultBlockState()),true,State.CHOOSE);
+        call(pot,"transition","back","fixture");call(pot,"transition","supply","fixture");
+        check((boolean)call(pot,"reviewSupplyTargets",Map.of()) && state(pot)==State.CHOOSE && current(pot).isEmpty()
+            && ledger(pot).failed(cell) && ledger(pot).entries().getFirst().reason().contains("人工放置"),"composite ingredients are not a placeable item at the supply anchor");
     }
     static void chunkWait()throws Exception{
         var run=run(Map.of(cell,stone),false,State.FLY);set(run,"repairTarget",cell);set(run,"age",500);

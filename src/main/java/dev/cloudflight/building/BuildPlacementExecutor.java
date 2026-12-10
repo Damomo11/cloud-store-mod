@@ -58,7 +58,9 @@ final class BuildPlacementExecutor {
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
-            if(kind==GhastBlockInteraction.Kind.CONTEXT || run.plan.generatedOnly(wanted)){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
+            var manual=run.plan.manualPlacementReason(wanted,actual);
+            if(manual!=null){run.deferUnchanged(pos,manual);continue;}
+            if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;
             if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){run.deferUnchanged(pos,"连续8次交互未取得进展");continue;}
             boolean adjust=kind==GhastBlockInteraction.Kind.USE || kind==GhastBlockInteraction.Kind.FLUID;

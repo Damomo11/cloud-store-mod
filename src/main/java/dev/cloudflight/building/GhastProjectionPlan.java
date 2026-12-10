@@ -11,6 +11,7 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.level.Level;
@@ -202,7 +203,7 @@ public final class GhastProjectionPlan {
         targetCells++;
         sourceChunks.computeIfAbsent(chunkKey(p.getX()>>4,p.getZ()>>4),k->new ArrayList<>()).add(p.immutable());
         if (others.stream().anyMatch(b -> b.contains(p)) || !world.hasChunkAt(p)) { unknown++; return; }
-        var materials=costs.computeIfAbsent(wanted,s -> MaterialCache.getInstance().getItems(s));
+        var materials=placementCosts(wanted);
         for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
         if(blockTop(world,p,actual)>1 || blockTop(projected,p,wanted)>1)
@@ -232,13 +233,13 @@ public final class GhastProjectionPlan {
             known=true;
             countMaterial(p,material,topUp?1L:material.getCount());
         }
-        if(!known && !generatedOnly(wanted))unknownCost++;
+        if(!known && manualPlacementReason(wanted,actual)==null)unknownCost++;
     }
 
     private void addTarget(BlockPos p) {
         targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
         var wanted=projected.getBlockState(p);var actual=world.getBlockState(p);
-        GhastBuildTools.consumables(wanted,actual,(item,n)->{
+        if(manualPlacementReason(wanted,actual)==null)GhastBuildTools.consumables(wanted,actual,(item,n)->{
             buildItems.add(item);
             long included=actual.is(wanted.getBlock())?0:costs.getOrDefault(wanted,List.of()).stream().filter(stack->stack.is(item)).mapToLong(ItemStack::getCount).sum();
             if(n>included)countMaterial(p,new ItemStack(item),n-included);
@@ -363,10 +364,20 @@ public final class GhastProjectionPlan {
         return needed;
     }
     public long unknown() { return unknown; }
-    boolean generatedOnly(BlockState wanted){
-        if(wanted.getBlock().asItem()!=net.minecraft.world.item.Items.AIR)return false;
-        var materials=costs.get(wanted);
-        return materials!=null && materials.stream().noneMatch(stack->!stack.isEmpty());
+    List<ItemStack> placementCosts(BlockState wanted){
+        return costs.computeIfAbsent(wanted,state->{
+            var cache=MaterialCache.getInstance();var parts=cache.getItems(state);
+            boolean composite=state.getBlock() instanceof CandleCakeBlock || state.getBlock() instanceof FlowerPotBlock && !state.is(Blocks.FLOWER_POT);
+            java.util.function.Predicate<ItemStack> places=stack->!stack.isEmpty() && stack.getItem() instanceof BlockItem block
+                && (!composite || block.getBlock()==state.getBlock());
+            if(parts.stream().anyMatch(places))return parts;
+            var primary=cache.getRequiredBuildItemForState(state);
+            return places.test(primary)?List.of(primary):List.of();
+        });
+    }
+    String manualPlacementReason(BlockState wanted,BlockState actual){
+        return placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
+            ?"需组合方块、生成条件或人工放置":null;
     }
     public long unknownCost() { return unknownCost; }
     public long unsupportedSource() { return unsupportedSource; }

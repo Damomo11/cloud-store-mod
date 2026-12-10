@@ -63,7 +63,7 @@ final class BuildSupplyCoordinator {
         return true;
     }
     void checkBatchStock(Map<Item,Long> have){
-        session.cells.missingSince.keySet().removeIf(p->!session.cells.current.containsKey(p) || hasWorkMaterial(Map.entry(p,session.cells.current.get(p)),have));
+        session.cells.missingSince.keySet().removeIf(pos->!session.cells.current.containsKey(pos) || inspectWork(Map.entry(pos,session.cells.current.get(pos)),have)!=GhastBuilder.Work.NEEDS_MATERIAL);
         Map<Item,Long> reserved=null;
         for(var p:List.copyOf(session.cells.batchShortages)){
             var state=session.cells.nextBatch.get(p);
@@ -212,8 +212,10 @@ final class BuildSupplyCoordinator {
     }
     boolean reviewSupplyTargets(Map<Item,Long> have){
         session.prune();
-        for(var entry:List.copyOf(session.cells.current.entrySet()))if(!session.freshIntent(entry.getKey()) && inspectWork(entry,have)==GhastBuilder.Work.BLOCKED)
-            session.deferPlacement(entry.getKey(),"补料前现场复核：当前不满足放置条件");
+        for(var entry:List.copyOf(session.cells.current.entrySet()))if(!session.freshIntent(entry.getKey()) && inspectWork(entry,have)==GhastBuilder.Work.BLOCKED){
+            var pos=entry.getKey();var manual=session.plan.manualPlacementReason(entry.getValue(),MC.level.getBlockState(pos));
+            if(manual!=null)session.deferUnchanged(pos,manual);else session.deferPlacement(pos,"补料前现场复核：当前不满足放置条件");
+        }
         boolean funded=hasLayerMaterial(have);
         if(!funded && hasPlaceableTarget() && !awaitingConfirmation())return false;
         String next=awaitingConfirmation()?"confirm":funded?"arm":"choose";
@@ -293,9 +295,10 @@ final class BuildSupplyCoordinator {
     void accumulate(BlockPos p,BlockState state,Map<Item,Long> loose,Map<Item,Long> result,Map<Item,Long> auxiliary){
         if(GhastPlacement.secondary(state))return;
         var actual=MC.level.getBlockState(p);
+        if(session.plan.manualPlacementReason(state,actual)!=null)return;
         var adjustment=GhastBuildTools.adjustmentItem(state,actual);
         if(adjustment==null && GhastBlockInteraction.difference(state,actual)==GhastBlockInteraction.Kind.USE)return;
-        var costs=GhastWorkMaterials.remaining(MaterialCache.getInstance().getItems(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));
+        var costs=GhastWorkMaterials.remaining(session.plan.placementCosts(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));
         if(adjustment!=null && adjustment!=Items.AIR && !(adjustment==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL)))
             costs.merge(adjustment,1L,Math::max);
         GhastBuildTools.consumables(state,actual,(item,n)->{
