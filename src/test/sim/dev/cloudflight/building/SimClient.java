@@ -16,6 +16,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
@@ -27,6 +28,9 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.chunk.LightChunk;
+import net.minecraft.world.level.chunk.LightChunkGetter;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.*;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -52,6 +56,7 @@ public final class SimClient {
     static int inputPackets,collisions;
     static float health;
     private static WorldBorder border;
+    private static LevelLightEngine daylight;
     private static RegistryAccess registries;
     private static sun.misc.Unsafe memory;
     private static MethodHandle ridden;
@@ -88,6 +93,8 @@ public final class SimClient {
         public static boolean hasChunkAt(BlockPos pos){return hasChunk(pos.getX()>>4,pos.getZ()>>4);}
         public static int getMinY(){return -64;}
         public static int getHeight(){return 384;}
+        public static LevelLightEngine getLightEngine(){return daylight;}
+        public static long getGameTime(){return time;}
         public static WorldBorder getWorldBorder(){return border;}
         public static List<VoxelShape> getEntityCollisions(Entity entity,AABB area){return List.of();}
         public static List<Entity> getEntities(Entity entity,AABB area,Predicate<?> filter){return List.of();}
@@ -98,6 +105,10 @@ public final class SimClient {
     public static final class Source {
         public static BlockState getBlockState(BlockPos pos){return blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
+        public static int getMinY(){return mc.level.getMinY();}
+        public static int getHeight(){return mc.level.getHeight();}
+        public static LevelLightEngine getLightEngine(){return mc.level.getLightEngine();}
+        public static int getRawBrightness(BlockPos pos,int skyDarken){return mc.level.getRawBrightness(pos,skyDarken);}
     }
     public static final class Selection {
         public static boolean isEnabled(){return true;}
@@ -179,8 +190,15 @@ public final class SimClient {
         var unsafe=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafe.setAccessible(true);memory=(sun.misc.Unsafe)unsafe.get(null);
         mc=device(Minecraft.class,Client.class);field(Minecraft.class,"instance").set(null,mc);set(mc,"gameThread",Thread.currentThread());
         mc.level=device(ClientLevel.class,World.class);border=new WorldBorder();
+        daylight=new LevelLightEngine(new LightChunkGetter(){
+            public BlockGetter getLevel(){return mc.level;}
+            public LightChunk getChunkForLighting(int chunkX,int chunkZ){return null;}
+        },false,true);
         projection=device(WorldSchematic.class,Source.class);placement=device(SchematicPlacement.class,Selection.class);manager=device(SchematicPlacementManager.class,Placements.class);
+        set(projection,"mc",mc);
+        for(var level:List.of(mc.level,projection))set(level,"random",RandomSource.create(0L));
         mc.player=rider=device(LocalPlayer.class,Passenger.class);ghast=device(HappyGhast.class,Mount.class);
+        set(rider,"abilities",new Abilities());
         ghast.setId(1);rider.setId(2);
         rider.input=new ClientInput();set(rider,"eyeHeight",1.62f);set(rider,"level",mc.level);set(ghast,"level",mc.level);
         var gui=allocate(net.minecraft.client.gui.Gui.class);set(mc,"gui",gui);Object hud=gui;
@@ -201,6 +219,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        for(var level:List.of(mc.level,projection))level.getRandom().setSeed(0L);
         readingServer=false;serverInput=Input.EMPTY;serverYaw=serverPitch=sentYaw=sentPitch=0;
         var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;

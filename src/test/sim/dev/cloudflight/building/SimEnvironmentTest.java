@@ -8,10 +8,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.nbt.*;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import static dev.cloudflight.building.BuildSimEngine.check;
@@ -21,12 +25,45 @@ final class SimEnvironmentTest {
     static void run()throws Throwable{
         check(Items.OAK_SIGN.getDefaultInstance().getMaxStackSize()==16
             && Items.WATER_BUCKET.getDefaultInstance().getMaxStackSize()==1,"vanilla item components missing");
+        checkVanillaPlacement();
         checkImportedTargets();
         checkServerReach();
         checkStairStand();
         checkRidingLatency(0);
         checkRidingLatency(5);
-        System.out.println("Environment: vanilla tags/components, strict schematic, packet reach and riding latency PASS");
+        System.out.println("Environment: vanilla tags/components and placement, strict schematic, packet reach and riding latency PASS");
+    }
+
+    private static void checkVanillaPlacement()throws Exception{
+        var sim=new BuildSimEngine("environment",1,100);
+        var soil=new BlockPos(0,63,0);var box=soil.east();var kelpFloor=soil.west();var coralFloor=soil.south();
+        for(var terrain:List.of(blueprint,blocks)){
+            terrain.put(soil,Blocks.FARMLAND.defaultBlockState());terrain.put(box,Blocks.SHULKER_BOX.defaultBlockState());
+            terrain.put(kelpFloor,Blocks.STONE.defaultBlockState());terrain.put(kelpFloor.above(),Blocks.WATER.defaultBlockState());
+            terrain.put(coralFloor,Blocks.STONE.defaultBlockState());
+        }
+        sim.start();
+        for(var level:List.of(projection,mc.level)){
+            check(Block.isShapeFullBlock(level.getBlockState(box).getShape(level,box)),"closed shulker box shape");
+            check(level.getMinY()==-64 && level.getHeight()==384,"simulated build height");
+            check(level.getLightEngine().getRawBrightness(soil,4)==11 && level.getRawBrightness(soil,4)==11,"open-sky brightness");
+            var wheat=Blocks.WHEAT.defaultBlockState();
+            check(wheat.canSurvive(level,soil.above()) && !wheat.canSurvive(level,box.above()),"wheat requires farmland");
+        }
+        time=7;check(projection.getGameTime()==time,"schematic clock is not using the simulated client level");
+        long worldDraw=mc.level.getRandom().nextLong(),projectionDraw=projection.getRandom().nextLong();
+        check(placeOn(sim,soil,Items.WHEAT_SEEDS).is(Blocks.WHEAT),"wheat placement on lit farmland");
+        var lectern=placeOn(sim,box,Items.LECTERN);
+        check(!rider.getAbilities().instabuild && lectern.is(Blocks.LECTERN) && !lectern.getValue(LecternBlock.HAS_BOOK),"survival lectern placement");
+        check(placeOn(sim,kelpFloor,Items.KELP).is(Blocks.KELP),"kelp head placement in water");
+        check(placeOn(sim,coralFloor,Items.TUBE_CORAL_BLOCK).is(Blocks.TUBE_CORAL_BLOCK),"dry coral placement");
+        reset(ghast.position());
+        check(projection.getRandom().nextLong()==projectionDraw && mc.level.getRandom().nextLong()==worldDraw,"reset did not reproduce independent world random streams");
+    }
+
+    private static BlockState placeOn(BuildSimEngine sim,BlockPos support,Item item){
+        var inventory=rider.getInventory();inventory.setItem(inventory.getSelectedSlot(),new ItemStack(item));
+        clickTop(sim,support);sim.drain();return sim.serverState(support.above());
     }
 
     private static void checkImportedTargets()throws Throwable{
