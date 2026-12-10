@@ -18,6 +18,8 @@
     "NativePrinterSupportMixin",
     "NativePrinterTrapdoorMixin",
     "NativePrinterMaterialMixin",
+    "NativePrinterInteractionMixin",
+    "NativePrinterBlockItemAccessor",
     "NativePrinterAirShiftMixin",
     "ReconnectTargetMixin",
     "BackgroundWindowMixin",

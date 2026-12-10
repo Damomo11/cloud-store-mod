@@ -201,39 +201,28 @@ public final class GhastProjectionPlan {
         boolean topUp=wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
             && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE;
         if (actual.is(wanted.getBlock()) && !topUp) {
-            if (intrinsicDifference(wanted,actual)) { wrongState++; addTarget(p); }
+            wrongState++; addTarget(p);
             return;
         }
         missing++;
         addTarget(p);
-        if (wanted.getBlock() instanceof DoorBlock && wanted.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER) return;
-        if (wanted.getBlock() instanceof BedBlock && wanted.getValue(BedBlock.PART)==BedPart.HEAD) return;
+        if(GhastPlacement.secondary(wanted))return;
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
             countMaterial(p,material,topUp?1L:material.getCount());
         }
-        if (!known) unknownCost++;
-    }
-
-    private static boolean intrinsicDifference(BlockState a,BlockState b) {
-        for (var property:a.getProperties()) {
-            if (a.getValue(property).equals(b.getValue(property))) continue;
-            if (a.getBlock() instanceof StairBlock && property==StairBlock.SHAPE) continue;
-            if (a.getBlock() instanceof DoorBlock && property==DoorBlock.OPEN) continue;
-            if ((a.getBlock() instanceof CrossCollisionBlock || a.getBlock() instanceof WallBlock)
-                    && Set.of("north","south","east","west","up").contains(property.getName())) continue;
-            return true;
-        }
-        return false;
+        if(!known && !generatedOnly(wanted))unknownCost++;
     }
 
     private void addTarget(BlockPos p) {
         targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
-        if(GhastBuildTools.wantsIgnition(projected.getBlockState(p))){
-            var charge=net.minecraft.world.item.Items.FIRE_CHARGE;buildItems.add(charge);
-            layers.computeIfAbsent(p.getY(),ignored->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(new ItemStack(charge)),1L,Long::sum);
-        }
+        var wanted=projected.getBlockState(p);var actual=world.getBlockState(p);
+        GhastBuildTools.consumables(wanted,actual,(item,n)->{
+            buildItems.add(item);
+            long included=actual.is(wanted.getBlock())?0:costs.getOrDefault(wanted,List.of()).stream().filter(stack->stack.is(item)).mapToLong(ItemStack::getCount).sum();
+            if(n>included)countMaterial(p,new ItemStack(item),n-included);
+        });
         if(p.getY()<firstY) { firstY=p.getY(); firstTargets.clear(); }
         if(p.getY()==firstY) firstTargets.add(new LayerRoute.Point(p.getX()+.5,p.getZ()+.5));
     }
@@ -312,15 +301,14 @@ public final class GhastProjectionPlan {
     /** Missing-block support rules must not prevent the printer from removing a wrong block. */
     public static boolean requiresRepair(BlockState wanted,BlockState actual) {
         return !actual.isAir() && !actual.canBeReplaced() && !matches(wanted,actual)
-            && !(wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
-                && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE)
-            && !GhastBuildTools.ignitionRequired(wanted,actual) && !GhastBuildTools.toggleOnly(wanted,actual);
+            && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD;
     }
     public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
         // Beds and doors create their second half from the primary placement; it cannot consume another item.
-        boolean secondary=wanted.getBlock() instanceof DoorBlock && wanted.getValue(DoorBlock.HALF)==DoubleBlockHalf.UPPER
-            || wanted.getBlock() instanceof BedBlock && wanted.getValue(BedBlock.PART)==BedPart.HEAD;
-        return requiresRepair(wanted,world.getBlockState(pos)) || !secondary && hasSupport(world,pos,wanted);
+        boolean secondary=GhastPlacement.secondary(wanted);
+        var actual=world.getBlockState(pos);
+        if(secondary && actual.is(wanted.getBlock()))return false;
+        return requiresRepair(wanted,actual) || !secondary && hasSupport(world,pos,wanted);
     }
     public int highestPlaced(){return highestPlaced;}
     /** Layered handoff continues the highest already-built layer, or the first unbuilt layer above it. */
@@ -355,6 +343,11 @@ public final class GhastProjectionPlan {
         return needed;
     }
     public long unknown() { return unknown; }
+    boolean generatedOnly(BlockState wanted){
+        if(wanted.getBlock().asItem()!=net.minecraft.world.item.Items.AIR)return false;
+        var materials=costs.get(wanted);
+        return materials!=null && materials.stream().noneMatch(stack->!stack.isEmpty());
+    }
     public long unknownCost() { return unknownCost; }
     public long unsupportedSource() { return unsupportedSource; }
     public long totalTargets(){return targetCells;}
@@ -378,7 +371,7 @@ public final class GhastProjectionPlan {
     public static boolean matches(BlockState wanted,BlockState actual,boolean grassHasExpectedCover) {
         if(wanted.is(Blocks.DIRT) && actual.is(Blocks.GRASS_BLOCK))return true;
         if(grassHasExpectedCover && wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT))return true;
-        return wanted.is(actual.getBlock()) && !intrinsicDifference(wanted,actual);
+        return GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.MATCH;
     }
     /** Client-thread check: covered grass naturally decays beneath the planned floor. */
     public boolean matchesAt(BlockPos p,BlockState wanted,BlockState actual) {

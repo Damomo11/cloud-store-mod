@@ -119,6 +119,7 @@ public final class GhastBuilderControlTest {
         routeBatches();
         waypointSpeed();
         nearbyWorkSpeed();
+        coastRepair();
         clusteredRepair();
         emptyBagFlight();
         cornerSpeed();
@@ -301,6 +302,9 @@ public final class GhastBuilderControlTest {
             ((Set<BlockPos>)get(packets,"pendingEvidence")).add(p);call(packets,"deferPlacement",p,"await receipt");
             blocks.remove(p);GhastBuilder.blockEcho(p,Blocks.AIR.defaultBlockState());
             check(current(packets).containsKey(p)&&!ledger(packets).excluded(p),"authoritative rejection did not reopen current stop");
+            call(packets,"deferUnchanged",p,"连续8次交互未取得进展");
+            GhastBuilder.blockEcho(p,Blocks.AIR.defaultBlockState());
+            check(ledger(packets).excluded(p)&&!current(packets).containsKey(p),"late rejection reopened an exhausted location");
             blocks.put(p,stone);GhastBuilder.chunkSnapshot(0,0);call(packets,"prune");
             check(current(packets).isEmpty()&&(long)get(packets,"confirmed")==1,"loaded server chunk did not confirm");
             GhastBuilder.blockEcho(p,stone);call(packets,"prune");check((long)get(packets,"confirmed")==1,"duplicate confirmation");
@@ -658,8 +662,12 @@ public final class GhastBuilderControlTest {
                 var flight=(GhastFlight)get(run,"flight");flight.route(List.of(new Vec3(20,241.3,.5)));
                 call(run,"cruise",gear);
                 check(flight.speedLimit==(x==0?.34:0),"speed "+flight.speedLimit+" ignored the real remaining click distance at "+x);
-                ((Map<BlockPos,Integer>)get(run,"intentTick")).put(behind,0);call(run,"cruise",gear);
-                check(flight.speedLimit==.34,"an in-flight click braked twice for the same coordinate");
+                double before=flight.speedLimit;
+                ((Map<BlockPos,Integer>)get(run,"intentTick")).put(behind,0);
+                for(int t=1;t<12;t++){set(run,"ticks",t);call(run,"cruise",gear);
+                    check(flight.speedLimit==before,"an unacknowledged rear click pulsed the throttle at tick "+t);}
+                set(run,"ticks",12);call(run,"cruise",gear);
+                check(flight.speedLimit<=before,"an expired click escaped its deadline");
             }
         }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
     }
@@ -695,13 +703,33 @@ public final class GhastBuilderControlTest {
                     for(int t=1;t<=4;t++){set(run,"ticks",t);call(run,"cruise",gear);}
                     check(f.speedLimit<=initial,"delayed placement confirmation increased the rear backlog speed");
                     for(var p:List.copyOf(current(run).keySet()))if(!p.equals(far))acknowledged(run,p);
-                    set(run,"ticks",5);call(run,"cruise",gear);check(f.speedLimit==.34,"cleared local work did not release cruise speed");
+                    double prior=f.speedLimit;
+                    for(int t=5;t<=20;t++){
+                        set(run,"ticks",t);call(run,"cruise",gear);
+                        check(f.speedLimit>=prior && f.speedLimit-prior<=.0250001,"cleared work caused a throttle jump");
+                        prior=f.speedLimit;
+                    }
+                    check(f.speedLimit==.34,"cleared local work did not recover normal cruise speed");
                 }
             }
             check(speeds[0]==.34 && speeds[1]==.34 && speeds[2]>speeds[3] && speeds[3]<.34,"directional speed budgets "+Arrays.toString(speeds));
             System.out.println("LOCAL_PLACEMENT_PACE_OK empty/sparse/front/rear "+Arrays.toString(speeds)+" cleared=0.34");
         }finally{set(mount,"deltaMovement",Vec3.ZERO);blocks.clear();stock(Items.STONE);}
     }
+    @SuppressWarnings("unchecked")
+    static void coastRepair()throws Exception{
+        blocks.clear();stock(Items.STONE);move(new Vec3(0,241.3,.5));
+        var p=new BlockPos(2,240,0);var far=new BlockPos(22,240,0);var stone=Blocks.STONE.defaultBlockState();
+        var run=run(Map.of(p,stone,far,stone),false,State.CRUISE);set(run,"routeRound",0);call(run,"windowDemand");
+        var f=(GhastFlight)get(run,"flight");f.route(List.of(new Vec3(20,241.3,.5)));
+        set(run,"stop",((List<?>)get(run,"route")).size());
+        ((Set<BlockPos>)get(run,"missed")).add(p);set(mount,"deltaMovement",new Vec3(.18,0,0));set(run,"ticks",170);
+        try{
+            check((boolean)call(run,"planMissed",false) && state(run)==State.PRINT && p.equals(get(run,"retryTarget"))
+                && (int)get(run,"lastProgress")==170,"an in-range ordinary repair waited for a complete stop or inherited a stale timeout");
+        }finally{set(mount,"deltaMovement",Vec3.ZERO);blocks.clear();}
+    }
+
     @SuppressWarnings("unchecked")
     static void clusteredRepair()throws Exception{
         blocks.clear();stock(Items.STONE);move(new Vec3(-6,241.3,.5));var cells=new LinkedHashMap<BlockPos,BlockState>();

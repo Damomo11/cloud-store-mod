@@ -166,7 +166,11 @@ public final class GhastFlight {
         var direction=line.scale(1/length);var offset=pos.subtract(from).multiply(1,0,1);
         // Counter sideways riding inertia without braking along a continuous printing pass.
         if(through)velocity=velocity.subtract(direction.scale(velocity.dot(direction)));
-        if(delta.lengthSqr()<.25)return delta.subtract(velocity.scale(10));
+        if(delta.lengthSqr()<.25){
+            var coastError=delta.subtract(velocity.scale(10));
+            if(!through && delta.dot(velocity)>0 && coastError.lengthSqr()<ARRIVAL_RADIUS*ARRIVAL_RADIUS)return Vec3.ZERO;
+            return coastError;
+        }
         double along=Math.clamp(offset.dot(direction),0,length);
         var across=pos.subtract(from.add(direction.scale(along))).multiply(1,0,1);
         // Faster tracking needs the wider swept clearance, including rider headroom.

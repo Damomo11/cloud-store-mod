@@ -1,0 +1,66 @@
+package dev.cloudflight.building;
+
+import dev.cloudflight.mixin.NativePrinterBlockItemAccessor;
+import java.util.*;
+import me.aleksilassila.litematica.printer.printer.action.Action;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.*;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.*;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.*;
+
+/** After an orientation rejection, ask the actual BlockItem what this support click would place. */
+public final class GhastNativePlacement {
+    private GhastNativePlacement(){}
+    public static Action select(LocalPlayer player,BlockPos pos,BlockState wanted,Action action){
+        var items=action.getRequiredItems(wanted.getBlock());
+        if(items==null || items.length!=1 || !(items[0] instanceof BlockItem item))return action;
+        var stack=player.getMainHandItem().is(item)?player.getMainHandItem():item.getDefaultInstance();
+        var level=player.level();
+        var sides=new ArrayList<Direction>();
+        var required=GhastPlacement.support(wanted);
+        for(var side:action.getSides().keySet()){
+            if(required!=null && side!=required)continue;
+            var support=pos.relative(side);
+            if(level.hasChunkAt(support) && !level.getBlockState(support).canBeReplaced()
+                    && !level.getBlockState(support).getShape(level,support).isEmpty())sides.add(side);
+        }
+        // Some servers support placement in empty space. Keep its bounded retry when there is no real face.
+        if(sides.isEmpty())return action;
+        var offsets=new EnumMap<Direction,Vec3>(action.getSides());
+        float yaw=player.getYRot(),pitch=player.getXRot();
+        try{
+            // First test the guide unchanged. Then try the four horizontal directions and vertical camera angles.
+            boolean rotation=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16);
+            int looks=rotation?28:12;
+            for(int pose=-1;pose<looks;pose++){
+                if(pose>=12)action.setLookRotation(pose-12);
+                else if(pose>=0){
+                    var facing=Direction.from2DDataValue(pose%4);
+                    action.setLookDirection(facing,pose<4?facing:pose<8?Direction.UP:Direction.DOWN);
+                }
+                var look=action.getPlayerLook();
+                player.setYRot(look==null?yaw:look.yaw());player.setXRot(look==null?pitch:look.pitch());
+                for(var side:sides){
+                    var facing=look==null?side.getOpposite():Direction.fromYRot(look.yaw());
+                    float turn=(facing.toYRot()+90f)%360f;
+                    var guideOffset=offsets.get(side).yRot(turn).scale(.5);
+                    for(var offset:List.of(guideOffset,Vec3.ZERO,new Vec3(0,.25,0),new Vec3(0,-.25,0))){
+                        if(side.getAxis().isVertical() && offset.y!=0)continue;
+                        var hitPos=Vec3.atCenterOf(pos).add(new Vec3(side.getStepX()*.5,side.getStepY()*.5,side.getStepZ()*.5)).add(offset);
+                        if(player.getEyePosition().distanceToSqr(hitPos)>player.blockInteractionRange()*player.blockInteractionRange())continue;
+                        var hit=new BlockHitResult(hitPos,side.getOpposite(),pos.relative(side),false);
+                        var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
+                        if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
+                        var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
+                        if(placed!=null && placed.is(wanted.getBlock()) && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)
+                            return action.setSides(side,offset.yRot(-turn).scale(2)).setRequiresSupport();
+                    }
+                }
+            }
+            return null;
+        }finally{player.setYRot(yaw);player.setXRot(pitch);}
+    }
+}

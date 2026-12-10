@@ -2,6 +2,9 @@ package dev.cloudflight.building;
 
 import net.minecraft.core.Direction;
 import net.minecraft.core.BlockPos;
+import java.util.EnumMap;
+import java.util.Map;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -10,6 +13,24 @@ import net.minecraft.world.level.block.state.properties.*;
 /** Native support clicks and camera alignment are separate placement requirements. */
 public final class GhastPlacement {
     private GhastPlacement(){}
+    /** Doors, tall plants and beds create their other cell in the same placement. */
+    public static boolean secondary(BlockState state){
+        return state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF)==DoubleBlockHalf.UPPER
+            || state.hasProperty(BedBlock.PART) && state.getValue(BedBlock.PART)==BedPart.HEAD;
+    }
+    /** Vanilla chooses a door hinge from neighboring occupancy and the clicked half of the block. */
+    public static Map<Direction,Vec3> doorSides(BlockState wanted){
+        var facing=wanted.getValue(DoorBlock.FACING);
+        var hinge=wanted.getValue(DoorBlock.HINGE)==DoorHingeSide.RIGHT?facing.getClockWise():facing.getCounterClockWise();
+        // EMT rotates its local modifier with this yaw and halves it when sending the support click.
+        float rotation=(facing.toYRot()+90f)%360f;
+        var offset=new Vec3(hinge.getStepX()*.5,0,hinge.getStepZ()*.5).yRot(-rotation);
+        var sides=new EnumMap<Direction,Vec3>(Direction.class);
+        sides.put(Direction.DOWN,offset);sides.put(facing,offset);sides.put(facing.getOpposite(),offset);
+        sides.put(hinge,Vec3.ZERO);
+        return sides;
+    }
     /** Direction from the target cell to its required supporting block. */
     public static Direction support(BlockState state){
         var block=state.getBlock();

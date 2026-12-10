@@ -10,18 +10,14 @@ import me.aleksilassila.litematica.printer.printer.ActionManager;
 import net.minecraft.core.*;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.SlabType;
 
 /** One coordinator owns the existing range printer and restores its prior settings. */
 public final class GhastPrinter {
     public static boolean requiresLook(BlockState state) {
-        return state.getBlock() instanceof ChestBlock || state.getBlock() instanceof BedBlock;
+        return state.getBlock() instanceof ChestBlock || state.hasProperty(BedBlock.PART) || state.getBlock() instanceof DoorBlock;
     }
     public static boolean protocolRejected(BlockState wanted,BlockState actual) {
-        return actual.is(wanted.getBlock()) && !GhastProjectionPlan.matches(wanted,actual)
-            && !(wanted.getBlock() instanceof AbstractCandleBlock) && !GhastBuildTools.toggleOnly(wanted,actual)
-            && !(wanted.getBlock() instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE
-                && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE);
+        return actual.is(wanted.getBlock()) && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD;
     }
     private final Map<ConfigBoolean,Boolean> booleans=new LinkedHashMap<>();
     private final Map<ConfigOptionList,fi.dy.masa.malilib.config.IConfigOptionListEntry> options=new LinkedHashMap<>();

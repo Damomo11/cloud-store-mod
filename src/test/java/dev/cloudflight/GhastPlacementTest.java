@@ -53,12 +53,15 @@ public final class GhastPlacementTest {
         }
         var loaded=writer.visitMethod(Opcodes.ACC_PUBLIC,"hasChunkAt","(Lnet/minecraft/core/BlockPos;)Z",null,null);
         loaded.visitCode();loaded.visitVarInsn(Opcodes.ALOAD,1);loaded.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","loadedAt","(Lnet/minecraft/core/BlockPos;)Z",false);loaded.visitInsn(Opcodes.IRETURN);loaded.visitMaxs(1,2);loaded.visitEnd();
+        var clear=writer.visitMethod(Opcodes.ACC_PUBLIC,"isUnobstructed","(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Z",null,null);
+        clear.visitCode();clear.visitInsn(Opcodes.ICONST_1);clear.visitInsn(Opcodes.IRETURN);clear.visitMaxs(1,4);clear.visitEnd();
         writer.visitEnd();return (ClientLevel)memory().allocateInstance(MethodHandles.lookup().defineClass(writer.toByteArray()));
     }
     private static final class Placement extends BlockPlaceContext {
-        Placement(ClientLevel world,LocalPlayer player,Direction support){
+        Placement(ClientLevel world,LocalPlayer player,Direction support){this(world,player,support,Vec3.ZERO);}
+        Placement(ClientLevel world,LocalPlayer player,Direction support,Vec3 offset){
             super(world,player,InteractionHand.MAIN_HAND,ItemStack.EMPTY,new BlockHitResult(
-                Vec3.atCenterOf(target).add(support.getStepX()*.5,support.getStepY()*.5,support.getStepZ()*.5),
+                Vec3.atCenterOf(target).add(support.getStepX()*.5,support.getStepY()*.5,support.getStepZ()*.5).add(offset),
                 support.getOpposite(),target.relative(support),false));
         }
     }
@@ -69,9 +72,85 @@ public final class GhastPlacementTest {
         var block=wanted.getBlock();String guide=block instanceof LadderBlock?"LadderGuide":block instanceof WallTorchBlock?"TorchGuide"
             :block instanceof AmethystClusterBlock?"AmethystGuide":block instanceof LanternBlock?"LanternGuide"
             :block instanceof WallBannerBlock?"BannerGuide":block instanceof WallSkullBlock?"SkullGuide"
-            :block instanceof WallSignBlock?"SignGuide":block instanceof TripWireHookBlock?"TripWireHookGuide":null;
+            :block instanceof DoorBlock?"DoorGuide":block instanceof WallSignBlock?"SignGuide":block instanceof TripWireHookBlock?"TripWireHookGuide":null;
         var type=guide==null?DefaultGuide.class:Class.forName("me.aleksilassila.litematica.printer.guide.guides."+guide).asSubclass(Guide.class);
         return type.getConstructor(SchematicBlockContext.class).newInstance(ctx).buildAction(BlockMatchResult.MISSING).action();
+    }
+    private static void nativePreview(ClientLevel world,LocalPlayer player)throws Exception{
+        var mc=(net.minecraft.client.Minecraft)memory().allocateInstance(net.minecraft.client.Minecraft.class);
+        field(mc,net.minecraft.client.Minecraft.class,"gameDirectory",new java.io.File(System.getProperty("user.dir")));
+        field(null,net.minecraft.client.Minecraft.class,"instance",mc);mc.level=world;mc.player=player;
+        var equipment=new net.minecraft.world.entity.EntityEquipment();
+        field(player,net.minecraft.world.entity.LivingEntity.class,"equipment",equipment);
+        field(player,net.minecraft.world.entity.player.Player.class,"inventory",new net.minecraft.world.entity.player.Inventory(player,equipment));
+        field(player,net.minecraft.world.entity.Entity.class,"position",Vec3.atCenterOf(target).add(0,2,0));
+        field(player,net.minecraft.world.entity.Entity.class,"level",world);
+        field(player,net.minecraft.world.entity.LivingEntity.class,"attributes",new net.minecraft.world.entity.ai.attributes.AttributeMap(net.minecraft.world.entity.player.Player.createAttributes().build()));
+        player.input=new net.minecraft.client.player.ClientInput();
+        player.setYRot(73);player.setXRot(13);
+        var logItem=Blocks.OAK_LOG.asItem().builtInRegistryHolder();
+        if(!logItem.areComponentsBound())logItem.bindComponents(net.minecraft.core.component.DataComponentMap.builder()
+            .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());
+        var wanted=Blocks.OAK_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS,Direction.Axis.X);
+        cells.clear();cells.put(target.below(),Blocks.STONE.defaultBlockState());cells.put(target.east(),Blocks.STONE.defaultBlockState());
+        var good=GhastNativePlacement.select(player,target,wanted,new Action().setSides(Direction.DOWN,Direction.EAST));
+        check(good!=null && good.getSides().keySet().equals(Set.of(Direction.EAST)) && good.requiresSupport(),"real BlockItem trial chose a face that places the wrong log axis");
+        check(GhastNativePlacement.select(player,target,wanted,new Action().setSides(Direction.DOWN))==null,"native preview repeated an impossible support click");
+        check(player.getYRot()==73 && player.getXRot()==13,"placement trials moved the live camera");
+        var aim=Class.forName("dev.cloudflight.building.GhastWaterlogging").getDeclaredMethod("aimAtTarget",LocalPlayer.class,BlockPos.class,BlockState.class,boolean.class);
+        aim.setAccessible(true);
+        for(boolean fill:new boolean[]{false,true}){
+            var slab=Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED,!fill);
+            cells.clear();cells.put(target,slab);
+            check((boolean)aim.invoke(null,player,target,slab,fill),"a real bucket ray failed to reach the slab");
+            cells.put(target.above(),Blocks.STONE.defaultBlockState());
+            check(!(boolean)aim.invoke(null,player,target,slab,fill),"a bucket would pour or drain through a solid obstruction");
+        }
+        var ctx=(SchematicBlockContext)memory().allocateInstance(SchematicBlockContext.class);
+        field(ctx,SchematicBlockContext.class,"level",world);field(ctx,SchematicBlockContext.class,"blockPos",target);
+        for(var block:List.of(Blocks.REDSTONE_LAMP,Blocks.REPEATER,Blocks.OAK_SLAB)){
+            var state=block.defaultBlockState();
+            var desired=block==Blocks.REPEATER?state.cycle(BlockStateProperties.DELAY):block==Blocks.OAK_SLAB?state.cycle(BlockStateProperties.WATERLOGGED):state.cycle(BlockStateProperties.LIT);
+            field(ctx,SchematicBlockContext.class,"currentState",state);field(ctx,SchematicBlockContext.class,"requiredState",desired);
+            var action=Guides.INSTANCE.buildAction(ctx);
+            check(block==Blocks.REPEATER?action.isPresent() && action.get() instanceof me.aleksilassila.litematica.printer.printer.action.ClickAction:action.isEmpty(),"transformed print guide scheduled an inappropriate interaction for "+block);
+        }
+    }
+    private static int doors(ClientLevel world,LocalPlayer player,boolean transformed)throws Exception{
+        var hingeMethod=DoorBlock.class.getDeclaredMethod("getHinge",BlockPlaceContext.class);hingeMethod.setAccessible(true);
+        int cases=0;
+        for(var block:BuiltInRegistries.BLOCK)if(block instanceof DoorBlock door)
+            for(var facing:Direction.Plane.HORIZONTAL)for(var hinge:DoorHingeSide.values()){
+                var wanted=door.defaultBlockState().setValue(DoorBlock.FACING,facing).setValue(DoorBlock.HINGE,hinge);
+                cells.clear();cells.put(target.below(),Blocks.STONE.defaultBlockState());
+                var action=transformed?action(world,wanted):null;
+                if(transformed){
+                    check(action!=null && action.requiresSupport() && Direction.fromYRot(action.getPlayerLook().yaw())==facing,"real door guide lost support/yaw "+wanted);
+                    check(action(world,wanted.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER))==null,"upper half started a second placement");
+                }
+                var sides=transformed?action.getSides():GhastPlacement.doorSides(wanted);
+                check(sides.size()==4 && sides.containsKey(Direction.DOWN),"missing valid hinge supports "+wanted);
+                for(var e:sides.entrySet()){
+                    var side=e.getKey();cells.clear();cells.put(target.below(),Blocks.STONE.defaultBlockState());
+                    cells.put(target.relative(side),Blocks.STONE.defaultBlockState());
+                    for(boolean balanced:new boolean[]{false,true}){
+                        if(balanced){cells.put(target.relative(facing.getClockWise()),Blocks.STONE.defaultBlockState());cells.put(target.relative(facing.getCounterClockWise()),Blocks.STONE.defaultBlockState());}
+                        player.setYRot(facing.toYRot());
+                        // ActionManager converts the guide's modifier to a half-sized world-space support-face offset.
+                        var offset=e.getValue().yRot((facing.toYRot()+90f)%360f).scale(.5);
+                        var ctx=new Placement(world,player,side,offset);
+                        check(ctx.getClickedPos().equals(target) && hingeMethod.invoke(door,ctx)==hinge,"vanilla rejected door hit "+wanted+" clicked="+side+" balanced="+balanced);
+                        cases++;
+                    }
+                }
+                if(transformed){
+                    cells.clear();cells.put(target.below(),Blocks.STONE.defaultBlockState());
+                    var wrongSide=hinge==DoorHingeSide.RIGHT?facing.getCounterClockWise():facing.getClockWise();
+                    cells.put(target.relative(wrongSide),Blocks.STONE.defaultBlockState());
+                    check(action(world,wanted)==null,"door guide ignored a neighbor forcing the opposite hinge");
+                }
+            }
+        cells.clear();return cases;
     }
     private static List<BlockState> orientations(Block block){
         var states=new ArrayList<BlockState>();var base=block.defaultBlockState();
@@ -105,8 +184,10 @@ public final class GhastPlacementTest {
             instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);previous=instance.get(null);instance.set(null,run);
             running=GhastBuilder.class.getDeclaredField("running");running.setAccessible(true);wasRunning=running.getBoolean(null);running.setBoolean(null,true);
         }
-        int cases=0;
+        int cases=0;var priorClient=net.minecraft.client.Minecraft.getInstance();
         try{
+            if(transformed)nativePreview(world,player);
+            System.out.println("VANILLA_DOOR_HINGES_OK "+doors(world,player,transformed));
             for(var block:BuiltInRegistries.BLOCK){
                 if(GhastPlacement.support(block.defaultBlockState())==null)continue;
                 for(var wanted:orientations(block))for(boolean crowded:new boolean[]{false,true})for(var facing:Direction.Plane.HORIZONTAL){
@@ -171,7 +252,7 @@ public final class GhastPlacementTest {
                 cells.clear();cells.put(target.relative(GhastPlacement.support(button)),Blocks.STONE.defaultBlockState());
                 check(action(world,button).getPlayerLook()!=null,"manual upstream printer behavior was changed outside auto-building");
             }
-        }finally{if(transformed){running.setBoolean(null,wasRunning);instance.set(null,previous);}}
+        }finally{if(transformed){running.setBoolean(null,wasRunning);instance.set(null,previous);field(null,net.minecraft.client.Minecraft.class,"instance",priorClient);}}
         System.out.println("Passed "+cases+" real vanilla attachment placements"+(transformed?" with transformed EMT guides":"")+": all installed variants/facings, crowded supports, arbitrary yaw, floor/ceiling alignment and repair guards");
     }
 }

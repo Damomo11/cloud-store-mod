@@ -1,6 +1,12 @@
 package dev.cloudflight;
 
 import dev.cloudflight.building.GhastProjectionPlan;
+import dev.cloudflight.building.GhastBlockInteraction;
+import dev.cloudflight.building.GhastBlockInteraction.Kind;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.item.Items;
 import dev.cloudflight.building.GhastPrinter;
 import dev.cloudflight.building.GhastBuildTools;
 import net.minecraft.SharedConstants;
@@ -19,6 +25,7 @@ import net.minecraft.core.Direction;
 public final class GhastBlockMatchTest {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        registryCoverage();
         var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
         for(var facing:Direction.Plane.HORIZONTAL)
             if(!GhastPrinter.requiresLook(bed.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING,facing)))
@@ -112,5 +119,78 @@ public final class GhastBlockMatchTest {
                 || GhastBuildTools.fenceGateRebuild(Blocks.STONE.defaultBlockState(),gate))
             throw new AssertionError("gate repair classified an unrelated block");
         System.out.println("Passed natural ground, strict material/facing/slab matching and native fallback rejection/intermediate-state checks");
+    }
+    private static void registryCoverage(){
+        int blocks=0,states=0,changes=0;
+        var properties=new java.util.TreeSet<String>();
+        for(var block:BuiltInRegistries.BLOCK){
+            blocks++;
+            for(var state:block.getStateDefinition().getPossibleStates()){
+                states++;
+                boolean second=state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF) && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF)==net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                    || state.hasProperty(BlockStateProperties.BED_PART) && state.getValue(BlockStateProperties.BED_PART)==net.minecraft.world.level.block.state.properties.BedPart.HEAD;
+                if(dev.cloudflight.building.GhastPlacement.secondary(state)!=second || state.hasProperty(BlockStateProperties.BED_PART) && !GhastPrinter.requiresLook(state))
+                    throw new AssertionError("multipart item or native bed placement policy failed "+state);
+                if(!GhastProjectionPlan.matches(state,state))throw new AssertionError("exact state mismatch "+state);
+                for(var p:state.getProperties()){
+                    changes++;properties.add(p.getName());var actual=state.cycle(p);
+                    var kind=GhastBlockInteraction.difference(state,actual);
+                    if((kind==Kind.MATCH)!=GhastProjectionPlan.matches(state,actual)
+                            || kind!=Kind.REBUILD && (GhastProjectionPlan.requiresRepair(state,actual) || GhastPrinter.protocolRejected(state,actual)))
+                        throw new AssertionError("inconsistent scan/repair decision "+state+" versus "+actual+" "+kind);
+                    var expected=switch(p.getName()){
+                        case "facing","axis","hinge","half","rotation","face","orientation","vertical_direction","part","attachment","hanging" -> Kind.REBUILD;
+                        case "waterlogged" -> Kind.FLUID;
+                        case "power","occupied","triggered","locked","in_wall","snowy","distance","instrument","age" -> Kind.MATCH;
+                        case "delay","note","inverted","copper_golem_pose" -> Kind.USE;
+                        case "has_record","has_book","has_bottle_0","has_bottle_1","has_bottle_2","slot_0_occupied","slot_1_occupied",
+                             "slot_2_occupied","slot_3_occupied","slot_4_occupied","slot_5_occupied","conditional" -> Kind.CONTEXT;
+                        case "lit" -> block instanceof AbstractCandleBlock || block instanceof net.minecraft.world.level.block.CampfireBlock?Kind.USE:Kind.MATCH;
+                        case "powered" -> block instanceof net.minecraft.world.level.block.LeverBlock?Kind.USE:Kind.MATCH;
+                        case "bloom","berries","can_summon","cracked","crafting","creaking_heart_state","disarmed","drag","dusted",
+                             "enabled","extended","hatch","honey_level","hydration","leaves","moisture","natural","ominous","persistent",
+                             "potent_sulfur_state","sculk_sensor_phase","short","shrieking","side_chain","signal_fire","stage","thickness",
+                             "tilt","tip","trial_spawner_state","unstable","vault_state" -> Kind.MATCH;
+                        case "shape" -> block instanceof StairBlock?Kind.MATCH:Kind.REBUILD;
+                        case "attached" -> block instanceof net.minecraft.world.level.block.CeilingHangingSignBlock?Kind.REBUILD:Kind.MATCH;
+                        case "mode" -> block==Blocks.COMPARATOR?Kind.USE:Kind.CONTEXT;
+                        case "type" -> block instanceof SlabBlock && state.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
+                        case "bottom" -> block==Blocks.SCAFFOLDING?Kind.MATCH:Kind.REBUILD;
+                        case "open" -> block==Blocks.BARREL || block==Blocks.IRON_DOOR || block==Blocks.IRON_TRAPDOOR
+                                || state.hasProperty(BlockStateProperties.POWERED) && state.getValue(BlockStateProperties.POWERED)?Kind.MATCH:Kind.USE;
+                        case "eye" -> state.getValue(BlockStateProperties.EYE)?Kind.USE:Kind.CONTEXT;
+                        case "charges" -> (Integer)state.getValue(p)>(Integer)actual.getValue(p)?Kind.USE:Kind.CONTEXT;
+                        case "bites","candles","layers","eggs","pickles","flower_amount","segment_amount" ->
+                            (Integer)state.getValue(p)>(Integer)actual.getValue(p)?Kind.USE:Kind.REBUILD;
+                        case "level" -> block instanceof net.minecraft.world.level.block.LiquidBlock?Kind.MATCH:block==Blocks.LIGHT?Kind.CONTEXT:Kind.USE;
+                        case "north","east","south","west","up","down" -> {
+                            if(block instanceof net.minecraft.world.level.block.VineBlock || block instanceof net.minecraft.world.level.block.MultifaceBlock)yield Kind.USE;
+                            if(block instanceof net.minecraft.world.level.block.HugeMushroomBlock || state.getBlock().getClass().getSimpleName().equals("MossyCarpetBlock"))yield Kind.CONTEXT;
+                            yield Kind.MATCH;
+                        }
+                        default -> throw new AssertionError("unreviewed vanilla property "+p.getName()+" on "+block);
+                    };
+                    if(kind!=expected)throw new AssertionError("property policy mismatch "+state+" "+p.getName()+" "+kind);
+                }
+            }
+        }
+        var lamp=Blocks.REDSTONE_LAMP.defaultBlockState();
+        if(!GhastProjectionPlan.matches(lamp.cycle(BlockStateProperties.LIT),lamp)
+                || GhastProjectionPlan.matches(lamp,Blocks.REDSTONE_BLOCK.defaultBlockState())
+                || GhastProjectionPlan.requiresRepair(lamp.cycle(BlockStateProperties.LIT),lamp))throw new AssertionError("captured lamp was mined or wrong material accepted");
+        var door=Blocks.BIRCH_DOOR.defaultBlockState();var powered=door.setValue(BlockStateProperties.POWERED,true).setValue(BlockStateProperties.OPEN,true);
+        if(!GhastProjectionPlan.matches(door,powered) || GhastProjectionPlan.matches(door,powered.cycle(BlockStateProperties.DOOR_HINGE))
+                || GhastBuildTools.adjustmentItem(door.cycle(BlockStateProperties.OPEN),door)!=Items.AIR || !GhastPrinter.requiresLook(door))
+            throw new AssertionError("power, manual opening, native placement or intrinsic hinge confused");
+        var slab=Blocks.OAK_SLAB.defaultBlockState();var wet=slab.setValue(BlockStateProperties.WATERLOGGED,true);
+        if(GhastBuildTools.adjustmentItem(wet,slab)!=Items.WATER_BUCKET || GhastBuildTools.adjustmentItem(slab,wet)!=Items.BUCKET
+                || GhastProjectionPlan.matches(wet,slab) || GhastProjectionPlan.requiresRepair(wet,slab))throw new AssertionError("bucket inputs or dry-state receipt lost");
+        var note=Blocks.NOTE_BLOCK.defaultBlockState();var target=note.setValue(BlockStateProperties.NOTE,22);var current=note;
+        for(int i=0;i<22;i++){
+            var next=current.cycle(BlockStateProperties.NOTE);if(!GhastBlockInteraction.advanced(target,current,next))throw new AssertionError("acknowledged note increment exhausted retries");
+            current=next;
+        }
+        if(GhastBlockInteraction.advanced(target,note,note.cycle(BlockStateProperties.POWERED)))throw new AssertionError("redstone noise renewed click budget");
+        System.out.println("REGISTRY_INTERACTIONS_OK blocks="+blocks+" states="+states+" properties="+properties.size()+" single-property changes="+changes);
     }
 }

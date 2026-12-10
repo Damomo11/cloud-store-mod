@@ -46,6 +46,11 @@ public final class GhastFlightTest {
             "descent preparation moved away from the captured route point");
         check(!GhastFlight.descentReady(new Vec3(0,-1,0),new Vec3(.1,0,0)),"descending before lateral braking completed");
         check(GhastFlight.descentReady(new Vec3(.1,-1,.1),Vec3.ZERO),"stationary work column never allowed vertical correction");
+        var approach=new Vec3(.30,0,0);
+        check(GhastFlight.routeSteering(Vec3.ZERO,new Vec3(-2,0,0),approach,new Vec3(.043,0,0)).equals(Vec3.ZERO),
+            "issued reverse input when the coast endpoint was already inside the parking radius");
+        check(GhastFlight.routeSteering(Vec3.ZERO,new Vec3(-2,0,0),approach,new Vec3(.09,0,0)).x<0,
+            "released braking with enough inertia to overshoot the stand");
         var observed=new Vec3(-.0003136544255539775,-.09778497488977678,-.19897073371976148);
         check(observed.length()>.2 && !GhastFlight.steeringInput(observed,48.579945f,false,false,false).equals(Input.EMPTY),
             "observed Y130 arrival outside20cm must still issue corrective horizontal input");
