@@ -75,8 +75,8 @@ public final class GhastLayerSupportTest {
         check(GhastProjectionPlan.buildableLayer(remaining,77,world,Set.of()).orElseThrow()==77,"repair work was skipped for a higher layer");
         actual.remove(bad);
         var constructor=GhastBuilder.class.getDeclaredConstructor();constructor.setAccessible(true);
-        var controller=constructor.newInstance();
-        @SuppressWarnings("unchecked")var pending=(NavigableMap<Integer,Map<BlockPos,BlockState>>)field(controller,"targets");
+        var controller=constructor.newInstance();var cells=field(controller,"cells");
+        @SuppressWarnings("unchecked")var pending=(NavigableMap<Integer,Map<BlockPos,BlockState>>)field(cells,"targets");
         var lower=new BlockPos(1,77,1);var active=new BlockPos(1,80,1);var above=new BlockPos(1,81,1);
         for(var pos:List.of(lower,active,above))pending.put(pos.getY(),new LinkedHashMap<>(Map.of(pos,Blocks.STONE.defaultBlockState())));
         var advance=GhastBuilder.class.getDeclaredMethod("advanceLayer",int.class);advance.setAccessible(true);advance.invoke(controller,80);
@@ -87,15 +87,15 @@ public final class GhastLayerSupportTest {
         try(var entries=(java.util.stream.Stream<?>)visible.invoke(controller,net.minecraft.world.phys.Vec3.atCenterOf(active),null,6.2)){
             check(entries.count()==1,"visible receipt bookkeeping did not cover lower and active layers");
         }
-        @SuppressWarnings("unchecked")var deferred=(Set<BlockPos>)field(controller,"deferredPlacement");
-        @SuppressWarnings("unchecked")var attempts=(Map<BlockPos,Integer>)field(controller,"placeAttempts");
+        @SuppressWarnings("unchecked")var deferred=(Set<BlockPos>)field(cells,"deferredPlacement");
+        @SuppressWarnings("unchecked")var attempts=(Map<BlockPos,Integer>)field(cells,"placeAttempts");
         deferred.add(lower);attempts.put(lower,9);
         advance.invoke(controller,81);
         check(deferred.isEmpty() && !attempts.containsKey(lower) && pending.get(77).containsKey(lower),
             "advancing failed to release a deferred target or discarded its missing-block record");
         var resumeLayer=GhastBuilder.class.getDeclaredField("resumeLayer");resumeLayer.setAccessible(true);resumeLayer.setInt(controller,81);
         var reconcile=GhastBuilder.class.getDeclaredMethod("reconcileDeferred");reconcile.setAccessible(true);reconcile.invoke(controller);
-        var ledger=(dev.cloudflight.building.GhastDeferredWork)field(controller,"deferred");
+        var ledger=(dev.cloudflight.building.GhastDeferredWork)field(cells,"deferred");
         check(ledger.completedThrough()==80&&ledger.failed(lower)&&ledger.failed(active)&&!ledger.failed(above),
             "saved working Y did not suppress unregistered old-layer work or skipped the active layer");
         var instance=GhastBuilder.class.getDeclaredField("instance");instance.setAccessible(true);var previous=instance.get(null);

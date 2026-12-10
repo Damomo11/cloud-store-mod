@@ -9,11 +9,13 @@ import sys
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--minecraft', choices=('26.1.2','26.3','all'), default='all')
+parser.add_argument('--targets-only', action='store_true', help='run all per-version suites without the shared installer, server and loopback login suites')
 args = parser.parse_args()
-subprocess.run(['python3', str(root / 'test-installer.py')], check=True)
-subprocess.run(['python3', str(root / 'test-login.py')], check=True)
-subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)
-subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
+if not args.targets_only:
+    subprocess.run(['python3', str(root / 'test-installer.py')], check=True)
+    subprocess.run(['python3', str(root / 'test-login.py')], check=True)
+    subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)
+    subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
     print('Testing Minecraft',target,flush=True)
@@ -26,6 +28,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     subprocess.run(['python3', str(root / 'test-auto-resume.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-builder-control.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-map-art.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
+    subprocess.run(['python3', str(root / 'test-build-sim.py'), '--minecraft', target], check=True)
     classes = root / 'build/test-classes' / target
     classes.mkdir(parents=True, exist_ok=True)
     compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
@@ -34,7 +37,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
     for test in (
         'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
-        'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest',
+        'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest', 'building.BuildCellLedgerTest',
         'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest', 'GhastBuildMachineTest', 'GhastRepairRouteTest', 'BuildWorkflowTest', 'GhastEmptyBoxesTest', 'GhastPackBatchTest', 'GhastWorkBatchTest', 'GhastDeferredRecoveryTest', 'GhastConstructionFrontierTest', 'GhastHorizontalRouteTest', 'GhastFlightClearanceTest',
         'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'HubConstructionTest', 'AssistantRegistryTest', 'LayerRouteTest', 'building.LayerSweepTest', 'GhastFlightTest', 'GhastWorkStopTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'GhastLayerSupportTest', 'GhastPlacementTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildCheckCacheTest', 'BuildFeedbackTest', 'BuildInventorySpaceTest', 'BuildCloudArchiveTest',
     ):

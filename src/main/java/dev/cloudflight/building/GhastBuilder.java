@@ -8,7 +8,6 @@ import com.google.gson.*;
 import fi.dy.masa.litematica.materials.MaterialCache;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -33,32 +32,25 @@ public final class GhastBuilder {
     private static volatile boolean running;
     private static final Minecraft MC=Minecraft.getInstance();
     private GhastBuildJournal journal;
-    private GhastProjectionPlan plan;
-    private GhastPrinter printer;
+    GhastProjectionPlan plan;
+    GhastPrinter printer;
     private LayerWorkRoute workRoute;
     private int supplyPlanRetries;
-    private Vec3 stripStand;
-    private int stripTry,stripSince;
-    private boolean stripPrinting,explicitRepair;
+    final BuildCellLedger cells=new BuildCellLedger();
+    private final MapArtSession mapSession=new MapArtSession(this);
+    private boolean explicitRepair;
     private int lastCheckpointTick=-100;
-    private final Set<BlockPos> pendingEvidence=new HashSet<>();
-    private record Reversal(BlockState state,int tick,int count){}
-    private final Map<BlockPos,Reversal> reversals=new HashMap<>();
-    private final Map<BlockState,Set<BlockPos>> nativeEvidence=new HashMap<>();
-    private boolean provenAir,airProbeRejected;
-    private BlockPos airProbe;
-    private boolean mapArt(){return plan!=null && plan.map!=null;}
+    private boolean mapArt(){return mapSession.active();}
     private void rescan(){
-        var previous=mapArt()?plan.map:null;
-        if(previous!=null&&journal!=null)journal.mapProgress(previous.progress);
-        echoed.clear();resetWorkRoute();
-        plan=new GhastProjectionPlan(BuildProjects.selected(),previous);plan.requireEcho(pendingEvidence);
+        var previous=mapSession.beforeScan(journal);
+        cells.echoed.clear();resetWorkRoute();
+        plan=new GhastProjectionPlan(BuildProjects.selected(),previous);plan.requireEcho(cells.pendingEvidence);
         GhastPacketTrace.generation();
     }
-    private final GhastFlight flight=new GhastFlight();
+    final GhastFlight flight=new GhastFlight();
     private final GhastInventory inventory=new GhastInventory();
     private GhastSupply supply;
-    private UUID mountId;
+    UUID mountId;
     private HappyGhast observedMount;
     private int mountEntityId;
     private float mountHealth;
@@ -66,31 +58,22 @@ public final class GhastBuilder {
     private Object connection;
     private final GhastBuildMachine machine=new GhastBuildMachine();
     private String phase(){return machine.state().key();}
-    private String beforePause="",status="未开始",afterBack="";
-    private int ticks,age,stable,layer,lastProgress,routeRound;
+    private String beforePause="",afterBack="";
+    String status="未开始";
+    int ticks,age,stable,layer,lastProgress,routeRound;
     private List<LayerRoute.Point> route=List.of();
     private int stop,clearanceRaises;
-    private Map<Item,Long> supplyWindow=Map.of();
+    Map<Item,Long> supplyWindow=Map.of();
     private int supplyBatches;
     private long supplyStarted;
     private Map<String,Object> supplyCycle=Map.of();
     private double workY;
     private volatile long lastPlace;
-    private long nextMapIntentSample,nextMapPacketSample;
     private volatile boolean printerPermitted;
     private volatile List<String> progress=List.of();
     private String progressStep="";
     private long progressStarted;
-    private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets=new TreeMap<>();
-    private final Map<BlockPos,BlockState> echoed=new HashMap<>();
-    private final Map<BlockPos,Integer> placeAttempts=new HashMap<>();
-    private final Map<BlockPos,BlockState> adjustmentBefore=new HashMap<>(),lastNativeFailure=new HashMap<>();
-    private final Set<BlockPos> nativePlacement=new HashSet<>();
-    private final Set<BlockState> nativePlacementStates=new HashSet<>();
-    private final Map<BlockPos,GhastWorkMaterials.Requirement> workMaterials=new HashMap<>();
     private boolean checkingWorkItems;
-    private final Set<BlockPos> deferredPlacement=new HashSet<>();
-    private GhastDeferredWork deferred=new GhastDeferredWork();
     private boolean retryingLayer,layerStarted,workHeightKnown,enteringLayer,finishingLayer;
     private boolean heightCalibrationTried;
     private int resumeLayer=Integer.MIN_VALUE;
@@ -101,11 +84,6 @@ public final class GhastBuilder {
     private final List<Vec3> rejectedHeadings=new ArrayList<>();
     private BlockPos liftedDepartureTarget;
     private boolean liftingDeparture;
-    private Map<BlockPos,BlockState> current=Map.of();
-    // The whole layer remains in targets until server confirmation. Only the funded batch is executable.
-    private final Map<BlockPos,BlockState> nextBatch=new LinkedHashMap<>();
-    private final Set<BlockPos> materialShortages=new HashSet<>(),batchShortages=new LinkedHashSet<>();
-    private final Map<BlockPos,Integer> missingSince=new HashMap<>();
     private int shortageReviewSince=-1;
     // null hands the projection back to Litematica. An empty managed projection hides every target between batches.
     private static final Map<BlockPos,BlockState> WAITING_FOR_BATCH=Map.of();
@@ -118,16 +96,14 @@ public final class GhastBuilder {
     private boolean printAfterSupply;
     private boolean routeRefill;
     private boolean layerMaterialsChecked;
-    private boolean continuous,resumeCruise;
+    boolean continuous,resumeCruise;
     private boolean stationaryFallback,fallbackProgress,retriedLocal,waitingRouteChunk,retryPrinted;
     private int flightRecoveryWaits,chunkWaitSince;
     private String chunkWait="";
     private Vec3 cruiseGoal;
     private double baseWorkY=Double.NaN,upperWorkY;
     private Vec3 seatOffset;
-    private final Set<BlockPos> tallCells=new HashSet<>(),replacements=new HashSet<>();
-    private final Set<BlockPos> missed=new LinkedHashSet<>(),localTried=new HashSet<>();
-    private final Map<BlockPos,Integer> intentTick=new HashMap<>();
+    private final Set<BlockPos> tallCells=new HashSet<>();
     private BlockPos liveTarget,refillTarget,plannedShortage;
     private int activeLeg=-1,refillLeg=-1;
     private boolean repeatLeg;
@@ -169,53 +145,44 @@ public final class GhastBuilder {
                 instance.supply.message(message.getString());
         });
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> pause("客户端退出"));
-        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player,world,hand,hit)->{
-            if(player!=MC.player || !permits())return net.minecraft.world.InteractionResult.PASS;
-            var run=instance;var pos=hit.getBlockPos();
-            var wanted=run.targetAt(pos);
-            if(wanted!=null && run.adjustmentBefore.containsKey(pos) && run.freshIntent(pos))return net.minecraft.world.InteractionResult.FAIL;
-            var required=wanted==null?ItemStack.EMPTY:run.requiredItem(pos,wanted);
-            if(wanted==null || run.plan.matchesAt(pos,wanted,world.getBlockState(pos))
-                    || !required.isEmpty() && !required.is(player.getItemInHand(hand).getItem())) {
-                pos=pos.relative(hit.getDirection());wanted=run.targetAt(pos);
-            }
-            if(wanted==null)return run.visibleBatch==null?net.minecraft.world.InteractionResult.PASS:net.minecraft.world.InteractionResult.FAIL;
-            if(!run.onPass(pos))return net.minecraft.world.InteractionResult.FAIL;
-            if(!run.placeable(pos,wanted))return net.minecraft.world.InteractionResult.FAIL;
-            if(run.mapArt()){
-                if(run.needsMapFace(pos,wanted) && world.getBlockState(pos).canBeReplaced() && run.realFace(pos)==null)return net.minecraft.world.InteractionResult.FAIL;
-                run.plan.map.attempted(pos);
-                if(!run.provenAir && !run.airProbeRejected && run.continuous && run.airProbe==null && run.noNeighbor(pos))run.airProbe=pos.immutable();
-            }else {
-                var before=world.getBlockState(pos);
-                var kind=GhastBlockInteraction.difference(wanted,before);
-                if(kind==GhastBlockInteraction.Kind.USE && run.freshIntent(pos))return net.minecraft.world.InteractionResult.FAIL;
-                if(kind==GhastBlockInteraction.Kind.USE)run.adjustmentBefore.put(pos.immutable(),before);
-                run.pendingEvidence.add(pos.immutable());run.intentTick.put(pos.immutable(),run.ticks);
-            }
-            int attempt=run.placeAttempts.merge(pos.immutable(),1,Integer::sum);
-            var vec=hit.getLocation();
-            if(!run.mapArt() || attempt==8 || run.ticks>=run.nextMapIntentSample){
-                run.nextMapIntentSample=run.ticks+100;
-                run.recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),
-                    "face",hit.getDirection().name(),"hit",List.of(vec.x,vec.y,vec.z),"held",player.getItemInHand(hand).toString(),
-                    "slot",player.getInventory().getSelectedSlot(),"wanted",wanted.toString(),"actualBefore",world.getBlockState(pos).toString(),
-                    "attempt",attempt,"camera",List.of(player.getYRot(),player.getXRot())));
-            }
-            if(attempt>8) {
-                if(run.mapArt() && pos.equals(run.airProbe) && !run.provenAir){
-                    run.airProbe=null;run.airProbeRejected=true;return net.minecraft.world.InteractionResult.FAIL;
-                }
-                run.recordLocal("placement_attempt_limit",Map.of("position",pos.toShortString(),"attempt",attempt,"wanted",wanted.toString()));
-                run.deferUnchanged(pos,"连续8次交互未取得进展");
-                return net.minecraft.world.InteractionResult.FAIL;
-            }
-            var held=player.getItemInHand(hand).getItem();
-            if(run.hasSelectedBatch() && held instanceof BlockItem && world.getBlockState(pos).canBeReplaced()){
-                run.lastMaterialTarget=pos.immutable();run.lastPrintMaterial=held;
-            }
-            return net.minecraft.world.InteractionResult.PASS;
-        });
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(GhastBuilder::beforeUse);
+    }
+    static net.minecraft.world.InteractionResult beforeUse(net.minecraft.world.entity.player.Player player,net.minecraft.world.level.Level world,
+            net.minecraft.world.InteractionHand hand,net.minecraft.world.phys.BlockHitResult hit){
+        if(player!=MC.player || !permits())return net.minecraft.world.InteractionResult.PASS;
+        var run=instance;var pos=hit.getBlockPos();
+        var wanted=run.targetAt(pos);
+        if(wanted!=null && run.cells.adjustmentBefore.containsKey(pos) && run.freshIntent(pos))return net.minecraft.world.InteractionResult.FAIL;
+        var required=wanted==null?ItemStack.EMPTY:run.requiredItem(pos,wanted);
+        if(wanted==null || run.plan.matchesAt(pos,wanted,world.getBlockState(pos))
+                || !required.isEmpty() && !required.is(player.getItemInHand(hand).getItem())) {
+            pos=pos.relative(hit.getDirection());wanted=run.targetAt(pos);
+        }
+        if(wanted==null)return run.visibleBatch==null?net.minecraft.world.InteractionResult.PASS:net.minecraft.world.InteractionResult.FAIL;
+        if(!run.onPass(pos))return net.minecraft.world.InteractionResult.FAIL;
+        if(!run.placeable(pos,wanted))return net.minecraft.world.InteractionResult.FAIL;
+        var before=world.getBlockState(pos);
+        boolean map=run.mapArt(),use=!map && GhastBlockInteraction.difference(wanted,before)==GhastBlockInteraction.Kind.USE;
+        if(map && !run.mapSession.allowAttempt(pos,wanted,before) || use && run.freshIntent(pos))return net.minecraft.world.InteractionResult.FAIL;
+        int attempt=run.cells.recordIntent(pos,run.ticks,use?before:null,!map);
+        var vec=hit.getLocation();
+        if(run.mapSession.sampleIntent(attempt)){
+            run.recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),
+                "face",hit.getDirection().name(),"hit",List.of(vec.x,vec.y,vec.z),"held",player.getItemInHand(hand).toString(),
+                "slot",player.getInventory().getSelectedSlot(),"wanted",wanted.toString(),"actualBefore",world.getBlockState(pos).toString(),
+                "attempt",attempt,"camera",List.of(player.getYRot(),player.getXRot())));
+        }
+        if(attempt>8) {
+            if(run.mapSession.rejectProbe(pos))return net.minecraft.world.InteractionResult.FAIL;
+            run.recordLocal("placement_attempt_limit",Map.of("position",pos.toShortString(),"attempt",attempt,"wanted",wanted.toString()));
+            run.deferUnchanged(pos,"连续8次交互未取得进展");
+            return net.minecraft.world.InteractionResult.FAIL;
+        }
+        var held=player.getItemInHand(hand).getItem();
+        if(run.hasSelectedBatch() && held instanceof BlockItem && world.getBlockState(pos).canBeReplaced()){
+            run.lastMaterialTarget=pos.immutable();run.lastPrintMaterial=held;
+        }
+        return net.minecraft.world.InteractionResult.PASS;
     }
     public static boolean active(){return running;}
     public static boolean pendingOrder(){return instance!=null && instance.supply!=null && instance.supply.pending();}
@@ -229,16 +196,16 @@ public final class GhastBuilder {
         long tick=MC.player.tickCount/20;
         if(run.materialDisplayTick!=tick){
             var blocks=new LinkedHashMap<BlockPos,BlockState>();
-            if(run.mapArt())blocks.putAll(run.plan.map.window(MC.level,128,false,0,0,false));
+            if(run.mapArt())blocks.putAll(run.mapSession.window());
             else {
-                for(var row:run.targets.tailMap(run.layer,true).values())blocks.putAll(row);
-                for(var e:run.deferred.entries())if(e.pos().getY()<run.layer&&!run.deferred.failed(e.pos())){
-                    var row=run.targets.get(e.pos().getY());if(row!=null&&row.containsKey(e.pos()))blocks.put(e.pos(),row.get(e.pos()));
+                for(var row:run.cells.targets.tailMap(run.layer,true).values())blocks.putAll(row);
+                for(var e:run.cells.deferred.entries())if(e.pos().getY()<run.layer&&!run.cells.deferred.failed(e.pos())){
+                    var row=run.cells.targets.get(e.pos().getY());if(row!=null&&row.containsKey(e.pos()))blocks.put(e.pos(),row.get(e.pos()));
                 }
                 var it=blocks.entrySet().iterator();
                 while(it.hasNext()){
                     var e=it.next();var pos=e.getKey();
-                    if(run.deferred.failed(pos)){it.remove();continue;}
+                    if(run.cells.deferred.failed(pos)){it.remove();continue;}
                     if(!MC.level.hasChunkAt(pos))return null;
                     if(run.plan.matchesAt(pos,e.getValue(),MC.level.getBlockState(pos)))it.remove();
                 }
@@ -270,8 +237,7 @@ public final class GhastBuilder {
         var app=FlightClient.instance();
         if(app.flying() || app.repairing())throw new IllegalStateException("请先结束飞行或修装备任务");
         if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
-        if(instance!=null&&instance.phase().equals("paused")&&instance.mapArt()&&instance.plan.map.progress!=null)
-            instance.journal.flushMapProgress(instance.plan.map.progress);
+        if(instance!=null && instance.phase().equals("paused"))instance.mapSession.flush(instance.journal);
         if(instance!=null && instance.phase().equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
             if(instance.supply!=null && instance.supply.pending())throw new IllegalStateException("原建筑有未结清订单，请先回原建筑核对");
             instance.journal.close();instance=null;
@@ -308,11 +274,11 @@ public final class GhastBuilder {
                 run.explicitRepair=dev.cloudflight.HubCloudApi.flag(saved,"repairMode");
                 if(saved.has("mainLayer"))run.resumeLayer=saved.get("mainLayer").getAsInt();
                 else if(saved.has("layer")&&!Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase","")))run.resumeLayer=saved.get("layer").getAsInt();
-                if(saved.has("replacementCells"))for(var v:saved.getAsJsonArray("replacementCells"))run.replacements.add(BlockPos.of(v.getAsLong()));
-                if(saved.has("materialShortages"))for(var v:saved.getAsJsonArray("materialShortages"))run.materialShortages.add(BlockPos.of(v.getAsLong()));
+                if(saved.has("replacementCells"))for(var v:saved.getAsJsonArray("replacementCells"))run.cells.replacements.add(BlockPos.of(v.getAsLong()));
+                if(saved.has("materialShortages"))for(var v:saved.getAsJsonArray("materialShortages"))run.cells.materialShortages.add(BlockPos.of(v.getAsLong()));
                 if(saved.has("workingHeight")){run.resumeHeight=saved.get("workingHeight").getAsDouble();if(!Double.isFinite(run.resumeHeight))throw new IllegalStateException("施工高度记录无效");}
-                if(saved.has("deferredWork"))run.deferred=legacy[0]!=null?legacy[0]:GhastBuildJournal.readLedger(old,saved.getAsJsonObject("deferredWork"));
-                else if(saved.has("layer") && !Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase","")))run.deferred.completed(saved.get("layer").getAsInt()-1);
+                if(saved.has("deferredWork"))run.cells.deferred=legacy[0]!=null?legacy[0]:GhastBuildJournal.readLedger(old,saved.getAsJsonObject("deferredWork"));
+                else if(saved.has("layer") && !Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase","")))run.cells.deferred.completed(saved.get("layer").getAsInt()-1);
                 if(project!=null && project.id().equals(dev.cloudflight.HubCloudApi.text(saved,"projectId","")))
                     priorMillis=Math.max(priorMillis,dev.cloudflight.HubCloudApi.number(saved,"activeMillis",0));
                 if(saved.has("mount"))previousMount=saved.get("mount").getAsString();
@@ -332,12 +298,12 @@ public final class GhastBuilder {
             }
         }
         if(project!=null && project.phase().equals("complete") && BuildProjects.workflow().action()==BuildWorkflow.Action.REPAIR){
-            run.explicitRepair=true;run.deferred=new GhastDeferredWork();run.resumeLayer=Integer.MIN_VALUE;run.resumeHeight=Double.NaN;
+            run.explicitRepair=true;run.cells.deferred=new GhastDeferredWork();run.resumeLayer=Integer.MIN_VALUE;run.resumeHeight=Double.NaN;
         }
         run.usageClock.restore(priorMillis);
         run.journal=new GhastBuildJournal(BuildProjects.journalBase(base));
         try {
-            int restored=run.deferred.recoverFrontier(run.resumeLayer,run.resumeHeight);
+            int restored=run.cells.deferred.recoverFrontier(run.resumeLayer,run.resumeHeight);
             if(restored!=run.resumeLayer){
                 run.recordLocal("frontier_recovered",Map.of("previousLayer",run.resumeLayer,"layer",restored,"previousHeight",run.resumeHeight,"reason","旧版未到工作高度即推进楼层"));
                 run.resumeLayer=restored;run.resumeHeight=Double.NaN;
@@ -383,7 +349,7 @@ public final class GhastBuilder {
         observeMount();
         resumeLayer=layer;if(workHeightKnown)resumeHeight=workY;
         repairTarget=null;repairSearch=null;blockedDeparture=null;rejectedHeadings.clear();liftingDeparture=false;liftedDepartureTarget=null;
-        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(effectiveContinuous());continuousFailures=0;placeAttempts.clear();deferredPlacement.clear();adjustmentBefore.clear();lastNativeFailure.clear();
+        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(effectiveContinuous());continuousFailures=0;cells.clearAttempts();
         printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();activate();
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply"))resumeOriginalSupply();
@@ -402,7 +368,7 @@ public final class GhastBuilder {
         instance.pauseAfterBatch=!instance.pauseAfterBatch;
         record("batch_pause_requested",Map.of("enabled",instance.pauseAfterBatch,"layer",instance.layer));
     }
-    private boolean pauseAtBatchEnd(){
+    boolean pauseAtBatchEnd(){
         if(!pauseAfterBatch)return false;
         pause("本批施工已结束，按预约暂停");return true;
     }
@@ -412,14 +378,14 @@ public final class GhastBuilder {
         var run=instance;run.pauseAfterBatch=false;run.beforePause=run.phase();
         run.recordUsage(run.phase(),false);
         String step=run.status;
-        if(run.retryingLayer&&!run.current.isEmpty()){
-            String layers=run.current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
-            step="补放 "+layers+"，剩 "+run.current.size()+" 格 · "+step;
+        if(run.retryingLayer&&!run.cells.current.isEmpty()){
+            String layers=run.cells.current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
+            step="补放 "+layers+"，剩 "+run.cells.current.size()+" 格 · "+step;
         }
         var stop=BuildFeedback.stopped(run.phase(),step,reason,run.layer,run.supply!=null && run.supply.pending());
         running=false;run.printerPermitted=false;run.moveState("paused",reason);run.status=reason;
         var cleanup=new ArrayList<String>();
-        try{if(recoverable)BuildAutoResume.transientPause(reason,run.mapArt()&&run.plan.map.progress!=null?run.plan.map.progress.confirmed():run.confirmed);else BuildAutoResume.paused(reason);}catch(Throwable e){cleanup.add("保存自动续建状态："+FlightClient.message(e));}
+        try{if(recoverable)BuildAutoResume.transientPause(reason,run.mapSession.confirmed(run.confirmed));else BuildAutoResume.paused(reason);}catch(Throwable e){cleanup.add("保存自动续建状态："+FlightClient.message(e));}
         try{run.flight.release();}catch(Throwable e){cleanup.add("释放移动输入："+FlightClient.message(e));}
         try{run.inventory.cancel();}catch(Throwable e){cleanup.add("归还盒子操作："+FlightClient.message(e));}
         try{if(run.printer!=null)run.closePrinter();}catch(Throwable e){cleanup.add("恢复打印设置："+FlightClient.message(e));}
@@ -442,7 +408,7 @@ public final class GhastBuilder {
         if(MC.player!=null)MinecraftCompat.chat(MC).addClientSystemMessage(net.minecraft.network.chat.Component.literal("[自动建造] "+message));
     }
     public static void warning(String message){
-        var run=instance;long now=System.currentTimeMillis();
+        var run=instance;long now=BuildTime.now();
         if(!running || run==null || now-run.warningAt<30000)return;
         run.warningAt=now;run.faultEvent(LOCAL_RECOVER,"retry_notice",Map.of("message",message));
         report(message+"。正在按既有间隔重试，可按 Esc 暂停。");
@@ -452,7 +418,7 @@ public final class GhastBuilder {
         if(instance!=null && instance.supply!=null && instance.supply.pending())throw new IllegalStateException("有未结清订单，请先在原乐魂背上核对");
         if(instance!=null)instance.journal.close();instance=null;
     }
-    private HappyGhast mount() {
+    HappyGhast mount() {
         if(MC.player.getVehicle() instanceof HappyGhast g && g.getUUID().equals(mountId))return g;
         return MC.level.getEntitiesOfClass(HappyGhast.class,MC.player.getBoundingBox().inflate(32),g->g.getUUID().equals(mountId)).stream().findFirst().orElseThrow(() ->
             new IllegalStateException("绑定乐魂不在已加载范围"));
@@ -468,7 +434,7 @@ public final class GhastBuilder {
         // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
         if(!MC.isSameThread())return run.printerPermitted;
         if(!run.chunkWait.isEmpty())return false;
-        if(!(run.machine.prints(run.effectiveContinuous(),run.supply!=null&&run.supply.pending()) || run.mapArt()&&run.phase().equals("strip")&&run.stripPrinting&&(run.supply==null||!run.supply.pending())) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
+        if(!(run.machine.prints(run.effectiveContinuous(),run.supply!=null&&run.supply.pending()) || run.phase().equals("strip")&&run.mapSession.printing()&&(run.supply==null||!run.supply.pending())) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
         if(run.continuous && run.phase().equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.workY))return false;
         var equipment=GhastEquipment.read(MC.player);
         return MinecraftCompat.screen(MC)==null
@@ -480,9 +446,9 @@ public final class GhastBuilder {
     public static com.google.gson.JsonObject remoteStatus(){
         var result=new com.google.gson.JsonObject();var run=instance;if(run==null)return result;
         var project=BuildProjects.running();if(project==null)return result;
-        long remaining=0;for(var row:run.targets.values())remaining+=row.size();
-        long total=run.totalTargets,retained=run.deferred.failures();
-        if(run.mapArt()&&run.plan.map.progress!=null){total=run.plan.map.total();remaining=run.plan.map.remaining();retained=run.plan.map.progress.retained();}
+        long remaining=0;for(var row:run.cells.targets.values())remaining+=row.size();
+        long total=run.totalTargets,retained=run.cells.deferred.failures();
+        var map=run.mapSession.progress();if(map!=null){total=map.total();remaining=map.remaining();retained=map.retained();}
         if(!run.plan.done()||total==0){total=Math.max(total,project.confirmed()+project.remaining());remaining=project.remaining();}
         boolean recovering=BuildAutoResume.waiting();
         result.addProperty("projectId",project.id());result.addProperty("phase",run.phase());result.addProperty("active",running||recovering);
@@ -520,7 +486,7 @@ public final class GhastBuilder {
     private void discardApproach(){
         workRoute=null;route=List.of();stop=clearanceRaises=0;activeLeg=-1;baseWorkY=Double.NaN;
         liveTarget=retryTarget=repairTarget=null;repairSearch=null;repeatLeg=resumeCruise=false;cruiseGoal=null;cruiseRemainder=List.of();
-        missed.clear();localTried.clear();
+        cells.missed.clear();cells.localTried.clear();
     }
     public static boolean stationaryPrinting(){return running && instance!=null && instance.phase().equals("print");}
     private static final int GUIDANCE_POINTS=10;
@@ -528,9 +494,9 @@ public final class GhastBuilder {
         if(p!=null && points.size()<GUIDANCE_POINTS && (points.isEmpty() || p.distanceToSqr(points.getLast())>1e-8))points.add(p);
     }
     private List<Vec3> guidanceWaypoints(String phase){
-        boolean moving=phase.equals("cruise") || phase.equals("fly") || phase.equals("strip") && stripStand!=null;
+        boolean moving=phase.equals("cruise") || phase.equals("fly") || phase.equals("strip") && mapSession.travelling();
         boolean parked=phase.equals("print") || phase.equals("settle") && afterSettle.equals("print");
-        if(!(moving||parked) || current.isEmpty() || repairTarget!=null)return List.of();
+        if(!(moving||parked) || cells.current.isEmpty() || repairTarget!=null)return List.of();
         var points=new ArrayList<Vec3>(GUIDANCE_POINTS);
         if(moving){
             addGuidancePoint(points,flight.activeWaypoint());
@@ -557,8 +523,8 @@ public final class GhastBuilder {
         String phase=run.phase();
         var waypoints=run.observedMount!=null&&mc.player.getVehicle()==run.observedMount?run.guidanceWaypoints(phase):List.<Vec3>of();
         var block=run.repairTarget!=null?run.repairTarget:run.retryTarget;
-        if(block!=null && (!run.current.containsKey(block) || !(phase.equals("cruise") || phase.equals("fly") || phase.equals("print")
-                || phase.equals("settle") || phase.equals("strip") && run.stripStand!=null)))block=null;
+        if(block!=null && (!run.cells.current.containsKey(block) || !(phase.equals("cruise") || phase.equals("fly") || phase.equals("print")
+                || phase.equals("settle") || phase.equals("strip") && run.mapSession.travelling())))block=null;
         if(waypoints.isEmpty()&&block==null)return;
         try(var ignored=mc.collectPerTickGizmos()){
             var from=mc.player.getBoundingBox().getCenter();
@@ -583,7 +549,7 @@ public final class GhastBuilder {
         return GhastPlacement.support(state)!=null && MC!=null && (!MC.isSameThread()
                 || MC.level!=null && GhastPlacement.supportAt(MC.level,pos,state)!=null)
             || GhastPrinter.requiresLook(state) || instance!=null
-            && (instance.nativePlacement.contains(pos) || instance.nativePlacementStates.contains(state));
+            && (instance.cells.nativePlacement.contains(pos) || instance.cells.nativePlacementStates.contains(state));
     }
     public static boolean contains(BlockPos p) {
         var run=instance;
@@ -600,19 +566,14 @@ public final class GhastBuilder {
         }
         if(wanted!=null && MC.isSameThread() && run.phase().equals("print") && run.mount().getDeltaMovement().lengthSqr()>.0004
                 && !GhastPlacement.rangeOnly(run.continuous,nativePlacement(p,wanted),MC.level.getBlockState(p)))return false;
-        if(wanted!=null && run.mapArt() && MC.isSameThread()){
-            var shape=wanted.getCollisionShape(run.plan.projectedWorld(),p).move(p.getX(),p.getY(),p.getZ());
-            var g=run.mount();if(shape.toAabbs().stream().anyMatch(b->g.getBoundingBox().intersects(b)||run.flight.riderSpace(g).intersects(b)))return false;
-        }
-        if(wanted!=null && run.mapArt() && MC.isSameThread() && run.phase().equals("strip") && run.needsMapFace(p,wanted)
-                && MC.level.getBlockState(p).canBeReplaced() && run.realFace(p)==null)return false;
+        if(wanted!=null && MC.isSameThread() && !run.mapSession.allowed(p,wanted,run.phase().equals("strip")))return false;
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted))
             && !(run.continuous && run.phase().equals("cruise")
                 && (nativePlacement(p,wanted) && !GhastPlacement.faceOnly(wanted)
                     || MC.isSameThread() && run.stationaryPlacement(p,wanted)));
     }
     private BlockState targetAt(BlockPos p) {
-        return current.get(p);
+        return cells.current.get(p);
     }
     private static Map<BlockPos,BlockState> projectionBatch(){
         if(!running)return null;
@@ -634,30 +595,26 @@ public final class GhastBuilder {
         return p.equals(liveTarget) || work.owner(p)<=leg;
     }
     private boolean placeable(BlockPos p,BlockState wanted) {
-        return MC.level.hasChunkAt(p) && !plan.obstructed(p) && !deferredPlacement.contains(p) && GhastProjectionPlan.canWork(MC.level,p,wanted);
+        return MC.level.hasChunkAt(p) && !plan.obstructed(p) && !cells.deferredPlacement.contains(p) && GhastProjectionPlan.canWork(MC.level,p,wanted);
     }
     public static boolean checkingNativePlacement(BlockPos p){
         var run=instance;
         return running && run!=null && MC.isSameThread() && run.phase().equals("print") && !run.mapArt()
-            && run.current.containsKey(p) && run.nativePlacement.contains(p) && !run.freshIntent(p);
+            && run.cells.current.containsKey(p) && run.cells.nativePlacement.contains(p) && !run.freshIntent(p);
     }
     public static void unavailableInteraction(BlockPos p,BlockState wanted,BlockState actual,String reason){
         var run=instance;
         if(!running || run==null || !MC.isSameThread() || !run.phase().equals("print") || run.mapArt()
-                || run.checkingWorkItems || run.current.get(p)!=wanted || run.freshIntent(p) || MC.level.getBlockState(p)!=actual
+                || run.checkingWorkItems || run.cells.current.get(p)!=wanted || run.freshIntent(p) || MC.level.getBlockState(p)!=actual
                 || MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(p))>=Math.pow(MC.player.blockInteractionRange()-.35,2))return;
         run.deferUnchanged(p,reason);
     }
     private boolean rememberNative(BlockPos pos,BlockState wanted) {
-        if(!mapArt() || nativeEvidence.computeIfAbsent(wanted,k->new HashSet<>()).size()<3){
-            var evidence=nativeEvidence.computeIfAbsent(wanted,k->new HashSet<>());evidence.add(pos.immutable());
-            if(!mapArt()||evidence.size()>=3)nativePlacementStates.add(wanted);
-        }
-        return nativePlacement.add(pos.immutable());
+        return cells.rememberNative(pos,wanted,mapArt()?3:1);
     }
     public static void observeWorkItems(BlockPos pos,BlockState actual,Item[] items) {
         var run=instance;if(!permits() || run==null || run.targetAt(pos)==null)return;
-        var next=GhastWorkMaterials.observe(actual,items);var previous=run.workMaterials.put(pos.immutable(),next);
+        var next=GhastWorkMaterials.observe(actual,items);var previous=run.cells.workMaterials.put(pos.immutable(),next);
         if(!next.equals(previous))record("printer_work_materials",Map.of("position",pos.toShortString(),"actual",actual.toString(),
             "items",next.items().stream().map(i->net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).toString()).toList()));
     }
@@ -665,15 +622,15 @@ public final class GhastBuilder {
     public static boolean waitingForMaterialSwitch(BlockState actual,Item[] items){
         var run=instance;
         if(!running || run==null || !run.hasSelectedBatch() || run.lastMaterialTarget==null || !actual.canBeReplaced()
-                || !run.pendingEvidence.contains(run.lastMaterialTarget) || !run.freshIntent(run.lastMaterialTarget)
+                || !run.cells.pendingEvidence.contains(run.lastMaterialTarget) || !run.freshIntent(run.lastMaterialTarget)
                 || items==null || items.length==0)return false;
         for(var item:items)if(!(item instanceof BlockItem) || item==run.lastPrintMaterial)return false;
         return true;
     }
     private GhastWorkMaterials.Requirement workAt(BlockPos pos) {
-        var actual=MC.level.getBlockState(pos);var work=workMaterials.get(pos);
+        var actual=MC.level.getBlockState(pos);var work=cells.workMaterials.get(pos);
         if(work!=null && work.current(actual))return work;
-        var wanted=current.get(pos);
+        var wanted=cells.current.get(pos);
         if(checkingWorkItems || wanted==null || !actual.is(wanted.getBlock()) || plan.projectedWorld()==null
                 || GhastBlockInteraction.difference(wanted,actual)!=GhastBlockInteraction.Kind.USE
                 || GhastBuildTools.adjustmentItem(wanted,actual)!=null)return null;
@@ -685,7 +642,7 @@ public final class GhastBuilder {
             var action=me.aleksilassila.litematica.printer.guide.Guides.INSTANCE.buildAction(ctx);
             if(action.isEmpty())return null;
             var inputs=GhastWorkMaterials.observe(actual,action.get().getRequiredItems(wanted.getBlock()));
-            workMaterials.put(pos.immutable(),inputs);return inputs;
+            cells.workMaterials.put(pos.immutable(),inputs);return inputs;
         }finally{checkingWorkItems=false;}
     }
     private boolean toolHeld(Item item) {
@@ -696,32 +653,28 @@ public final class GhastBuilder {
         return false;
     }
     private java.util.stream.Stream<Map.Entry<BlockPos,BlockState>> nearby(Vec3 eye,Vec3 destination,double reach){
-        if(workRoute==null)return current.entrySet().stream();
-        var cells=new LinkedHashSet<>(workRoute.near(eye.x,eye.z,reach));
-        if(destination!=null)cells.addAll(workRoute.near(destination.x,destination.z,reach));
-        cells.addAll(missed);if(liveTarget!=null)cells.add(liveTarget);
-        return cells.stream().filter(current::containsKey).filter(this::onPass).map(p->Map.entry(p,current.get(p)));
+        if(workRoute==null)return cells.current.entrySet().stream();
+        var nearbyCells=new LinkedHashSet<>(workRoute.near(eye.x,eye.z,reach));
+        if(destination!=null)nearbyCells.addAll(workRoute.near(destination.x,destination.z,reach));
+        nearbyCells.addAll(cells.missed);if(liveTarget!=null)nearbyCells.add(liveTarget);
+        return nearbyCells.stream().filter(cells.current::containsKey).filter(this::onPass).map(p->Map.entry(p,cells.current.get(p)));
     }
-    private void deferPlacement(BlockPos p,String reason) {
-        var wanted=current.get(p);if(wanted==null)return;
-        if(mapArt()){if(p.equals(airProbe)){airProbeRejected=true;airProbe=null;}plan.map.retain(p);current.remove(p);faultEvent(CELL_DEFER,"map_target_retained",Map.of("position",p.toShortString(),"reason",reason));return;}
-        deferred.defer(p,wanted.toString(),reason,retryingLayer);current.remove(p);
+    void deferPlacement(BlockPos p,String reason) {
+        deferCell(p,reason,false);
+    }
+    private void deferUnchanged(BlockPos p,String reason){deferCell(p,reason,true);}
+    private void deferCell(BlockPos p,String reason,boolean unchanged){
+        var wanted=cells.current.get(p);if(wanted==null || mapSession.retain(p,reason))return;
+        boolean first=unchanged?cells.deferUnchanged(p,wanted,reason,retryingLayer):cells.deferCell(p,wanted,reason,retryingLayer);
         if(hasSelectedBatch())printer.refreshProjection(p);
-        if(deferredPlacement.add(p.immutable()))faultEvent(CELL_DEFER,"placement_deferred",Map.of("position",p.toShortString(),"layer",layer,"reason",reason,"final",retryingLayer));
-    }
-    private void deferUnchanged(BlockPos p,String reason){
-        pendingEvidence.remove(p);intentTick.remove(p);adjustmentBefore.remove(p);lastNativeFailure.remove(p);
-        deferPlacement(p,reason);
+        if(first)faultEvent(CELL_DEFER,"placement_deferred",Map.of("position",p.toShortString(),"layer",layer,"reason",reason,"final",retryingLayer));
     }
     private void advanceLayer(int next) {
-        for(var p:deferredPlacement){placeAttempts.remove(p);lastNativeFailure.remove(p);adjustmentBefore.remove(p);}
-        deferredPlacement.clear();
-        layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;routeRefill=layerMaterialsChecked=false;current=new LinkedHashMap<>();
-        var row=targets.get(layer);if(row!=null)row.forEach((p,state)->{if(!deferred.excluded(p))current.put(p,state);});
+        cells.advanceLayer(next);layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;routeRefill=layerMaterialsChecked=false;
         newBatch();confirmationWaits=0;resetWorkRoute();
     }
     private void resetWorkRoute(){
-        nextBatch.clear();
+        cells.nextBatch.clear();
         resetBatchRoute(false);
         layerSupplyCycles=0;
     }
@@ -749,7 +702,7 @@ public final class GhastBuilder {
     private void resetBatchRoute(boolean continueSweep){
         heightCalibrationTried=false;
         if(visibleBatch!=null)showBatch(WAITING_FOR_BATCH);
-        blockedStarts.clear();missingSince.clear();batchShortages.clear();shortageReviewSince=-1;
+        blockedStarts.clear();cells.resetBatch();shortageReviewSince=-1;
         if(continueSweep){
             route=workRoute.route().stops();stop=Math.max(0,stop-1);
         }else{
@@ -757,21 +710,20 @@ public final class GhastBuilder {
         }
         routeRound=supplyPlanRetries=0;
         routeRefill=layerMaterialsChecked=resumeCruise=false;cruiseGoal=null;retryTarget=repairTarget=null;repairSearch=null;
-        missed.clear();localTried.clear();activeLeg=refillLeg=-1;
+        activeLeg=refillLeg=-1;
         liveTarget=refillTarget=plannedShortage=null;repeatLeg=false;refillStops=List.of();etaSeconds=0;etaTick=-20;
         supplyWindow=currentWindow=Map.of();materialDisplayTick=Long.MIN_VALUE;
     }
     public static void record(String type,Map<String,?> data) {
         var run=instance;if(run==null||run.journal==null)return;
         if(type.equals("place_packet")){
-            long now=System.currentTimeMillis();run.lastPlace=now;
-            if(run.mapArt()&&now<run.nextMapPacketSample)return;
-            run.nextMapPacketSample=now+5000;
+            long now=BuildTime.now();run.lastPlace=now;
+            if(!run.mapSession.samplePacket(now))return;
         }
         run.journal.event(type,data);
     }
-    private void recordLocal(String type,Map<String,?> data){journal.event(type,data);}
-    private void faultEvent(BuildFaultLevel level,String type,Map<String,?> data){
+    void recordLocal(String type,Map<String,?> data){journal.event(type,data);}
+    void faultEvent(BuildFaultLevel level,String type,Map<String,?> data){
         var fields=new LinkedHashMap<String,Object>(data);fields.put("faultLevel",level.name());fields.put("phase",phase());
         journal.event(type,fields);
     }
@@ -783,28 +735,28 @@ public final class GhastBuilder {
             :inventory.active()?inventory.step():"";
         String step=phase()+"|"+part+"|"+layer+"|"+stop;
         if(retryingLayer)step+="|"+String.valueOf(repairTarget!=null?repairTarget:retryTarget);
-        long now=System.currentTimeMillis();
+        long now=BuildTime.now();
         if(!step.equals(progressStep)) {
             progressStep=step;progressStarted=now;
             recordLocal("step_started",Map.of("phase",phase(),"step",part,"layer",layer,"stop",stop,"detail",status));
         }
         long seconds=Math.max(0,(now-progressStarted)/1000);
         String elapsed=seconds<60?seconds+" 秒":seconds/60+" 分 "+seconds%60+" 秒";
-        long remaining=targets.values().stream().mapToLong(Map::size).sum();
+        long remaining=cells.targets.values().stream().mapToLong(Map::size).sum();
         String place="Y"+layer+(route.isEmpty()?"":" · "+(effectiveContinuous()?"路线点 ":"工位 ")+Math.min(stop,route.size())+"/"+route.size());
         if(retryingLayer){
-            String ys=current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
+            String ys=cells.current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
             place="主施工 Y"+layer+(ys.isEmpty()?" · 补放核对":" · 补放 "+ys);
         }
         String counts=phase().equals("verify")?"正在逐格回查整座建筑":!plan.done()?"材料及剩余数量核算中"
-            :place+(retryingLayer?" · 补放剩 ":" · 本层剩 ")+(current.size()+nextBatch.size())
-                +(nextBatch.isEmpty()?"":" · 本批剩 "+current.size())+" · 总剩 "+remaining+" 格";
-        if(mapArt()&&plan.map.progress!=null){remaining=plan.map.remaining();counts=plan.map.location()+" · 全图剩 "+remaining+" 格 · 遗留 "+plan.map.progress.retained()+" 格";}
-        else if(phase().equals("complete"))remaining=Math.max(remaining,deferred.failures());
+            :place+(retryingLayer?" · 补放剩 ":" · 本层剩 ")+(cells.current.size()+cells.nextBatch.size())
+                +(cells.nextBatch.isEmpty()?"":" · 本批剩 "+cells.current.size())+" · 总剩 "+remaining+" 格";
+        var map=mapSession.progress();if(map!=null){remaining=map.remaining();counts=map.location()+" · 全图剩 "+remaining+" 格 · 遗留 "+map.retained()+" 格";}
+        else if(phase().equals("complete"))remaining=Math.max(remaining,cells.deferred.failures());
         else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
         var lines=new ArrayList<>(List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
             BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts));
-        if(!mapArt()&&workRoute!=null&&!current.isEmpty()&&!phase().equals("complete")&&!phase().equals("verify")){
+        if(!mapArt()&&workRoute!=null&&!cells.current.isEmpty()&&!phase().equals("complete")&&!phase().equals("verify")){
             if(ticks-etaTick>=20){
                 etaTick=ticks;etaSeconds=remainingSeconds();
             }
@@ -820,7 +772,7 @@ public final class GhastBuilder {
     }
     private double remainingSeconds(){
         int first=Math.max(0,Math.min(stop-1,workRoute.batches.size()));
-        var pending=new HashSet<>(current.keySet());pending.addAll(nextBatch.keySet());
+        var pending=new HashSet<>(cells.current.keySet());pending.addAll(cells.nextBatch.keySet());
         double travel=workRoute.remainingSeconds(eyePoint(),first,pending,Math.abs(upperWorkY-baseWorkY));
         if(liveTarget!=null)travel+=.20412*Math.max(0,eyePoint().distance(LayerWorkRoute.point(liveTarget))-workRoute.radius);
         return travel+LayerSweep.receiptSeconds(refillStops.size(),layerSupplyCycles==0);
@@ -828,53 +780,34 @@ public final class GhastBuilder {
     private void estimateLater(){
         // Future inventory and the actual seat height will be known on layer entry. Extrapolate
         // the active plan per remaining cell; replace the projection as each real plan is built.
-        long future=targets.tailMap(layer,false).values().stream().mapToLong(Map::size).sum();
-        int pending=current.size()+nextBatch.size();
+        long future=cells.targets.tailMap(layer,false).values().stream().mapToLong(Map::size).sum();
+        int pending=cells.current.size()+cells.nextBatch.size();
         laterSeconds=pending==0?0:remainingSeconds()*future/pending;
     }
     public static void chunkSnapshot(int x,int z){
         var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
-        if(run.mapArt()){
-            if(run.plan.map.progress!=null)run.plan.map.chunk(MC.level,x,z);
-            for(var p:List.copyOf(run.current.keySet()))if((p.getX()>>4)==x&&(p.getZ()>>4)==z)blockEcho(p,MC.level.getBlockState(p));
-        }else for(var p:run.plan.chunkTargets(x,z))blockEcho(p,MC.level.getBlockState(p));
+        if(!run.mapSession.chunk(x,z))for(var pos:run.plan.chunkTargets(x,z))blockEcho(pos,MC.level.getBlockState(pos));
     }
     public static void blockEcho(BlockPos p,BlockState state) {
         if(!running || instance==null)return;
         var run=instance;
-        if(run.mapArt())run.plan.map.echo(p,state);
+        if(run.mapSession.echo(p,state))return;
         var expected=run.plan.wantedAt(p);
         if(expected==null){
-            if(!run.mapArt() && run.pendingEvidence.remove(p))run.echoed.put(p.immutable(),state);
+            if(run.cells.pendingEvidence.remove(p))run.cells.echoed.put(p.immutable(),state);
             return;
         }
         var layer=run.plan.targets().get(p.getY());
         boolean matches=run.plan.matchesAt(p,expected,state);
-        if(matches)run.materialShortages.remove(p);
-        if(p.equals(run.airProbe)){
-            run.provenAir=matches;run.airProbeRejected=!matches;run.airProbe=null;
-        }
-        if(run.mapArt()){
-            if(run.current.containsKey(p)){
-                run.echoed.put(p.immutable(),state);
-                if(!matches && run.continuous && run.placeAttempts.containsKey(p) && GhastPrinter.protocolRejected(expected,state))run.rememberNative(p,expected);
-            }
-            return;
-        }
-        if(run.pendingEvidence.remove(p) || matches && run.deferred.excluded(p)){
-            if(GhastBlockInteraction.advanced(expected,run.adjustmentBefore.remove(p),state)){
-                run.placeAttempts.put(p.immutable(),1);run.lastProgress=run.ticks;
-            }
-            if(!matches && run.nativePlacement.contains(p) && state.is(expected.getBlock())
-                    && GhastBlockInteraction.difference(expected,state)==GhastBlockInteraction.Kind.REBUILD
-                    && state==run.lastNativeFailure.put(p.immutable(),state)){
+        var receipt=run.cells.receive(p,expected,state,matches);
+        if(receipt.expected()){
+            if(receipt.advanced())run.lastProgress=run.ticks;
+            if(receipt.repeatedFailure()){
                 run.deferUnchanged(p,"两次原生放置得到相同错误状态 · "+GhastBlockInteraction.outstanding(expected,state));return;
             }
-            if(matches && run.intentTick.containsKey(p) && run.phase().equals("cruise"))
-                run.observePlacement(expected.getBlock().asItem());
-            run.intentTick.remove(p);run.deferred.resolved(p);run.deferredPlacement.remove(p);
-            if(matches && !run.current.containsKey(p)){var row=run.targets.get(p.getY());if(row!=null&&row.remove(p)!=null)run.confirmProgress(1);run.nextBatch.remove(p);}
-            if(!matches && run.layerStarted && p.getY()==run.layer && !run.current.containsKey(p)){
+            if(matches && receipt.timed() && run.phase().equals("cruise"))run.observePlacement(expected.getBlock().asItem());
+            if(matches && !run.cells.current.containsKey(p) && run.cells.confirmCell(p))run.confirmProgress(1);
+            if(!matches && run.layerStarted && p.getY()==run.layer && !run.cells.current.containsKey(p)){
                 run.reopenCell(p,expected);
             }
         }
@@ -883,39 +816,33 @@ public final class GhastBuilder {
             run.plan.markNeeded(p,expected);layer=run.plan.targets().get(p.getY());
         }
         if(layer!=null && layer.containsKey(p)) {
-            if(matches && !run.current.containsKey(p) && !run.targets.getOrDefault(p.getY(),Map.of()).containsKey(p))return;
-            run.echoed.put(p.immutable(),state);
+            if(matches && !run.cells.current.containsKey(p) && !run.cells.targets.getOrDefault(p.getY(),Map.of()).containsKey(p))return;
+            run.cells.echoed.put(p.immutable(),state);
             record("server_block",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString()));
             var wanted=layer.get(p);
-            if(!matches && GhastProjectionPlan.requiresRepair(wanted,state))run.replacements.add(p.immutable());
-            if(run.continuous && run.placeAttempts.containsKey(p) && GhastPrinter.protocolRejected(wanted,state)
+            if(!matches && GhastProjectionPlan.requiresRepair(wanted,state))run.cells.replacements.add(p.immutable());
+            if(run.continuous && run.cells.placeAttempts.containsKey(p) && GhastPrinter.protocolRejected(wanted,state)
                     && run.rememberNative(p,wanted))
                 record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",wanted.toString(),
-                    "actual",state.toString(),"attempt",run.placeAttempts.get(p)));
-            var remaining=run.targets.get(p.getY());
-            if((remaining==null || !remaining.containsKey(p)) && !run.plan.matchesAt(p,layer.get(p),state)) {
-                if(remaining==null){remaining=new LinkedHashMap<>();run.targets.put(p.getY(),remaining);}
-                remaining.put(p.immutable(),layer.get(p));
-                if(run.layerStarted && p.getY()==run.layer && !run.deferred.excluded(p))run.reopenCell(p,wanted);
+                    "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
+            if(!matches && run.cells.restoreMissing(p,wanted)){
+                if(run.layerStarted && p.getY()==run.layer && !run.cells.deferred.excluded(p))run.reopenCell(p,wanted);
                 if(run.plan.done() && (run.layerStarted || matchedAtScan || run.totalTargets>=0 && !run.phase().equals("scan") && !run.phase().equals("projection"))){
-                    run.replacements.add(p.immutable());run.localTried.remove(p);
-                    if(run.current.containsKey(p))run.missed.add(p.immutable());
+                    run.cells.markReplacement(p);
                 }
                 run.confirmed=Math.max(0,run.confirmed-1);
-                var previous=run.reversals.get(p);
-                int count=previous!=null && previous.state()==state && run.ticks-previous.tick()<=1200?previous.count()+1:1;
-                run.reversals.put(p.immutable(),new Reversal(state,run.ticks,count));
+                int count=run.cells.reversal(p,state,run.ticks);
                 if(count>=3){
                     String reason="同一位置反复从已确认状态变回 "+state+"，等待现场条件改变";
-                    if(run.current.containsKey(p))run.deferUnchanged(p,reason);
-                    else {run.nextBatch.remove(p);run.deferred.defer(p,wanted.toString(),reason,run.retryingLayer);}
+                    if(run.cells.current.containsKey(p))run.deferUnchanged(p,reason);
+                    else run.cells.deferUnchanged(p,wanted,reason,run.retryingLayer);
                 }
                 record("confirmed_block_changed",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString(),"activeLayer",run.layer));
             }
         }
         if(!matches && state.isAir() && run.hasSelectedBatch() && run.machine.prints(run.continuous,run.supply!=null)
-                && run.current.containsKey(p) && run.replacements.contains(p)){
-            run.intentTick.remove(p);
+                && run.cells.current.containsKey(p) && run.cells.replacements.contains(p)){
+            run.cells.intentTick.remove(p);
             if(!run.repairFunded(p,expected))run.queueShortage(p);
         }
     }
@@ -925,28 +852,28 @@ public final class GhastBuilder {
         var reserved=remainingDemand(have);
         for(var e:use.entrySet()){
             long n=reserved.getOrDefault(e.getKey(),0L);
-            if(!current.containsKey(p))n=e.getKey().getDefaultInstance().isDamageableItem()?Math.max(n,e.getValue()):n+e.getValue();
+            if(!cells.current.containsKey(p))n=e.getKey().getDefaultInstance().isDamageableItem()?Math.max(n,e.getValue()):n+e.getValue();
             if(n>have.getOrDefault(e.getKey(),0L))return false;
         }
         return true;
     }
     private void reopenCell(BlockPos p,BlockState wanted){
-        if(hasSelectedBatch() && !current.containsKey(p)){
+        if(hasSelectedBatch() && !cells.current.containsKey(p)){
             // Keep this load's stock reserved. A spontaneous repair may use only a genuine spare
             // and only if the existing flight still covers it.
-            if(nextBatch.containsKey(p))return;
+            if(cells.nextBatch.containsKey(p))return;
             boolean along=workRoute!=null && workRoute.owner(p)>=Math.max(0,stop-1) && workRoute.owner(p)<route.size();
-            if(!along || !repairFunded(p,wanted)){nextBatch.put(p.immutable(),wanted);return;}
+            if(!along || !repairFunded(p,wanted)){cells.reopenCell(p,wanted,false);return;}
         }
-        current.put(p.immutable(),wanted);missed.add(p.immutable());
+        cells.reopenCell(p,wanted,true);
         if(hasSelectedBatch())printer.refreshProjection(p);
     }
     private void checkBatchStock(Map<Item,Long> have){
-        missingSince.keySet().removeIf(p->!current.containsKey(p) || hasWorkMaterial(Map.entry(p,current.get(p)),have));
+        cells.missingSince.keySet().removeIf(p->!cells.current.containsKey(p) || hasWorkMaterial(Map.entry(p,cells.current.get(p)),have));
         Map<Item,Long> reserved=null;
-        for(var it=batchShortages.iterator();it.hasNext();){
-            var p=it.next();var state=nextBatch.get(p);
-            if(state==null){it.remove();continue;}
+        for(var p:List.copyOf(cells.batchShortages)){
+            var state=cells.nextBatch.get(p);
+            if(state==null){cells.batchShortages.remove(p);continue;}
             if(inspectWork(Map.entry(p,state),have)!=Work.READY)continue;
             var cost=useAt(p,state,have);
             if(reserved==null)reserved=remainingDemand(have);
@@ -958,23 +885,19 @@ public final class GhastBuilder {
             }
             if(!funded)continue;
             for(var e:cost.entrySet())reserved.merge(e.getKey(),e.getValue(),e.getKey().getDefaultInstance().isDamageableItem()?Math::max:Long::sum);
-            it.remove();nextBatch.remove(p);materialShortages.remove(p);current.put(p,state);
-            if(workRoute!=null && workRoute.owner(p)<stop){missed.add(p);localTried.remove(p);}
+            cells.reopenCell(p,state,true);
+            if(workRoute!=null && workRoute.owner(p)<stop){cells.missed.add(p);cells.localTried.remove(p);}
             printer.refreshProjection(p);
         }
     }
     private void deferMissingStock(BlockPos p){
-        if(!replacements.contains(p) && ticks-missingSince.computeIfAbsent(p,k->ticks)<16)return;
+        if(!cells.replacements.contains(p) && ticks-cells.missingSince.computeIfAbsent(p,k->ticks)<16)return;
         queueShortage(p);
     }
     private void queueShortage(BlockPos p){
-        var wanted=current.remove(p);if(wanted==null)return;
-        nextBatch.put(p.immutable(),wanted);
-        materialShortages.add(p.immutable());missingSince.remove(p);
-        if(!replacements.contains(p))batchShortages.add(p.immutable());
-        missed.remove(p);intentTick.remove(p);
+        var wanted=cells.current.get(p);if(!cells.queueShortage(p))return;
         printer.refreshProjection(p);
-        recordLocal(replacements.contains(p)?"replacement_next_batch":"shortage_next_batch",Map.of("layer",layer,"position",p.toShortString(),"wanted",wanted.toString()));
+        recordLocal(cells.replacements.contains(p)?"replacement_next_batch":"shortage_next_batch",Map.of("layer",layer,"position",p.toShortString(),"wanted",wanted.toString()));
     }
     public static void checkpoint() {
         var run=instance;if(run==null || run.journal==null)return;
@@ -982,22 +905,19 @@ public final class GhastBuilder {
         state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}
         if(run.explicitRepair)state.put("repairMode",true);
-        if(!run.replacements.isEmpty())state.put("replacementCells",run.replacements.stream().map(BlockPos::asLong).toList());
-        if(!run.materialShortages.isEmpty())state.put("materialShortages",run.materialShortages.stream().map(BlockPos::asLong).toList());
+        if(!run.cells.replacements.isEmpty())state.put("replacementCells",run.cells.replacements.stream().map(BlockPos::asLong).toList());
+        if(!run.cells.materialShortages.isEmpty())state.put("materialShortages",run.cells.materialShortages.stream().map(BlockPos::asLong).toList());
         state.put("layer",run.layer);state.put("position",position());
         state.put("activeMillis",run.usageClock.activeMillis());
-        state.put("deferredWork",run.journal.ledger(run.deferred));
+        state.put("deferredWork",run.journal.ledger(run.cells.deferred));
         int main=run.layerStarted||run.retryingLayer||run.plan.done()?run.layer:run.resumeLayer;
         if(main!=Integer.MIN_VALUE)state.put("mainLayer",main);
         if(run.workHeightKnown)state.put("workingHeight",run.workY);
         else if(main==run.resumeLayer && Double.isFinite(run.resumeHeight))state.put("workingHeight",run.resumeHeight);
-        if(run.mapArt() && run.plan.map.progress!=null){
-            state.put("remainingBlocks",run.plan.map.remaining());state.put("confirmed",run.plan.map.progress.confirmed());
-            state.put("mapCursor",run.plan.map.progress.cursor);run.journal.mapProgress(run.plan.map.progress);
-        }else if(run.totalTargets>=0){
-            state.put("remainingBlocks",run.targets.values().stream().mapToLong(Map::size).sum());state.put("confirmed",run.confirmed);
+        if(!run.mapSession.checkpoint(state,run.journal) && run.totalTargets>=0){
+            state.put("remainingBlocks",run.cells.targets.values().stream().mapToLong(Map::size).sum());state.put("confirmed",run.confirmed);
         }
-        if(run.phase().equals("complete"))state.put("totalTargets",run.mapArt()?run.plan.map.total():run.totalTargets);
+        if(run.phase().equals("complete"))state.put("totalTargets",run.mapSession.total(run.totalTargets));
         if(run.supply!=null) {state.put("unresolvedOrder",run.supply.pending());state.put("order",run.supply.pendingOrder());state.put("supply",run.supply.checkpoint());}
         if(run.supplyPosition!=null)state.put("supplyAnchor",Map.of("position",List.of(run.supplyPosition.x,run.supplyPosition.y,run.supplyPosition.z),"layer",run.supplyLayer,"continuePrint",run.printAfterSupply));
         run.journal.checkpoint(state,MC.player==null?null:GhastInventory.snapshot());
@@ -1016,19 +936,19 @@ public final class GhastBuilder {
         try {recordLocal("state_transition",machine.move(GhastBuildMachine.State.read(next),supply!=null&&supply.pending(),detail,java.time.Instant.now(),System.nanoTime()));}
         catch(IllegalStateException error){faultEvent(FATAL_PAUSE,"state_transition_rejected",Map.of("next",next,"reason",error.getMessage()));throw error;}
     }
-    private void transition(String next,String detail) {
+    void transition(String next,String detail) {
         printerPermitted=false;priorityTarget=null;
         moveState(next,detail);recordUsage(next,running);status=detail;age=stable=0;retriedLocal=waitingRouteChunk=false;chunkWait="";
         recordLocal("phase",Map.of("phase",next,"detail",detail,"layer",layer,"position",position()));
         if(ticks-lastCheckpointTick>=20 || next.equals("supply") || next.equals("back")){checkpoint();lastCheckpointTick=ticks;}
     }
-    private void back(String next) {
+    void back(String next) {
         back(next,phase().equals("print") || phase().equals("cruise"));
     }
-    private void back(String next,boolean continueHere) {
+    void back(String next,boolean continueHere) {
         if(next.equals("supply") && !phase().equals("paused") && !reconciling) {
             supplyPosition=null;supplyLayer=layer;printAfterSupply=continueHere;
-            supplyWindow=Map.of();supplyBatches=0;supplyStarted=System.currentTimeMillis();supplyCycle=Map.of();
+            supplyWindow=Map.of();supplyBatches=0;supplyStarted=BuildTime.now();supplyCycle=Map.of();
         }
         printer.pause();flight.release();afterBack=next;transition("back","下鞍并在乐魂背顶站稳");
     }
@@ -1077,10 +997,10 @@ public final class GhastBuilder {
         if(chunkWait.isEmpty())chunkWaitSince=age;
         if(!chunkWait.equals(site)){
             chunkWait=site;
-            faultEvent(LOCAL_RECOVER,"chunk_hover_wait",Map.of("site",site,"limitTicks",200,"layer",layer,"remaining",current.size()));
+            faultEvent(LOCAL_RECOVER,"chunk_hover_wait",Map.of("site",site,"limitTicks",200,"layer",layer,"remaining",cells.current.size()));
         }
         if(age-chunkWaitSince>=200){
-            faultEvent(LOCAL_RECOVER,"chunk_hover_timeout",Map.of("site",site,"ticks",age-chunkWaitSince,"remaining",current.size()));
+            faultEvent(LOCAL_RECOVER,"chunk_hover_timeout",Map.of("site",site,"ticks",age-chunkWaitSince,"remaining",cells.current.size()));
             throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,detail);
         }
     }
@@ -1096,7 +1016,7 @@ public final class GhastBuilder {
         if(!journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+journal.failure());
         String warning=BuildProjects.warning();if(!warning.isEmpty())throw new IllegalStateException(warning);
     }
-    private void tick() {
+    void tick() {
         try {
             ticks++;age++;
             dev.cloudflight.compat.AutomationCameraGuard.requireBody();
@@ -1119,7 +1039,8 @@ public final class GhastBuilder {
                 throw new IllegalStateException("玩家打开界面，施工交还手动操作");
             if(!plan.boundScene()){repairProjection();return;}
             if(ticks%20==0) {
-                recordLocal("sample",Map.of("phase",phase(),"layer",layer,"remaining",current.size(),"confirmed",mapArt()&&plan.map.progress!=null?plan.map.progress.confirmed():confirmed,"position",position(),
+                cells.expireReversals(ticks);
+                recordLocal("sample",Map.of("phase",phase(),"layer",layer,"remaining",cells.current.size(),"confirmed",mapSession.confirmed(confirmed),"position",position(),
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
                     "flight",Map.of("velocity",mount().getDeltaMovement().toString(),"mountYaw",mount().getYRot(),"playerYaw",MC.player.getYRot(),
                         "playerPitch",MC.player.getXRot(),"target",String.valueOf(flight.goal()),
@@ -1134,7 +1055,7 @@ public final class GhastBuilder {
             switch(phase()) {
                 case "projection" -> finishProjectionRepair();
                 case "scan" -> scan();
-                case "strip" -> strip();
+                case "strip" -> mapSession.strip();
                 case "back" -> {
                     var ghast=mount();
                     if(equipment.driver()) {
@@ -1173,7 +1094,7 @@ public final class GhastBuilder {
                     if(equipment.driver() && mountId.equals(equipment.mount())) {
                         flight.release();
                         if(!supplyCycle.isEmpty()){
-                            var cycle=new LinkedHashMap<String,Object>(supplyCycle);cycle.put("elapsedMs",supplyStarted==0?0:Math.min(1_000_000_000L,Math.max(0,System.currentTimeMillis()-supplyStarted)));
+                            var cycle=new LinkedHashMap<String,Object>(supplyCycle);cycle.put("elapsedMs",supplyStarted==0?0:Math.min(1_000_000_000L,Math.max(0,BuildTime.now()-supplyStarted)));
                             recordLocal("supply_cycle_finished_v1",cycle);supplyCycle=Map.of();
                         }
                         if(mapArt()){transition("strip","沿地图画条带施工");return;}
@@ -1253,17 +1174,16 @@ public final class GhastBuilder {
     private boolean recoverFlight(Throwable failure,GhastEquipment gear){
         if(!gear.driver() || !gear.harness() || !gear.chest() || !mountId.equals(gear.mount()))throw new IllegalStateException("飞行恢复时失去绑定乐魂或装备");
         if(phase().equals("strip")){
-            stripTry++;stripStand=null;stripPrinting=false;printer.pause();flight.coast();
-            faultEvent(LOCAL_RECOVER,"strip_flight_blocked",Map.of("attempt",stripTry,"reason",failure.getMessage()));return true;
+            mapSession.blocked(failure);return true;
         }
         prune();
         if(liftingDeparture){
             liftingDeparture=false;
-            if(current.containsKey(repairTarget))parkBlockedDeparture(repairTarget);
+            if(cells.current.containsKey(repairTarget))parkBlockedDeparture(repairTarget);
             else{repairTarget=null;repairSearch=null;nextStop();}
             return true;
         }
-        if(retryTarget!=null && current.containsKey(retryTarget)){
+        if(retryTarget!=null && cells.current.containsKey(retryTarget)){
             if(!retryDeparture(retryTarget,flight.goal()) && !liftDeparture(retryTarget))parkBlockedDeparture(retryTarget);
             return true;
         }
@@ -1282,31 +1202,24 @@ public final class GhastBuilder {
         BuildProjects.recordMaterials(plan);
         if(!reconciling)BuildProjects.requireCapacity(plan);
         var blockers=BuildProjects.blockers(onBack());if(!blockers.isEmpty())throw new IllegalStateException(String.join("；",blockers));
-        if(mapArt()){
-            if(explicitRepair){plan.map.progress.reopen();explicitRepair=false;}
-            plan.map.advance();totalTargets=plan.map.total();current=new LinkedHashMap<>();stripStand=null;stripTry=0;
-            if(plan.map.finished()){complete();return;}
-            back("preflight",false);return;
-        }
+        if(mapArt()){totalTargets=mapSession.total(totalTargets);mapSession.scanned(explicitRepair);explicitRepair=false;return;}
         selectScannedWork();
-        if(targets.isEmpty() && !reconciling){complete();return;}
+        if(cells.targets.isEmpty() && !reconciling){complete();return;}
         printer.layer(layer);
-        if(current.isEmpty())printAfterSupply=false;
+        if(cells.current.isEmpty())printAfterSupply=false;
         back(reconciling?"supply":"preflight");
     }
     private void selectScannedWork(){
-        targets.clear();
-        routeRound=0;deferredPlacement.clear();placeAttempts.clear();adjustmentBefore.clear();lastNativeFailure.clear();
-        plan.targets().forEach((y,map)->targets.put(y,new LinkedHashMap<>(map)));
+        cells.loadTargets(plan.targets());routeRound=0;
         totalTargets=plan.totalTargets();
-        if(!targets.isEmpty() && !reconciling && !deferred.retrying() && !explicitRepair){
+        if(!cells.targets.isEmpty() && !reconciling && !cells.deferred.retrying() && !explicitRepair){
             int previous=resumeLayer;
-            resumeLayer=GhastProjectionPlan.startingLayer(targets,plan.highestPlaced()).orElse(plan.highestPlaced());
+            resumeLayer=GhastProjectionPlan.startingLayer(cells.targets,plan.highestPlaced()).orElse(plan.highestPlaced());
             if(resumeLayer!=previous)resumeHeight=Double.NaN;
             recordLocal("starting_layer_selected",Map.of("layer",resumeLayer,"highestPlaced",plan.highestPlaced(),"reason","按投影内已有方块的最高层接续，无已建方块则从最低未建层开始"));
         }
         if(!reconciling && !explicitRepair){
-            int first=deferred.resumeRouteLayer(e->{var row=targets.get(e.pos().getY());return row!=null && row.containsKey(e.pos());});
+            int first=cells.deferred.resumeRouteLayer(e->{var row=cells.targets.get(e.pos().getY());return row!=null && row.containsKey(e.pos());});
             if(first!=Integer.MAX_VALUE){
                 resumeLayer=resumeLayer==Integer.MIN_VALUE?first:Math.min(first,resumeLayer);resumeHeight=Double.NaN;
                 recordLocal("route_work_restored",Map.of("layer",resumeLayer,"reason","按现场缺格恢复先前通道受阻的楼层"));
@@ -1314,12 +1227,12 @@ public final class GhastBuilder {
         }
         reconcileDeferred();
         seedNativeRepairs();
-        recordLocal("projection_scanned",Map.of("targets",targets.values().stream().mapToLong(Map::size).sum(),"materials",GhastSupply.ids(allDemand())));
-        retryingLayer=finishingLayer=routeRefill=layerMaterialsChecked=false;layerStarted=false;workHeightKnown=false;current=new LinkedHashMap<>();
-        layer=reconciling && supplyPosition!=null?supplyLayer:resumeLayer!=Integer.MIN_VALUE?resumeLayer:targets.isEmpty()?0:targets.firstKey();
-        if(deferred.retrying()){
-            retryingLayer=true;for(var pos:deferred.beginRetry()){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));}
-            layer=deferred.completedThrough();workY=deferred.retryHeight();workHeightKnown=true;
+        recordLocal("projection_scanned",Map.of("targets",cells.targets.values().stream().mapToLong(Map::size).sum(),"materials",GhastSupply.ids(allDemand())));
+        retryingLayer=finishingLayer=routeRefill=layerMaterialsChecked=false;layerStarted=false;workHeightKnown=false;
+        layer=reconciling && supplyPosition!=null?supplyLayer:resumeLayer!=Integer.MIN_VALUE?resumeLayer:cells.targets.isEmpty()?0:cells.targets.firstKey();
+        if(cells.deferred.retrying()){
+            retryingLayer=true;cells.beginRetry(cells.deferred.beginRetry());
+            layer=cells.deferred.completedThrough();workY=cells.deferred.retryHeight();workHeightKnown=true;
         }
     }
     private void repairProjection()throws Exception {
@@ -1335,24 +1248,22 @@ public final class GhastBuilder {
         if(plan.unknown()>0 || plan.unknownCost()>0)throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+plan.omissions());
         BuildProjects.recordMaterials(plan);
         if(BuildProjects.data().firstStart(BuildProjects.selected().id()))BuildProjects.requireCapacity(plan);
-        targets.clear();plan.targets().forEach((y,row)->targets.put(y,new LinkedHashMap<>(row)));
+        cells.loadTargets(plan.targets());
         totalTargets=plan.totalTargets();
         seedNativeRepairs();
         reconcileDeferred();boolean materialOperation=supply!=null;
-        current=new LinkedHashMap<>();
-        if(retryingLayer){for(var pos:deferred.beginRetry()){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));}}
-        else {var row=targets.get(layer);if(row!=null)row.forEach((pos,state)->{if(!deferred.excluded(pos))current.put(pos,state);});}
+        if(retryingLayer)cells.beginRetry(cells.deferred.beginRetry());else cells.advanceLayer(layer);
         resumeCruise=false;cruiseGoal=null;routeRound=0;projectionRepair=layerMaterialsChecked=false;
-        recordLocal("projection_restored",Map.of("from",projectionFrom,"remaining",targets.values().stream().mapToLong(Map::size).sum(),"pendingOrder",supply!=null&&supply.pending()));
+        recordLocal("projection_restored",Map.of("from",projectionFrom,"remaining",cells.targets.values().stream().mapToLong(Map::size).sum(),"pendingOrder",supply!=null&&supply.pending()));
         var p=BuildProjects.running();if(p!=null)BuildProjects.log(p,"projection_restored","已恢复绑定投影并重新核对现场",Map.of("from",projectionFrom));
         if(projectionFrom.equals("scan")||projectionFrom.equals("preflight")||projectionFrom.equals("back")&&afterBack.equals("preflight"))back("preflight",false);
         else if(materialOperation){reconciling=true;if(supplyPosition==null){supplyPosition=mount().position();supplyLayer=layer;}back("supply",printAfterSupply);}
         else {supply=null;printAfterSupply=false;transition("choose","工程投影已恢复，重新规划当前层");}
     }
     private Map<Item,Long> allDemand() {
-        if(mapArt())return layerDemand(plan.map.window(MC.level,128,false,0,0,false));
+        if(mapArt())return mapSession.demand();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();
-        targets.values().forEach(row->row.forEach((p,state)->{if(!deferred.failed(p))blocks.put(p,state);}));
+        cells.targets.values().forEach(row->row.forEach((p,state)->{if(!cells.deferred.failed(p))blocks.put(p,state);}));
         return layerDemand(blocks);
     }
     private Vec3 driverOffset(){
@@ -1371,10 +1282,10 @@ public final class GhastBuilder {
         double low=layer+1.3,high=low;
         tallCells.clear();
         if(!retryingLayer){
-            var candidates=new LinkedHashSet<>(plan.tallAt(layer));candidates.addAll(current.keySet());
+            var candidates=new LinkedHashSet<>(plan.tallAt(layer));candidates.addAll(cells.current.keySet());
             for(var p:candidates){
                 double top=GhastProjectionPlan.blockTop(MC.level,p,MC.level.getBlockState(p));
-                var wanted=current.get(p);
+                var wanted=cells.current.get(p);
                 if(wanted!=null)top=Math.max(top,GhastProjectionPlan.blockTop(plan.projectedWorld(),p,wanted));
                 if(top>1){tallCells.add(p);high=Math.max(high,layer+top+.3);}
             }
@@ -1390,36 +1301,27 @@ public final class GhastBuilder {
     }
     private LayerWorkRoute routeFor(double radius){
         if(!Double.isFinite(radius)||radius<=0)throw new IllegalStateException("骑乘眼位超出本层有效打印距离");
-        if(workRoute==null||!workRoute.covers(current.keySet())||Math.abs(workRoute.radius-radius)>.05){
+        if(workRoute==null||!workRoute.covers(cells.current.keySet())||Math.abs(workRoute.radius-radius)>.05){
             prepareLayerHeight();
             var ghast=mount();var offset=driverOffset();
             var from=new LayerRoute.Point(ghast.getX()+offset.x,ghast.getZ()+offset.z);
             var parked=new HashSet<BlockPos>();
-            if(effectiveContinuous())current.forEach((p,state)->{if(stationaryPlacement(p,state))parked.add(p);});
+            if(effectiveContinuous())cells.current.forEach((p,state)->{if(stationaryPlacement(p,state))parked.add(p);});
             var body=ghast.getBoundingBox();
             double clearance=Math.hypot(body.getXsize()/2+.8,body.getZsize()/2+.8)+offset.horizontalDistance();
             double upper=tallCells.isEmpty()?radius:Math.min(radius,radiusAt(upperWorkY));
-            workRoute=new LayerWorkRoute(current.keySet(),from,radius,effectiveContinuous()&&!retryingLayer,parked,tallCells,clearance,upper,upperWorkY-baseWorkY);
+            workRoute=new LayerWorkRoute(cells.current.keySet(),from,radius,effectiveContinuous()&&!retryingLayer,parked,tallCells,clearance,upper,upperWorkY-baseWorkY);
             route=workRoute.route().stops();stop=0;activeLeg=refillLeg=-1;
             planRefills(GhastInventory.counts(false));estimateLater();etaTick=ticks-20;
         }
         return workRoute;
     }
     private Map<Item,Long> currentWindow=Map.of();
-    private Map<Item,Long> windowDemand(){
+    Map<Item,Long> windowDemand(){
+        if(mapArt())return currentWindow=mapSession.windowDemand();
         var have=GhastInventory.counts(false);
-        if(!mapArt()){
-            if(!hasSelectedBatch())return selectBatch(have,false);
-            currentWindow=remainingDemand(have);
-            return currentWindow;
-        }
-        int slots=Math.max(1,GhastMaterialWindow.receiptSlots(GhastInventory.workingSlots(plan.buildItems())));
-        var demand=layerDemand(plan.map.window(MC.level,128,false,0,0,false));
-        var result=new LinkedHashMap<Item,Long>();
-        GhastWorkBatch.plan(demand,demand,slots,i->i.getDefaultInstance().getMaxStackSize())
-            .forEach((item,n)->result.put(item,n.longValue()));
-        currentWindow=result;
-        return result;
+        if(!hasSelectedBatch())return selectBatch(have,false);
+        return currentWindow=remainingDemand(have);
     }
     private Map<Item,Long> useAt(BlockPos pos,BlockState wanted,Map<Item,Long> have){
         if(freshIntent(pos) || plan.matchesAt(pos,wanted,MC.level.getBlockState(pos)))return Map.of();
@@ -1430,7 +1332,7 @@ public final class GhastBuilder {
     }
     private Map<Item,Long> remainingDemand(Map<Item,Long> have){
         var result=new LinkedHashMap<Item,Long>();
-        current.forEach((p,state)->useAt(p,state,have).forEach((item,n)->result.merge(item,n,
+        cells.current.forEach((p,state)->useAt(p,state,have).forEach((item,n)->result.merge(item,n,
             item.getDefaultInstance().isDamageableItem()?Math::max:Long::sum)));
         return result;
     }
@@ -1438,17 +1340,17 @@ public final class GhastBuilder {
     private Map<Item,Long> selectBatch(Map<Item,Long> have,boolean received){
         prepareLayerHeight();
         var work=routeFor(radiusAt(baseWorkY));
-        var cells=new ArrayList<BlockPos>(current.size());
-        for(var leg:work.batches)for(var p:leg)if(current.containsKey(p))cells.add(p);
+        var cellsInOrder=new ArrayList<BlockPos>(cells.current.size());
+        for(var leg:work.batches)for(var p:leg)if(cells.current.containsKey(p))cellsInOrder.add(p);
         var priority=new HashSet<BlockPos>();
         if(!received && !hasSelectedBatch()){
-            for(var p:materialShortages)if(current.containsKey(p))priority.add(p);
-            for(var p:replacements)if(current.containsKey(p) && MC.level.hasChunkAt(p) && MC.level.getBlockState(p).isAir())priority.add(p);
+            for(var p:cells.materialShortages)if(cells.current.containsKey(p))priority.add(p);
+            for(var p:cells.replacements)if(cells.current.containsKey(p) && MC.level.hasChunkAt(p) && MC.level.getBlockState(p).isAir())priority.add(p);
         }
-        // Reserve shortages and mined cells on the next load, then fill it with the next ordinary
+        // Reserve shortages and mined cellsInOrder on the next load, then fill it with the next ordinary
         // route prefix. Keep the physical order within both groups.
-        if(!priority.isEmpty())cells.sort(Comparator.comparing(p->!priority.contains(p)));
-        var uses=cells.stream().map(p->useAt(p,current.get(p),have)).toList();
+        if(!priority.isEmpty())cellsInOrder.sort(Comparator.comparing(p->!priority.contains(p)));
+        var uses=cellsInOrder.stream().map(p->useAt(p,cells.current.get(p),have)).toList();
         int slots=received?0:GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
         ToIntFunction<Item> mergeRoom=received?i->0:GhastInventory::mergeRoom;
         ToIntFunction<Item> size=i->i.getDefaultInstance().getMaxStackSize();
@@ -1457,36 +1359,30 @@ public final class GhastBuilder {
         var batch=LayerSupplyRoute.prefix(uses,first,have,slots,mergeRoom,size,reusable);
         // A partial delivery or a full inventory can leave the first action unfunded.
         // Keep it queued and work the first feasible consecutive run to free useful space.
-        while(first<cells.size() && batch.end()==first){
+        while(first<cellsInOrder.size() && batch.end()==first){
             first++;
             batch=LayerSupplyRoute.prefix(uses,first,have,slots,mergeRoom,size,reusable);
         }
-        if(first==cells.size() || batch.end()==first){
+        if(first==cellsInOrder.size() || batch.end()==first){
             var missing=uses.isEmpty()?Map.of():GhastSupply.ids(uses.get(0));
-            throw new NoSupplySpace("背包无法完成路线首个位置 "+(cells.isEmpty()?"":cells.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
+            throw new NoSupplySpace("背包无法完成路线首个位置 "+(cellsInOrder.isEmpty()?"":cellsInOrder.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
         }
-        var selected=new ConcurrentHashMap<BlockPos,BlockState>();
-        for(int i=0;i<cells.size();i++){
-            var p=cells.get(i);
-            if(i>=first && i<batch.end())selected.put(p,current.get(p));else nextBatch.put(p,current.get(p));
+        if(!hasSelectedBatch() || batch.end()-first!=cells.current.size()){
+            printer.layer(layer);showBatch(cells.fund(cellsInOrder,first,batch.end()));
         }
-        if(!hasSelectedBatch() || selected.size()!=current.size()){
-            printer.layer(layer);
-            current=selected;showBatch(selected);
-        }
-        if((first>0 || !priority.isEmpty()) && selected.size()<cells.size()){
+        if((first>0 || !priority.isEmpty()) && cells.current.size()<cellsInOrder.size()){
             // A hole or a reserved repair can put this set outside the ordinary prefix.
             workRoute=null;routeFor(radiusAt(baseWorkY));
         }
         currentWindow=batch.demand();
-        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",stop,"blocks",current.size(),
-            "nextBatch",nextBatch.size(),"pickupSlots",slots,"afterReceipt",received,"demand",GhastSupply.ids(currentWindow)));
+        recordLocal("direct_supply_route_planned",Map.of("layer",layer,"fromStop",stop,"blocks",cells.current.size(),
+            "nextBatch",cells.nextBatch.size(),"pickupSlots",slots,"afterReceipt",received,"demand",GhastSupply.ids(currentWindow)));
         return currentWindow;
     }
     private void seedNativeRepairs(){
-        targets.values().forEach(row->row.forEach((p,state)->{
+        cells.targets.values().forEach(row->row.forEach((p,state)->{
             var actual=MC.level.getBlockState(p);
-            if(GhastProjectionPlan.requiresRepair(state,actual))replacements.add(p.immutable());
+            if(GhastProjectionPlan.requiresRepair(state,actual))cells.replacements.add(p.immutable());
             if(GhastPrinter.protocolRejected(state,actual))rememberNative(p,state);
         }));
     }
@@ -1515,22 +1411,22 @@ public final class GhastBuilder {
     }
     private boolean reviewSupplyTargets(Map<Item,Long> have){
         prune();
-        for(var entry:List.copyOf(current.entrySet()))if(!freshIntent(entry.getKey()) && inspectWork(entry,have)==Work.BLOCKED)
+        for(var entry:List.copyOf(cells.current.entrySet()))if(!freshIntent(entry.getKey()) && inspectWork(entry,have)==Work.BLOCKED)
             deferPlacement(entry.getKey(),"补料前现场复核：当前不满足放置条件");
         boolean funded=hasLayerMaterial(have);
         if(!funded && hasPlaceableTarget() && !awaitingConfirmation())return false;
         String next=awaitingConfirmation()?"confirm":funded?"arm":"choose";
         refillTarget=null;supplyWindow=Map.of();printAfterSupply=false;
-        faultEvent(LOCAL_RECOVER,"supply_targets_reviewed",Map.of("layer",layer,"remaining",current.size(),"next",next));
+        faultEvent(LOCAL_RECOVER,"supply_targets_reviewed",Map.of("layer",layer,"remaining",cells.current.size(),"next",next));
         transition(next,"核对现场和回执后，不再重复空补货");return true;
     }
     private void supplyAtAnchor()throws Exception {
         if(supply==null){
             if(!reconciling && !mapArt()){
                 prune();
-                if(current.isEmpty() || awaitingConfirmation()){
+                if(cells.current.isEmpty() || awaitingConfirmation()){
                     refillTarget=null;supplyWindow=Map.of();printAfterSupply=false;
-                    transition(current.isEmpty()?"choose":"confirm","补料前已完成当前层放置，先核对服务端确认");return;
+                    transition(cells.current.isEmpty()?"choose":"confirm","补料前已完成当前层放置，先核对服务端确认");return;
                 }
                 if(!hasPlaceableTarget()){
                     refillTarget=null;supplyWindow=Map.of();printAfterSupply=false;
@@ -1546,7 +1442,7 @@ public final class GhastBuilder {
                 }
             }
             if(!reconciling && refillTarget!=null){
-                var wanted=current.get(refillTarget);
+                var wanted=cells.current.get(refillTarget);
                 if(wanted==null || inspectWork(Map.entry(refillTarget,wanted),GhastInventory.counts(false))!=Work.NEEDS_MATERIAL){
                     refillTarget=null;
                     if(!hasSelectedBatch()){supplyWindow=currentWindow=Map.of();transition("arm","当前方块已完成或背包已有材料，回到原工位");return;}
@@ -1556,13 +1452,13 @@ public final class GhastBuilder {
             if(supplyWindow.isEmpty()){
                 if(++supplyPlanRetries<=2){
                     workRoute=null;stop=0;routeRefill=layerMaterialsChecked=false;
-                    faultEvent(LOCAL_RECOVER,"supply_plan_retry",Map.of("attempt",supplyPlanRetries,"layer",layer,"remaining",current.size()));
+                    faultEvent(LOCAL_RECOVER,"supply_plan_retry",Map.of("attempt",supplyPlanRetries,"layer",layer,"remaining",cells.current.size()));
                     transition("choose","备料计划为空，重新核对当前目标与施工路线（"+supplyPlanRetries+"/2）");return;
                 }
                 var have=GhastInventory.counts(false);if(reviewSupplyTargets(have))return;
-                var target=current.entrySet().stream().filter(entry->inspectWork(entry,have)==Work.NEEDS_MATERIAL).findFirst();
+                var target=cells.current.entrySet().stream().filter(entry->inspectWork(entry,have)==Work.NEEDS_MATERIAL).findFirst();
                 String example=target.map(e->" · 首个待建方块 "+net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock())+" "+e.getKey().toShortString()).orElse("");
-                throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+current.size()+" 个待核对目标"+example);
+                throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+cells.current.size()+" 个待核对目标"+example);
             }
             supply=GhastSupply.direct(supplyWindow,false);supply.essential(currentWindow);
         }
@@ -1574,22 +1470,22 @@ public final class GhastBuilder {
         if(withdrawals>0)layerSupplyCycles++;
         supplyBatches++;
         var have=GhastInventory.counts(false);
-        boolean targetMissing=requestedTarget!=null && current.containsKey(requestedTarget) && inspectWork(Map.entry(requestedTarget,current.get(requestedTarget)),have)==Work.NEEDS_MATERIAL;
+        boolean targetMissing=requestedTarget!=null && cells.current.containsKey(requestedTarget) && inspectWork(Map.entry(requestedTarget,cells.current.get(requestedTarget)),have)==Work.NEEDS_MATERIAL;
         if(!reconciling && withdrawals==0 && (targetMissing || !hasLayerMaterial(have))){
             if(reviewSupplyTargets(have))return;
             if(targetMissing)throw new IllegalStateException("工位补货结束后仍缺少 "+requestedTarget.toShortString()+" 所需材料，请核对散装库存和背包余位");
             throw new IllegalStateException("核料结果与当前可施工目标不一致，已停止空补货循环；请重新核对材料与背包空位");
         }
         long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
-        if(!reconciling && !mapArt() && hasSelectedBatch() && !current.isEmpty()){
-            int before=current.size();
+        if(!reconciling && !mapArt() && hasSelectedBatch() && !cells.current.isEmpty()){
+            int before=cells.current.size();
             selectBatch(have,true);
-            if(current.size()<before){
+            if(cells.current.size()<before){
                 if(activeLeg>=0){stop=activeLeg;activeLeg=-1;}
                 printAfterSupply=false;
             }
         }
-        var cycle=Map.<String,Object>of("retry",supplyBatches,"elapsedMs",supplyStarted==0?0:Math.max(0,System.currentTimeMillis()-supplyStarted),
+        var cycle=Map.<String,Object>of("retry",supplyBatches,"elapsedMs",supplyStarted==0?0:Math.max(0,BuildTime.now()-supplyStarted),
             "count",1,"withdrawals",withdrawals,"remaining",missing,"itemTypes",supplyWindow.size(),"outcome",reconciling?"original_reconciled":missing==0?"window_ready":"capacity_reached");
         recordLocal("supply_materials_ready_v1",cycle);
         supplyWindow=Map.of();
@@ -1614,7 +1510,7 @@ public final class GhastBuilder {
             auxiliary.merge(item,1L,item.getDefaultInstance().isDamageableItem()?Math::max:Long::sum);
         }
     }
-    private Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks){
+    Map<Item,Long> layerDemand(Map<BlockPos,BlockState> blocks){
         var result=new LinkedHashMap<Item,Long>();var aux=new LinkedHashMap<Item,Long>();
         var loose=GhastInventory.counts(false);
         blocks.forEach((p,state)->accumulate(p,state,loose,result,aux));
@@ -1625,19 +1521,19 @@ public final class GhastBuilder {
         plannedShortage=null;refillLeg=-1;refillStops=List.of();
         if(workRoute==null||workRoute.batches.isEmpty())return;
         int first=Math.max(0,stop-1),slots=Math.max(1,GhastMaterialWindow.receiptSlots(GhastInventory.workingSlots(plan.buildItems())));
-        var cells=new ArrayList<BlockPos>();var uses=new ArrayList<Map<Item,Long>>();var palette=new HashSet<>(plan.buildItems());
+        var positions=new ArrayList<BlockPos>();var uses=new ArrayList<Map<Item,Long>>();var palette=new HashSet<>(plan.buildItems());
         for(int i=first;i<workRoute.batches.size();i++)for(var p:workRoute.batches.get(i)){
-            var state=current.getOrDefault(p,nextBatch.get(p));
+            var state=cells.current.getOrDefault(p,cells.nextBatch.get(p));
             if(state==null)continue;
             var use=useAt(p,state,have);
-            if(!use.isEmpty()){cells.add(p);uses.add(use);palette.addAll(use.keySet());}
+            if(!use.isEmpty()){positions.add(p);uses.add(use);palette.addAll(use.keySet());}
         }
         var carried=new HashMap<>(have);carried.keySet().retainAll(palette);
         var handoffs=LayerSupplyRoute.stops(uses,carried,slots,i->i.getDefaultInstance().getMaxStackSize(),i->i.getDefaultInstance().isDamageableItem());
         var stops=new ArrayList<Map<String,Object>>();
         var points=workRoute.route().stops();
         for(int index:handoffs){
-            var p=cells.get(index);int leg=workRoute.owner(p);
+            var p=positions.get(index);int leg=workRoute.owner(p);
             int anchor=refillAnchor(leg,first,p);
             var from=leg==0?workRoute.start:points.get(leg-1);var end=points.get(leg);
             var window=LayerSweep.window(from,end,LayerWorkRoute.point(p),workRoute.radiusAt(leg));
@@ -1652,13 +1548,13 @@ public final class GhastBuilder {
         if(leg<=first||leg>=points.size())return -1;
         var a=leg<2?workRoute.start:points.get(leg-2);var b=points.get(leg-1);
         boolean natural=LayerSweep.turn(a,b,points.get(leg))>1 || workRoute.batches.get(leg-1).stream()
-            .anyMatch(q->current.containsKey(q)&&stationaryPlacement(q,current.get(q)));
+            .anyMatch(q->cells.current.containsKey(q)&&stationaryPlacement(q,cells.current.get(q)));
         return natural && b.distance(LayerWorkRoute.point(target))<=workRoute.radiusAt(leg)+3 ? leg-1 : -1;
     }
     private boolean refillAtStop(Map<Item,Long> loose){
         if(hasSelectedBatch()||activeLeg!=refillLeg||refillLeg<0||plannedShortage==null||liveTarget!=null)return false;
         refillLeg=-1;
-        if(!current.containsKey(plannedShortage))return false;
+        if(!cells.current.containsKey(plannedShortage))return false;
         windowDemand();
         if(currentWindow.entrySet().stream().noneMatch(e->e.getValue()>loose.getOrDefault(e.getKey(),0L)
                 && (GhastInventory.emptySlots()>0 || GhastInventory.mergeRoom(e.getKey())>0)))return false;
@@ -1667,29 +1563,29 @@ public final class GhastBuilder {
     private boolean dueRefill(Vec3 eye,double reach,Map<Item,Long> loose){
         checkBatchStock(loose);
         var candidates=new LinkedHashSet<BlockPos>();
-        if(workRoute==null)candidates.addAll(replacements);
+        if(workRoute==null)candidates.addAll(cells.replacements);
         else{
             for(var p:workRoute.near(eye.x,eye.z,reach))
-                if(replacements.contains(p) || activeLeg>=0 && workRoute.owner(p)==activeLeg)candidates.add(p);
-            for(var p:missed)if(replacements.contains(p))candidates.add(p);
+                if(cells.replacements.contains(p) || activeLeg>=0 && workRoute.owner(p)==activeLeg)candidates.add(p);
+            for(var p:cells.missed)if(cells.replacements.contains(p))candidates.add(p);
         }
         if(plannedShortage!=null)candidates.add(plannedShortage);
         if(liveTarget!=null)candidates.add(liveTarget);
         for(var p:candidates){
-            var state=current.get(p);
+            var state=cells.current.get(p);
             if(state==null || freshIntent(p) || eye.distanceToSqr(Vec3.atCenterOf(p))>=reach*reach ||
                     inspectWork(Map.entry(p,state),loose)!=Work.NEEDS_MATERIAL)continue;
             boolean due=workRoute==null || workRoute.owner(p)<stop || p.equals(liveTarget) || p.equals(retryTarget);
-            if(hasSelectedBatch() && (due || replacements.contains(p))){
+            if(hasSelectedBatch() && (due || cells.replacements.contains(p))){
                 deferMissingStock(p);
-                if(current.isEmpty()){printer.pause();flight.coast();transition("choose","缺料位置已并入下一批，核对同层路线");return true;}
+                if(cells.current.isEmpty()){printer.pause();flight.coast();transition("choose","缺料位置已并入下一批，核对同层路线");return true;}
                 continue;
             }
             if(!due)continue;
             if(!GhastPlacement.rangeOnly(continuous,nativePlacement(p,state),MC.level.getBlockState(p))
                     && !canClickFrom(p,state,eye))continue;
             refillTarget=p;
-            recordLocal("in_range_refill",Map.of("position",p.toShortString(),"layer",layer,"replacement",replacements.contains(p)));
+            recordLocal("in_range_refill",Map.of("position",p.toShortString(),"layer",layer,"replacement",cells.replacements.contains(p)));
             if(phase().equals("cruise"))settle("supply","轮到当前方块，背包缺料，原位补货");
             else back("supply",true);
             return true;
@@ -1700,21 +1596,21 @@ public final class GhastBuilder {
         var actual=MC.level.getBlockState(p);double reach=MC.player.blockInteractionRange()-.15;
         if(!actual.canBeReplaced())return GhastPlacement.visibleHit(MC.level,MC.player,eye,p,null,reach)!=null;
         var side=GhastPlacement.supportAt(MC.level,p,wanted);
-        if(side==null)return realFace(p,eye)!=null;
+        if(side==null)return mapSession.realFace(p,eye)!=null;
         return GhastPlacement.visibleHit(MC.level,MC.player,eye,p.relative(side),side.getOpposite(),reach)!=null
             || GhastPlacement.lanternSideHit(MC.player,eye,p,wanted,reach)!=null;
     }
     private void prune() {
         var completed=new ArrayList<BlockPos>();
-        for(var ack:echoed.entrySet()){
-            var p=ack.getKey();var wanted=current.get(p);
+        for(var ack:cells.echoed.entrySet()){
+            var p=ack.getKey();var wanted=cells.current.get(p);
             if(wanted!=null && MC.level.hasChunkAt(p) && plan.matchesAt(p,wanted,ack.getValue()) && plan.matchesAt(p,wanted,MC.level.getBlockState(p)))completed.add(p);
         }
         var placedItems=new LinkedHashMap<String,Long>();
-        for(var p:completed)if(placeAttempts.containsKey(p))placedItems.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(targetAt(p).getBlock()).toString(),1L,Long::sum);
+        for(var p:completed)if(cells.placeAttempts.containsKey(p))placedItems.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(targetAt(p).getBlock()).toString(),1L,Long::sum);
         long placed=placedItems.values().stream().mapToLong(Long::longValue).sum();
-        for(var p:completed){replacements.remove(p);materialShortages.remove(p);intentTick.remove(p);missed.remove(p);localTried.remove(p);targets.get(p.getY()).remove(p);current.remove(p);deferred.resolved(p);echoed.remove(p);placeAttempts.remove(p);nativePlacement.remove(p);workMaterials.remove(p);deferredPlacement.remove(p);adjustmentBefore.remove(p);lastNativeFailure.remove(p);}
-        var rows=targets.headMap(layer,true).entrySet().iterator();
+        completed.forEach(cells::confirmCell);
+        var rows=cells.targets.headMap(layer,true).entrySet().iterator();
         while(rows.hasNext()) {
             var row=rows.next();
             if(row.getValue().isEmpty()) {
@@ -1729,14 +1625,14 @@ public final class GhastBuilder {
             }
             supplyPlanRetries=0;
             confirmProgress(completed.size());lastProgress=ticks;routeRound=confirmationWaits=0;
-            recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed,"placed",placed,"items",placedItems));
+            recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",cells.current.size(),"total",confirmed,"placed",placed,"items",placedItems));
         }
     }
     private void confirmProgress(int count){confirmed+=count;flightRecoveryWaits=continuousFailures=0;if(stationaryFallback)fallbackProgress=true;}
     private void choose() {
         if(mapArt()){transition("arm","准备地图画条带工位");return;}
         if(continuous)flight.coast();prune();
-        if(!mapArt())for(var e:List.copyOf(current.entrySet())){
+        for(var e:List.copyOf(cells.current.entrySet())){
             var p=e.getKey();if(!MC.level.hasChunkAt(p))continue;
             var actual=MC.level.getBlockState(p);
             if(plan.matchesAt(p,e.getValue(),actual))continue;
@@ -1749,70 +1645,69 @@ public final class GhastBuilder {
         if(hasSelectedBatch() && layerMaterialsChecked){
             var have=GhastInventory.counts(false);
             checkBatchStock(have);
-            for(var e:List.copyOf(current.entrySet()))if(!freshIntent(e.getKey()) && inspectWork(e,have)==Work.NEEDS_MATERIAL)deferMissingStock(e.getKey());
+            for(var e:List.copyOf(cells.current.entrySet()))if(!freshIntent(e.getKey()) && inspectWork(e,have)==Work.NEEDS_MATERIAL)deferMissingStock(e.getKey());
             routeRefill=false;
-            if(!current.isEmpty())shortageReviewSince=-1;
-            else if(!batchShortages.isEmpty()){
+            if(!cells.current.isEmpty())shortageReviewSince=-1;
+            else if(!cells.batchShortages.isEmpty()){
                 if(shortageReviewSince<0)shortageReviewSince=ticks;
                 if(ticks-shortageReviewSince<12){status="换批前核对本批剩余材料";return;}
             }
-            if(!missingSince.isEmpty() && !hasLayerMaterial(have)){status="核对本批背包与切换中的快捷栏";return;}
+            if(!cells.missingSince.isEmpty() && !hasLayerMaterial(have)){status="核对本批背包与切换中的快捷栏";return;}
         }
-        for(var e:deferred.entries())if(deferred.excluded(e.pos()) && MC.level.hasChunkAt(e.pos())){
-            var row=targets.get(e.pos().getY());
-            if(!pendingEvidence.contains(e.pos()) && row!=null && row.containsKey(e.pos())
-                && (!deferred.failed(e.pos()) || echoed.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),echoed.get(e.pos())))
-                && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){row.remove(e.pos());current.remove(e.pos());nextBatch.remove(e.pos());deferred.resolved(e.pos());}
+        for(var e:cells.deferred.entries())if(cells.deferred.excluded(e.pos()) && MC.level.hasChunkAt(e.pos())){
+            var row=cells.targets.get(e.pos().getY());
+            if(!cells.pendingEvidence.contains(e.pos()) && row!=null && row.containsKey(e.pos())
+                && (!cells.deferred.failed(e.pos()) || cells.echoed.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),cells.echoed.get(e.pos())))
+                && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){if(cells.confirmCell(e.pos()))confirmProgress(1);}
         }
         revisitBlockedDepartures();
-        if(current.isEmpty() && hasSelectedBatch() && pauseAtBatchEnd())return;
-        if(current.isEmpty() && !nextBatch.isEmpty()){
+        if(cells.current.isEmpty() && hasSelectedBatch() && pauseAtBatchEnd())return;
+        if(cells.current.isEmpty() && !cells.nextBatch.isEmpty()){
             int leg=Math.max(0,stop-1);
             boolean follow=workRoute!=null && !retryingLayer && !finishingLayer
-                && nextBatch.keySet().stream().allMatch(p->workRoute.owner(p)>=leg);
-            current=new LinkedHashMap<>(nextBatch);nextBatch.clear();
+                && cells.nextBatch.keySet().stream().allMatch(p->workRoute.owner(p)>=leg);
+            cells.beginNextBatch();
             boolean restored=newBatch();resetBatchRoute(follow && !restored);finishingLayer=false;printAfterSupply=false;
             // External placements in the queued portion can already have a server echo.
             prune();
         }
-        if(current.isEmpty()){
+        if(cells.current.isEmpty()){
             finishingLayer=layerMaterialsChecked=false;
-            if(retryingLayer){deferred.finishRetry();retryingLayer=false;retryTarget=null;}
-            else if(layerStarted && layer>deferred.completedThrough()){
-                deferred.completed(layer);recordLocal("layer_processed",Map.of("layer",layer,"deferred",deferred.entries().size()));
+            if(retryingLayer){cells.deferred.finishRetry();retryingLayer=false;retryTarget=null;}
+            else if(layerStarted && layer>cells.deferred.completedThrough()){
+                cells.deferred.completed(layer);recordLocal("layer_processed",Map.of("layer",layer,"deferred",cells.deferred.entries().size()));
             }
             layerStarted=false;
-            var due=deferred.beginRetry();
+            var due=cells.deferred.beginRetry();
             if(!due.isEmpty()){
-                retryingLayer=true;current=new LinkedHashMap<>();newBatch();resetWorkRoute();
-                for(var pos:due){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));else deferred.resolved(pos);}
-                if(!Double.isFinite(deferred.retryHeight()))deferred.retryHeight(mount().getY());
-                workY=deferred.retryHeight();workHeightKnown=true;
-                recordLocal("deferred_retry_started",Map.of("afterLayer",layer,"count",current.size(),"height",workY));
-                if(current.isEmpty()){transition("choose","缓存已在现场完成，继续向上施工");return;}
+                retryingLayer=true;cells.beginRetry(due);newBatch();resetWorkRoute();
+                if(!Double.isFinite(cells.deferred.retryHeight()))cells.deferred.retryHeight(mount().getY());
+                workY=cells.deferred.retryHeight();workHeightKnown=true;
+                recordLocal("deferred_retry_started",Map.of("afterLayer",layer,"count",cells.current.size(),"height",workY));
+                if(cells.current.isEmpty()){transition("choose","缓存已在现场完成，继续向上施工");return;}
             }else{
-                var next=targets.entrySet().stream().filter(e->e.getKey()>deferred.completedThrough()
-                    && e.getValue().keySet().stream().anyMatch(p->!deferred.excluded(p))).findFirst();
-                if(next.isEmpty()){deferred.finishTop();transition("verify","正常施工结束，核对已放置与遗留清单");return;}
+                var next=cells.targets.entrySet().stream().filter(e->e.getKey()>cells.deferred.completedThrough()
+                    && e.getValue().keySet().stream().anyMatch(p->!cells.deferred.excluded(p))).findFirst();
+                if(next.isEmpty()){cells.deferred.finishTop();transition("verify","正常施工结束，核对已放置与遗留清单");return;}
                 // Empty physical layers also complete the preceding cache's Y+1 dependency.
-                if(next.get().getKey()>deferred.completedThrough()+1L && deferred.completedThrough()!=Integer.MIN_VALUE){
-                    deferred.completed(next.get().getKey()-1);transition("choose","跨过无施工目标的高度，检查到期补放");return;
+                if(next.get().getKey()>cells.deferred.completedThrough()+1L && cells.deferred.completedThrough()!=Integer.MIN_VALUE){
+                    cells.deferred.completed(next.get().getKey()-1);transition("choose","跨过无施工目标的高度，检查到期补放");return;
                 }
                 advanceLayer(next.get().getKey());
             }
         }
-        for(var e:List.copyOf(current.entrySet())){
+        for(var e:List.copyOf(cells.current.entrySet())){
             if(!MC.level.hasChunkAt(e.getKey()))continue;
             if(retryingLayer && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))
                     && !placeable(e.getKey(),e.getValue()))deferPlacement(e.getKey(),"上层完成后仍不满足支撑或放置条件");
         }
-        if(current.isEmpty()){transition("choose","本批无法放置位置已记录，继续向上");return;}
+        if(cells.current.isEmpty()){transition("choose","本批无法放置位置已记录，继续向上");return;}
         if(awaitingConfirmation()){printer.pause();flight.coast();transition("confirm","本层已放置，等待服务端确认");return;}
         if(!hasPlaceableTarget()){
-            if(current.keySet().stream().anyMatch(p->!MC.level.hasChunkAt(p))){
+            if(cells.current.keySet().stream().anyMatch(p->!MC.level.hasChunkAt(p))){
                 waitForChunk("work","等待当前工位区块加载");return;
             }
-            for(var e:List.copyOf(current.entrySet()))if(!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
+            for(var e:List.copyOf(cells.current.entrySet()))if(!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
                 deferPlacement(e.getKey(),plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
             transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
@@ -1830,19 +1725,19 @@ public final class GhastBuilder {
     }
     private void confirm(){
         printer.pause();flight.coast();prune();
-        if((retryingLayer||finishingLayer)&&retryTarget!=null&&!current.containsKey(retryTarget)){
+        if((retryingLayer||finishingLayer)&&retryTarget!=null&&!cells.current.containsKey(retryTarget)){
             retryTarget=null;transition("choose","当前目标已获确认，继续处理本层剩余");return;
         }
-        if(current.isEmpty())transition("choose","本层服务端确认完成");
-        else if(age>=12 && !awaitingConfirmation() && (retryTarget==null || !current.containsKey(retryTarget)
-                || !plan.matchesAt(retryTarget,current.get(retryTarget),MC.level.getBlockState(retryTarget)))){
+        if(cells.current.isEmpty())transition("choose","本层服务端确认完成");
+        else if(age>=12 && !awaitingConfirmation() && (retryTarget==null || !cells.current.containsKey(retryTarget)
+                || !plan.matchesAt(retryTarget,cells.current.get(retryTarget),MC.level.getBlockState(retryTarget)))){
             transition("choose","回执等待窗口已过，重新规划仍然缺失的方块");
         }
         else if(age>80){
-            faultEvent(LOCAL_RECOVER,"continuous_confirmation_timeout",Map.of("layer",layer,"remaining",current.size(),"attempt",++confirmationWaits));
+            faultEvent(LOCAL_RECOVER,"continuous_confirmation_timeout",Map.of("layer",layer,"remaining",cells.current.size(),"attempt",++confirmationWaits));
             if(confirmationWaits>=3){
-                for(var p:List.copyOf(current.keySet()))if(plan.matchesAt(p,current.get(p),MC.level.getBlockState(p))){
-                    pendingEvidence.add(p);deferPlacement(p,"等待服务端方块或区块确认");
+                for(var p:List.copyOf(cells.current.keySet()))if(plan.matchesAt(p,cells.current.get(p),MC.level.getBlockState(p))){
+                    cells.pendingEvidence.add(p);deferPlacement(p,"等待服务端方块或区块确认");
                 }
             }
             transition("choose","确认超时，重新核对未确认部分");
@@ -1857,19 +1752,19 @@ public final class GhastBuilder {
         if(inventory!=null&&!hasWorkMaterial(e,inventory))return Work.NEEDS_MATERIAL;
         return Work.READY;
     }
-    private boolean hasLayerMaterial(Map<Item,Long> loose){
-        var cached=stockedTarget==null?null:current.get(stockedTarget);
+    boolean hasLayerMaterial(Map<Item,Long> loose){
+        var cached=stockedTarget==null?null:cells.current.get(stockedTarget);
         if(cached!=null && inspectWork(Map.entry(stockedTarget,cached),loose)==Work.READY)return true;
-        for(var entry:current.entrySet())if(inspectWork(entry,loose)==Work.READY){stockedTarget=entry.getKey();return true;}
+        for(var entry:cells.current.entrySet())if(inspectWork(entry,loose)==Work.READY){stockedTarget=entry.getKey();return true;}
         stockedTarget=null;return false;
     }
     private boolean hasPlaceableTarget(){
-        return current.entrySet().stream().anyMatch(e->inspectWork(e,null)==Work.READY);
+        return cells.current.entrySet().stream().anyMatch(e->inspectWork(e,null)==Work.READY);
     }
-    private boolean awaitingConfirmation(){
-        return !current.isEmpty() && current.entrySet().stream().allMatch(e->freshIntent(e.getKey()) || inspectWork(e,null)==Work.AWAITING_ECHO);
+    boolean awaitingConfirmation(){
+        return !cells.current.isEmpty() && cells.current.entrySet().stream().allMatch(e->freshIntent(e.getKey()) || inspectWork(e,null)==Work.AWAITING_ECHO);
     }
-    private boolean hasWorkMaterial(Map.Entry<BlockPos,BlockState> target,Map<Item,Long> loose){
+    boolean hasWorkMaterial(Map.Entry<BlockPos,BlockState> target,Map<Item,Long> loose){
         var adjust=GhastBuildTools.adjustmentItem(target.getValue(),MC.level.getBlockState(target.getKey()));
         if(adjust==Items.AIR)return true;
         if(adjust!=null){
@@ -1877,7 +1772,7 @@ public final class GhastBuilder {
             return loose.getOrDefault(adjust,0L)>0;
         }
         var work=workAt(target.getKey());
-        if(replacements.contains(target.getKey()) && GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey()))
+        if(cells.replacements.contains(target.getKey()) && GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey()))
                 && (work==null || work.items().stream().noneMatch(i->i.getDefaultInstance().isDamageableItem())))return true;
         if(work!=null)return work.ready(loose,this::toolHeld);
         if(GhastBuildTools.toggleOnly(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
@@ -1886,123 +1781,13 @@ public final class GhastBuilder {
         if(!item.isEmpty())return loose.getOrDefault(item.getItem(),0L)>0;
         return MaterialCache.getInstance().getItems(target.getValue()).stream().anyMatch(part->!part.isEmpty() && loose.getOrDefault(part.getItem(),0L)>0);
     }
-    private void strip(){
-        var gear=GhastEquipment.read(MC.player);var ghast=mount();var map=plan.map;
-        if(!gear.driver()||!mountId.equals(gear.mount())){
-            stripPrinting=false;printer.pause();flight.coast();
-            if(onBack()){transition("arm","回到地图画驾驶位");return;}
-            throw new IllegalStateException("地图画施工时失去绑定乐魂驾驶位");
-        }
-        double reach=MC.player.blockInteractionRange()-.3;
-        var eyeOffset=MC.player.getEyePosition().subtract(ghast.position());
-        if(current.isEmpty()){
-            stripPrinting=false;map.advance();
-            if(map.finished()){complete();return;}
-            var segment=map.window(MC.level,64,true,reach,eyeOffset.y,true);
-            if(segment.isEmpty()){printer.pause();flight.coast();map.advance();return;}
-            current=new LinkedHashMap<>(segment);plan.window(segment);stripTry=0;stripSince=ticks;
-            layer=current.keySet().stream().mapToInt(BlockPos::getY).max().orElseThrow();printer.layer(layer);
-            stripStand=null;echoed.clear();placeAttempts.clear();deferredPlacement.clear();adjustmentBefore.clear();lastNativeFailure.clear();nativePlacement.clear();workMaterials.clear();
-        }
-        if(ticks%4==0){
-            int count=0;var matched=new TreeMap<Integer,List<Integer>>();var placed=new LinkedHashMap<String,Long>();
-            var it=current.entrySet().iterator();while(it.hasNext()){
-                var e=it.next();var p=e.getKey();
-                if(echoed.containsKey(p)&&plan.matchesAt(p,e.getValue(),echoed.get(p))&&MC.level.hasChunkAt(p)&&plan.matchesAt(p,e.getValue(),MC.level.getBlockState(p))){
-                    map.echo(p,echoed.remove(p));stripSince=ticks;count++;
-                    matched.computeIfAbsent(p.getY(),k->new ArrayList<>()).add(map.bit(p));
-                    if(placeAttempts.containsKey(p))placed.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock()).toString(),1L,Long::sum);
-                    it.remove();
-                }
-            }
-            if(!matched.isEmpty())recordLocal("blocks_confirmed",Map.of("layer",layer,"mapPositions",matched,"count",count,"remaining",current.size(),"total",map.progress.confirmed(),"placed",placed.values().stream().mapToLong(Long::longValue).sum(),"items",placed));
-            if(current.isEmpty()){stripPrinting=false;printer.pause();flight.coast();map.advance();pauseAtBatchEnd();return;}
-        }
-        var first=current.keySet().iterator().next();
-        if(stripStand==null){
-            var center=MapArtWork.center(current.keySet());
-            // A local lateral or lower stand can expose the underside of the glass on a descending edge.
-            double below=-eyeOffset.y-1.55;
-            double[][] offsets={{0,0,0},{1.8,0,0},{-1.8,0,0},{0,0,1.8},{0,0,-1.8},{2.1,below,0},{-2.1,below,0},{0,below,2.1},{0,below,-2.1}};
-            while(stripTry<offsets.length){
-                var off=offsets[stripTry];var dest=center.add(off[0],off[1],off[2]);
-                if(!MC.level.hasChunkAt(first) || !MC.level.hasChunkAt(BlockPos.containing(dest))){stripStand=dest;break;}
-                if(flight.clearPath(ghast,dest,dest) && (stripTry==0 || current.keySet().stream().anyMatch(p->Vec3.atCenterOf(p).distanceTo(dest.add(eyeOffset))<reach))){stripStand=dest;break;}
-                stripTry++;
-            }
-            if(stripStand==null){
-                flight.coast();printer.pause();stripPrinting=false;
-                if(!flight.pathLoaded()){status="等待地图画工位区块加载";return;}
-                if(current.keySet().stream().allMatch(this::noNeighbor) && (!continuous || !provenAir)){
-                    throw new IllegalStateException("地图画本段缺少可借用的支撑面，请在 "+first.toShortString()+" 相邻处提供起笔支撑后继续");
-                }
-                for(var p:List.copyOf(current.keySet()))deferPlacement(p,"本段候选工位均受阻");map.advance();return;
-            }
-            if(continuous)flight.continueTo(stripStand);else flight.target(stripStand);stripSince=ticks;
-        }
-        var loose=GhastInventory.counts(false);
-        if(current.entrySet().stream().anyMatch(e->!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))&&!hasWorkMaterial(e,loose))){
-            if(GhastInventory.emptySlots()>0 || !hasLayerMaterial(loose)){
-                stripPrinting=false;printer.pause();flight.coast();
-                var window=windowDemand();if(!window.isEmpty()){stripStand=null;back("supply",false);supplyWindow=window;return;}
-            }
-        }
-        if(!MC.level.hasChunkAt(first)){
-            stripPrinting=false;printer.pause();status="接近待勘测条带 · "+map.location();
-            flight.move(ghast);return;
-        }
-        boolean inRange=MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(first))<reach*reach;
-        stripPrinting=inRange && (continuous||ghast.position().distanceTo(stripStand)<.3);
-        if(stripPrinting)printer.print();else printer.pause();
-        status=map.location()+" · 当前段剩 "+current.size()+" 格";
-        boolean at=flight.glide(ghast,inRange?.22:.34,true);
-        if(!at){stripSince=ticks;return;}
-        if(ticks-stripSince<65)return;
-        // Predicted matches stay pending; they never turn into evidence on a change of stand.
-        if(awaitingConfirmation()){
-            stripPrinting=false;printer.pause();status="等待地图画服务端回包 · "+map.location();
-            if(ticks-stripSince>240)for(var p:List.copyOf(current.keySet()))deferPlacement(p,"等待服务端区块或单格确认");
-            return;
-        }
-        if(airProbe!=null && current.containsKey(airProbe)){airProbe=null;airProbeRejected=true;}
-        if((!continuous||airProbeRejected) && current.keySet().stream().allMatch(this::noNeighbor)){
-            throw new IllegalStateException("地图画本段没有可借用的支撑面，请在 "+first.toShortString()+" 相邻处提供起笔支撑后继续");
-        }
-        stripTry++;stripStand=null;stripPrinting=false;printer.pause();
-    }
-    private boolean noNeighbor(BlockPos p){
-        for(var side:Direction.values())if(!MC.level.hasChunkAt(p.relative(side))||!MC.level.getBlockState(p.relative(side)).canBeReplaced())return false;
-        return true;
-    }
-    private boolean needsMapFace(BlockPos p,BlockState wanted){
-        if(!continuous||airProbeRejected||nativePlacement(p,wanted))return true;
-        return !provenAir && (!noNeighbor(p) || airProbe!=null&&!airProbe.equals(p));
-    }
-    public static Direction mapSupport(BlockPos p){
-        var run=instance;
-        if(!running||run==null||!run.mapArt()||!run.needsMapFace(p,run.current.getOrDefault(p,net.minecraft.world.level.block.Blocks.AIR.defaultBlockState())))return null;
-        return run.realFace(p);
-    }
-    private Direction realFace(BlockPos p){
-        return realFace(p,MC.player.getEyePosition());
-    }
-    private Direction realFace(BlockPos p,Vec3 eye){
-        double reach=MC.player.blockInteractionRange()-.15;
-        for(var side:Direction.values()){
-            var support=p.relative(side);if(!MC.level.hasChunkAt(support)||MC.level.getBlockState(support).canBeReplaced())continue;
-            var hit=Vec3.atCenterOf(p).add(side.getStepX()*.501,side.getStepY()*.501,side.getStepZ()*.501);
-            if(eye.distanceTo(hit)>reach)continue;
-            var ray=MC.level.clip(new net.minecraft.world.level.ClipContext(eye,hit,net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,MC.player));
-            if(ray.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK&&ray.getBlockPos().equals(support)&&ray.getDirection()==side.getOpposite())return side;
-        }
-        return null;
-    }
+    public static Direction mapSupport(BlockPos pos){return running&&instance!=null?instance.mapSession.mapSupport(pos):null;}
     private void beginRoute() {
         repairTarget=null;repairSearch=null;enteringLayer=false;liftingDeparture=false;
         printer.layer(layer);
         var ghast=mount();
         if(retryingLayer||finishingLayer){
-            if(retryingLayer){workY=deferred.retryHeight();workHeightKnown=true;}
+            if(retryingLayer){workY=cells.deferred.retryHeight();workHeightKnown=true;}
             route=List.of();stop=0;nextStop();return;
         }
         prepareLayerHeight();workY=baseWorkY;workHeightKnown=true;resumeHeight=Double.NaN;
@@ -2011,7 +1796,7 @@ public final class GhastBuilder {
         if(!hasLayerMaterial(loose)){transition("choose","本批可用材料已用完，重新核对补料");return;}
         if(workRoute!=null && stop>=route.size()){workRoute=null;stop=0;}
         var work=routeFor(radius);
-        var planned=nextBatch.isEmpty()?work.route():work.prefixRoute(current.keySet());
+        var planned=cells.nextBatch.isEmpty()?work.route():work.prefixRoute(cells.current.keySet());
         route=planned.stops();routeRound++;planRefills(loose);estimateLater();etaTick=ticks-20;
         lastProgress=ticks;localVisibleSince=0;resumeCruise=false;cruiseGoal=null;
         var heightTarget=GhastFlight.heightTarget(ghast.position(),workY);
@@ -2022,7 +1807,7 @@ public final class GhastBuilder {
             heightCalibrationTried=true;
             faultEvent(LOCAL_RECOVER,"layer_height_calibration",Map.of("layer",layer,"fromY",ghast.getY(),"workY",workY));
         }
-        recordLocal("route_planned",Map.of("layer",layer,"remaining",current.size(),"stops",route,"distance",planned.distance(),"radius",radius,"mountY",workY,
+        recordLocal("route_planned",Map.of("layer",layer,"remaining",cells.current.size(),"stops",route,"distance",planned.distance(),"radius",radius,"mountY",workY,
             "secondsWithoutCraft",remainingSeconds(),"plannedRefills",refillStops));
         if(heightTarget!=null){
             enteringLayer=true;printer.pause();flight.target(heightTarget);
@@ -2035,15 +1820,15 @@ public final class GhastBuilder {
         var eye=MC.player.getEyePosition();return new LayerRoute.Point(eye.x,eye.z);
     }
     private boolean freshIntent(BlockPos p){
-        var tick=intentTick.get(p);return tick!=null && ticks-tick<12;
+        var tick=cells.intentTick.get(p);return tick!=null && ticks-tick<12;
     }
     private void finishPass(){
         if(activeLeg<0||workRoute==null)return;
-        for(var p:workRoute.batches.get(activeLeg))if(current.containsKey(p))missed.add(p);
+        for(var p:workRoute.batches.get(activeLeg))if(cells.current.containsKey(p))cells.missed.add(p);
         activeLeg=-1;
     }
     private void finishLiveRepair(){
-        localTried.add(liveTarget);missed.remove(liveTarget);
+        cells.localTried.add(liveTarget);cells.missed.remove(liveTarget);
         liveTarget=repairTarget=retryTarget=null;repairSearch=null;
         if(repeatLeg && stop>0)stop--;
         repeatLeg=false;activeLeg=-1;resumeCruise=false;cruiseGoal=null;
@@ -2051,7 +1836,7 @@ public final class GhastBuilder {
     private boolean continueLocalRepair(){
         var eye=MC.player.getEyePosition();double reach=MC.player.blockInteractionRange()-.35;
         var have=GhastInventory.counts(false);
-        var neighbor=nearby(eye,null,reach).filter(e->missed.contains(e.getKey()) && !localTried.contains(e.getKey())
+        var neighbor=nearby(eye,null,reach).filter(e->cells.missed.contains(e.getKey()) && !cells.localTried.contains(e.getKey())
             && !freshIntent(e.getKey()) && inspectWork(e,have)==Work.READY
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
             && placementClears(e.getKey(),e.getValue(),mount().position())
@@ -2061,7 +1846,7 @@ public final class GhastBuilder {
         liveTarget=retryTarget=neighbor.get().getKey();priorityTarget=null;lastProgress=ticks;return true;
     }
     private boolean planMissed(boolean duringLeg){
-        if(retryingLayer||finishingLayer||liveTarget!=null||workRoute==null||missed.isEmpty())return false;
+        if(retryingLayer||finishingLayer||liveTarget!=null||workRoute==null||cells.missed.isEmpty())return false;
         var from=eyePoint();var offset=driverOffset();
         var next=duringLeg && flight.goal()!=null
             ?new LayerRoute.Point(flight.goal().x+offset.x,flight.goal().z+offset.z)
@@ -2070,9 +1855,9 @@ public final class GhastBuilder {
         if(radius<=0)return false;
         var candidates=new ArrayList<BlockPos>();
         var have=GhastInventory.counts(false);
-        for(var p:missed){
-            var wanted=current.get(p);
-            if(wanted==null || localTried.contains(p) || freshIntent(p) || inspectWork(Map.entry(p,wanted),have)!=Work.READY)continue;
+        for(var p:cells.missed){
+            var wanted=cells.current.get(p);
+            if(wanted==null || cells.localTried.contains(p) || freshIntent(p) || inspectWork(Map.entry(p,wanted),have)!=Work.READY)continue;
             // A newly mined block with a future pass keeps its original turn.
             if(workRoute.owner(p)>=stop)continue;
             var center=LayerWorkRoute.point(p);
@@ -2098,7 +1883,7 @@ public final class GhastBuilder {
         liveTarget=repairTarget=best;retryTarget=null;repairSearch=null;repeatLeg=duringLeg;
         workY=mount().getY();resumeCruise=false;cruiseGoal=null;printer.pause();flight.coast();
         recordLocal("live_repair_planned",Map.of("position",best.toShortString(),"stop",stop,"extraDistance",Math.max(0,cost)));
-        var eye=MC.player.getEyePosition();var ghast=mount();var wanted=current.get(best);
+        var eye=MC.player.getEyePosition();var ghast=mount();var wanted=cells.current.get(best);
         var stopEye=eye.add(ghast.getDeltaMovement().scale(10));double reach=MC.player.blockInteractionRange()-.4;
         if(phase().equals("cruise") && eye.distanceTo(Vec3.atCenterOf(best))<reach && stopEye.distanceTo(Vec3.atCenterOf(best))<reach
                 && GhastPlacement.rangeOnly(continuous,nativePlacement(best,wanted),MC.level.getBlockState(best))
@@ -2114,21 +1899,21 @@ public final class GhastBuilder {
         if(!effectiveContinuous())printer.pause();prune();
         revisitBlockedDepartures();
         if(liveTarget!=null){
-            if(retryTarget!=null && current.containsKey(liveTarget) && !phase().equals("print")){
-                var wanted=current.get(liveTarget);
+            if(retryTarget!=null && cells.current.containsKey(liveTarget) && !phase().equals("print")){
+                var wanted=cells.current.get(liveTarget);
                 if(inspectWork(Map.entry(liveTarget,wanted),null)==Work.READY){
                     lastProgress=ticks;transition("print","在补放交互范围内处理当前方块");printer.print();return;
                 }
             }
             finishLiveRepair();
         }else finishPass();
-        if(current.isEmpty()){printer.pause();flight.coast();transition("choose","本层核对完成");return;}
+        if(cells.current.isEmpty()){printer.pause();flight.coast();transition("choose","本层核对完成");return;}
         if(awaitingConfirmation()){printer.pause();flight.coast();transition("confirm","本批已放置，等待服务端确认");return;}
         if(effectiveContinuous() && planMissed(false))return;
         if(retryingLayer||finishingLayer){
-            if(retryTarget!=null && current.containsKey(retryTarget)){
-                var wanted=current.get(retryTarget);
-                if(System.currentTimeMillis()-lastPlace<300){printer.pause();flight.coast();status="等待当前目标放置回执";return;}
+            if(retryTarget!=null && cells.current.containsKey(retryTarget)){
+                var wanted=cells.current.get(retryTarget);
+                if(BuildTime.now()-lastPlace<300){printer.pause();flight.coast();status="等待当前目标放置回执";return;}
                 if(plan.matchesAt(retryTarget,wanted,MC.level.getBlockState(retryTarget))){
                     printer.pause();flight.coast();transition("confirm","当前目标已放置，等待服务端确认");return;
                 }
@@ -2137,7 +1922,7 @@ public final class GhastBuilder {
                         deferMissingStock(retryTarget);retryTarget=null;printer.pause();flight.coast();
                         transition("choose","待补位置并入下一批，继续核对当前工位");return;
                     }
-                    if(!hasLayerMaterial(GhastInventory.counts(false)) || !replacements.contains(retryTarget) || MC.player.getEyePosition().distanceTo(Vec3.atCenterOf(retryTarget))<MC.player.blockInteractionRange()-.25){
+                    if(!hasLayerMaterial(GhastInventory.counts(false)) || !cells.replacements.contains(retryTarget) || MC.player.getEyePosition().distanceTo(Vec3.atCenterOf(retryTarget))<MC.player.blockInteractionRange()-.25){
                         refillTarget=retryTarget;retryTarget=null;routeRefill=true;printer.pause();flight.coast();transition("choose","当前目标需要补料，保留后核对材料");return;
                     }
                     repairTarget=retryTarget;retryTarget=null;repairSearch=null;transition("fly","重新进入待补方块的交互范围");return;
@@ -2153,16 +1938,16 @@ public final class GhastBuilder {
                 printer.pause();flight.coast();transition("choose","缓存补放可用材料已用完，先核对补料");return;
             }
             var origin=mount().position();
-            var next=current.entrySet().stream().filter(e->!sameBlockedStart(e.getKey(),origin)&&placeable(e.getKey(),e.getValue())
+            var next=cells.current.entrySet().stream().filter(e->!sameBlockedStart(e.getKey(),origin)&&placeable(e.getKey(),e.getValue())
                     && hasWorkMaterial(e,loose)
                     && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
                 .min(Comparator.comparingDouble(e->Vec3.atCenterOf(e.getKey()).distanceToSqr(origin)));
             if(next.isEmpty()){
                 for(var pos:List.copyOf(blockedStarts.keySet())){
-                    var wanted=current.get(pos);
+                    var wanted=cells.current.get(pos);
                     if(wanted!=null&&sameBlockedStart(pos,origin)&&MC.level.hasChunkAt(pos)&&!plan.matchesAt(pos,wanted,MC.level.getBlockState(pos))){
-                        deferred.unverified(pos,wanted.toString(),"本轮未到达其他可复查的起点，目标可达性待核实");
-                        current.remove(pos);blockedStarts.remove(pos);
+                        cells.unverified(pos,"本轮未到达其他可复查的起点，目标可达性待核实");
+                        blockedStarts.remove(pos);
                     }
                 }
                 transition("choose","本轮缓存补放已结束");return;
@@ -2178,7 +1963,7 @@ public final class GhastBuilder {
         while(stop<route.size()) {
             int leg=stop++;var point=route.get(leg);
             boolean sweep=workRoute!=null&&workRoute.sweeping;
-            if(!sweep && current.entrySet().stream().noneMatch(e->placeable(e.getKey(),e.getValue())
+            if(!sweep && cells.current.entrySet().stream().noneMatch(e->placeable(e.getKey(),e.getValue())
                 && hasWorkMaterial(e,loose)
                 && LayerWorkRoute.point(e.getKey()).distance(point)<=MC.player.blockInteractionRange()-1))continue;
             var ghast=mount();var offset=driverOffset();
@@ -2212,13 +1997,13 @@ public final class GhastBuilder {
             return;
         }
         printer.pause();flight.release();
-        boolean predicted=effectiveContinuous() && current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
-        if(!predicted && current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue())
-                && !replacements.contains(e.getKey()) && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && !hasWorkMaterial(e,loose))){
+        boolean predicted=effectiveContinuous() && cells.current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
+        if(!predicted && cells.current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue())
+                && !cells.replacements.contains(e.getKey()) && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && !hasWorkMaterial(e,loose))){
             routeRefill=true;transition("choose","本层仍有缺料目标，先核对补料再继续铺放");return;
         }
         if(!predicted && hasLayerMaterial(loose) && routeRound<3){
-            recordLocal("normal_layer_remaining",Map.of("layer",layer,"remaining",current.size(),"round",routeRound));
+            recordLocal("normal_layer_remaining",Map.of("layer",layer,"remaining",cells.current.size(),"round",routeRound));
             transition("choose","本层尚未铺完，继续规划剩余正常施工位置");return;
         }
         // Individual same-layer stands retain their own bounded stationary printing opportunity.
@@ -2235,15 +2020,14 @@ public final class GhastBuilder {
         return rejectedHeadings.stream().anyMatch(v->direction.dot(v)>.97);
     }
     private String blockedDepartureReason(){
-        return "当前乐魂起点没有可执行的出口，已保留 Y"+layer+" 本批 "+current.size()+" 格。请移至旁边开阔处后继续";
+        return "当前乐魂起点没有可执行的出口，已保留 Y"+layer+" 本批 "+cells.current.size()+" 格。请移至旁边开阔处后继续";
     }
     private void parkBlockedDeparture(BlockPos target){
         var origin=mount().position();var previous=blockedStarts.put(target,origin);
         if(retryingLayer)faultEvent(CELL_DEFER,"retry_start_blocked",Map.of("target",target.toShortString(),"origin",origin.toString(),"secondOrigin",previous!=null));
-        var wanted=current.remove(target);
-        deferred.unverified(target,wanted.toString(),"当前起点无安全出口，目标可达性待核实");
+        cells.unverified(target,"当前起点无安全出口，目标可达性待核实");
         if(hasSelectedBatch())printer.refreshProjection(target);
-        faultEvent(CELL_DEFER,"repair_departure_deferred",Map.of("target",target.toShortString(),"layer",layer,"remaining",current.size()));
+        faultEvent(CELL_DEFER,"repair_departure_deferred",Map.of("target",target.toShortString(),"layer",layer,"remaining",cells.current.size()));
         repairTarget=retryTarget=null;repairSearch=null;liftingDeparture=false;
         nextStop();
     }
@@ -2251,24 +2035,24 @@ public final class GhastBuilder {
         if(blockedStarts.isEmpty())return;
         var origin=mount().position();var held=new LinkedHashMap<BlockPos,BlockState>();
         for(var pos:List.copyOf(blockedStarts.keySet())){
-            if(current.containsKey(pos) || !deferred.failed(pos))continue;
-            var row=targets.get(pos.getY());var wanted=row==null?null:row.get(pos);
+            if(cells.current.containsKey(pos) || !cells.deferred.failed(pos))continue;
+            var row=cells.targets.get(pos.getY());var wanted=row==null?null:row.get(pos);
             if(wanted==null){blockedStarts.remove(pos);continue;}
             if(sameBlockedStart(pos,origin) && MC.level.hasChunkAt(pos) && !plan.matchesAt(pos,wanted,MC.level.getBlockState(pos)))held.put(pos,wanted);
             else{
-                current.put(pos,wanted);deferred.keepOnLayer(pos,wanted.toString());blockedStarts.remove(pos);
+                cells.keepOnLayer(pos,wanted);blockedStarts.remove(pos);
                 faultEvent(LOCAL_RECOVER,"repair_departure_recheck",Map.of("position",pos.toShortString(),"origin",origin.toString()));
             }
         }
-        if(current.isEmpty() && !held.isEmpty()){
-            held.forEach((pos,wanted)->{current.put(pos,wanted);deferred.keepOnLayer(pos,wanted.toString());});
+        if(cells.current.isEmpty() && !held.isEmpty()){
+            held.forEach(cells::keepOnLayer);
             throw new IllegalStateException(blockedDepartureReason());
         }
     }
     private boolean retryDeparture(BlockPos target,Vec3 goal){
         var from=mount().position();
         // Keep the block scheduled when its approach fails.
-        deferred.keepOnLayer(target,current.get(target).toString());
+        cells.deferred.keepOnLayer(target,cells.current.get(target).toString());
         if(blockedDeparture==null || from.distanceToSqr(blockedDeparture)>=.75*.75){
             blockedDeparture=from;rejectedHeadings.clear();
         }
@@ -2327,7 +2111,7 @@ public final class GhastBuilder {
             var point=LayerSweep.detour(eyePoint(),liveTarget!=null?next:null,LayerWorkRoute.point(repairTarget),safe);
             repairSearch.prefer(new Vec3(point.x()-eyeOffset.x,workY,point.z()-eyeOffset.z));
         }
-        var actual=MC.level.getBlockState(repairTarget);var wanted=current.get(repairTarget);
+        var actual=MC.level.getBlockState(repairTarget);var wanted=cells.current.get(repairTarget);
         if(wanted==null){repairTarget=null;repairSearch=null;nextStop();return true;}
         boolean rangeOnly=GhastPlacement.rangeOnly(continuous,nativePlacement(repairTarget,wanted),actual);
         repairSearch.tick((from,to)->{
@@ -2341,7 +2125,7 @@ public final class GhastBuilder {
             if(rejectedExit(from,to))return false;
             boolean clear=flight.clearEntry(ghast,to);if(!flight.pathLoaded())repairUnloaded=true;return clear;
         });
-        status=(repairSearch.routing()?(retryingLayer?"规划补放路线":"规划同层余项路线"):"检查目标附近可交互位置")+" · 剩余 "+current.size()+" 处";
+        status=(repairSearch.routing()?(retryingLayer?"规划补放路线":"规划同层余项路线"):"检查目标附近可交互位置")+" · 剩余 "+cells.current.size()+" 处";
         if(!repairSearch.done())return true;
         recordLocal("horizontal_retry_checked",Map.of("position",repairTarget.toShortString(),"height",workY,
             "outcome",repairSearch.outcome().name(),"ticks",repairSearch.ticks(),"visited",repairSearch.visited(),
@@ -2373,7 +2157,7 @@ public final class GhastBuilder {
                 parkBlockedDeparture(repaired);return true;
             }
             if(liveTarget!=null){nextStop();return true;}
-            if(budget&&retryingLayer){deferred.unverified(repaired,current.get(repaired).toString(),reason);current.remove(repaired);
+            if(budget&&retryingLayer){cells.unverified(repaired,reason);
                 faultEvent(CELL_DEFER,"repair_unverified",Map.of("target",repaired.toShortString(),"reason",reason));nextStop();return true;}
             deferPlacement(repaired,reason);nextStop();return true;
         }
@@ -2435,7 +2219,7 @@ public final class GhastBuilder {
     private double cornerWorkRoom(LayerRoute.Point from,LayerRoute.Point bend,LayerRoute.Point onward,double radius){
         double room=LayerSweep.TURN_ZONE,length=bend.distance(onward);
         for(var p:workRoute.near(bend.x(),bend.z(),radius+LayerSweep.TURN_ZONE)){
-            var state=current.get(p);int owner=workRoute.owner(p);
+            var state=cells.current.get(p);int owner=workRoute.owner(p);
             if(state==null || owner>stop || freshIntent(p))continue;
             var target=LayerWorkRoute.point(p);
             if(target.distance(bend)>radius+LayerSweep.TURN_ZONE)continue;
@@ -2458,17 +2242,17 @@ public final class GhastBuilder {
         }
         if(!mountId.equals(equipment.mount()))throw new IllegalStateException("连续施工坐骑发生变化");
         if(ticks%5==0)prune();
-        if(liveTarget!=null && !current.containsKey(liveTarget) && !continueLocalRepair()){nextStop();return;}
-        if((retryingLayer||finishingLayer) && retryTarget!=null && !current.containsKey(retryTarget)){
+        if(liveTarget!=null && !cells.current.containsKey(liveTarget) && !continueLocalRepair()){nextStop();return;}
+        if((retryingLayer||finishingLayer) && retryTarget!=null && !cells.current.containsKey(retryTarget)){
             retryTarget=null;var eye=MC.player.getEyePosition();double reach=MC.player.blockInteractionRange()-.35;var loose=GhastInventory.counts(false);
             boolean local=nearby(eye,null,reach).anyMatch(e->eye.distanceTo(Vec3.atCenterOf(e.getKey()))<reach && placeable(e.getKey(),e.getValue())
                 && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && hasWorkMaterial(e,loose)
-                && (GhastPlacement.rangeOnly(continuous,nativePlacement(e.getKey(),e.getValue()),MC.level.getBlockState(e.getKey()))||realFace(e.getKey())!=null));
+                && (GhastPlacement.rangeOnly(continuous,nativePlacement(e.getKey(),e.getValue()),MC.level.getBlockState(e.getKey()))||mapSession.realFace(e.getKey())!=null));
             if(local && !flight.movingBetweenStops()){lastProgress=ticks;transition("print","在已核实工位继续处理附近余项");printer.print();return;}
             printer.pause();flight.coast();nextStop();return;
         }
-        if(current.isEmpty()) {
-            if(System.currentTimeMillis()-lastPlace<300){flight.coast();return;}
+        if(cells.current.isEmpty()) {
+            if(BuildTime.now()-lastPlace<300){flight.coast();return;}
             printer.pause();flight.coast();transition("choose","本层已确认完成，继续上一层");return;
         }
         if(awaitingConfirmation()){
@@ -2501,12 +2285,12 @@ public final class GhastBuilder {
             double r=radiusAt(mount().getY());
             // Detect a lost window even if acceleration, a bend or a clearance raise changed the actual pass.
             // A full check also catches a delayed echo, a clearance raise or a mount position correction.
-            var cells=ticks%5==0?workRoute.batches.get(activeLeg):workRoute.near(from.x(),from.z(),reach+2);
-            for(var p:cells){
-                if(workRoute.owner(p)!=activeLeg || !current.containsKey(p))continue;
+            var positions=ticks%5==0?workRoute.batches.get(activeLeg):workRoute.near(from.x(),from.z(),reach+2);
+            for(var p:positions){
+                if(workRoute.owner(p)!=activeLeg || !cells.current.containsKey(p))continue;
                 var target=LayerWorkRoute.point(p);
                 boolean passed=(target.x()-from.x())*(end.x()-from.x())+(target.z()-from.z())*(end.z()-from.z())<0;
-                if(passed && r>0 && LayerSweep.window(from,end,target,r)==null)missed.add(p);
+                if(passed && r>0 && LayerSweep.window(from,end,target,r)==null)cells.missed.add(p);
             }
             if(planMissed(true))return;
         }
@@ -2516,7 +2300,7 @@ public final class GhastBuilder {
                 && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && hasWorkMaterial(e,loose)).toList();
         var moving=ready.stream().filter(e->!freshIntent(e.getKey()) && !stationaryPlacement(e)
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach).toList();
-        boolean refillStop=!hasSelectedBatch() && refillLeg>=0 && activeLeg==refillLeg && plannedShortage!=null && current.containsKey(plannedShortage);
+        boolean refillStop=!hasSelectedBatch() && refillLeg>=0 && activeLeg==refillLeg && plannedShortage!=null && cells.current.containsKey(plannedShortage);
         boolean stopAtGoal=!flight.movingBetweenStops() && (liveTarget!=null || refillStop || GhastFlight.workAtGoal(goal,eyeOffset,
             ready.stream().filter(this::stationaryPlacement).filter(e->toggleVisible(e,eyeAtGoal))
                 .map(e->Vec3.atCenterOf(e.getKey())).toList(),reach));
@@ -2590,7 +2374,7 @@ public final class GhastBuilder {
         }
         // Pending clicks need no further service, but a predicted change alone must not release the rear deadline.
         if(speed>cruiseLimit && cruiseLimitTick==ticks-1 && length>0){
-            for(var p:intentTick.keySet())if(freshIntent(p) && current.containsKey(p) && eye.distanceToSqr(Vec3.atCenterOf(p))<reach*reach
+            for(var p:cells.intentTick.keySet())if(freshIntent(p) && cells.current.containsKey(p) && eye.distanceToSqr(Vec3.atCenterOf(p))<reach*reach
                     && (p.getX()+.5-eye.x)*(end.x()-from.x())+(p.getZ()+.5-eye.z)*(end.z()-from.z())<0){
                 speed=cruiseLimit;break;
             }
@@ -2614,8 +2398,8 @@ public final class GhastBuilder {
         if(onBack() && age==1)recordLocal("printing_on_back",Map.of("reason","打印输入触发下鞍，按工位继续"));
         if(ticks%5!=0)return;
         prune();
-        if(current.isEmpty()) {
-            if(System.currentTimeMillis()-lastPlace<300)return;
+        if(cells.current.isEmpty()) {
+            if(BuildTime.now()-lastPlace<300)return;
             printer.pause();transition("choose","本层缺块已清零");return;
         }
         if(awaitingConfirmation()){
@@ -2628,7 +2412,7 @@ public final class GhastBuilder {
             && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && toggleVisible(e,eye)).toList();
         var loose=GhastInventory.counts(false);
         if(dueRefill(MC.player.getEyePosition(),reach,loose))return;
-        if(liveTarget!=null && (!current.containsKey(liveTarget)||local.stream().noneMatch(e->e.getKey().equals(liveTarget))) && !continueLocalRepair()){
+        if(liveTarget!=null && (!cells.current.containsKey(liveTarget)||local.stream().noneMatch(e->e.getKey().equals(liveTarget))) && !continueLocalRepair()){
             moveAfterPrint(equipment);return;
         }
         if(!local.isEmpty() && local.stream().noneMatch(e->hasWorkMaterial(e,loose))){
@@ -2648,25 +2432,25 @@ public final class GhastBuilder {
                 if(kind!=GhastBlockInteraction.Kind.FLUID)continue;
                 var item=GhastBuildTools.adjustmentItem(wanted,actual);
                 if(loose.getOrDefault(item,0L)==0)continue;
-                if(placeAttempts.getOrDefault(p,0)>=8){deferUnchanged(p,"水桶交互未获确认");return;}
+                if(cells.placeAttempts.getOrDefault(p,0)>=8){deferUnchanged(p,"水桶交互未获确认");return;}
                 var result=GhastWaterlogging.use(MC,p,actual,item);
                 if(result==GhastWaterlogging.Result.BLOCKED){deferUnchanged(p,"水桶交互需要可见表面和可容纳水源的现场");return;}
                 if(result==GhastWaterlogging.Result.SWITCHING && ticks-lastProgress>80){deferUnchanged(p,"水桶切换未完成");return;}
                 if(result==GhastWaterlogging.Result.SENT){
-                    pendingEvidence.add(p);intentTick.put(p,ticks);adjustmentBefore.put(p,actual);placeAttempts.merge(p,1,Integer::sum);
+                    cells.recordIntent(p,ticks,actual,true);
                     recordLocal("fluid_interaction",Map.of("position",p.toShortString(),"wanted",wanted.toString(),"actual",actual.toString()));
                 }
                 return;
             }
         }
-        if(local.isEmpty() && System.currentTimeMillis()-lastPlace>300) {moveAfterPrint(equipment);return;}
+        if(local.isEmpty() && BuildTime.now()-lastPlace>300) {moveAfterPrint(equipment);return;}
         if(me.aleksilassila.litematica.printer.utils.BreakUtils.INSTANCE.isNeedHandle() && ticks-lastProgress<400)return;
         if(ticks-lastProgress>80) {
             recordLocal("print_stalled",Map.of("layer",layer,"localRemaining",local.size(),"targets",local.stream().map(e->e.getKey().toShortString()).toList(),
                 "details",local.stream().limit(8).map(e->Map.of("position",e.getKey().toShortString(),"wanted",e.getValue().toString(),
                     "actual",MC.level.getBlockState(e.getKey()).toString(),"hasMaterial",hasWorkMaterial(e,loose),
                     "hasSupport",GhastProjectionPlan.hasSupport(MC.level,e.getKey(),e.getValue()),
-                    "attempts",placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",nativePlacement(e.getKey(),e.getValue()))).toList()));
+                    "attempts",cells.placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",nativePlacement(e.getKey(),e.getValue()))).toList()));
             // A stalled stand does not prove every nearby target failed placement.
             // Keep untried blocks available at the next stand; route and per-block limits remain authoritative.
             // A failed special stop must advance, rather than resume and immediately stop at the same target.
@@ -2699,7 +2483,7 @@ public final class GhastBuilder {
         var min=BlockPos.containing(Math.min(body.minX,rider.minX),layer,Math.min(body.minZ,rider.minZ));
         var max=BlockPos.containing(Math.max(body.maxX,rider.maxX),layer,Math.max(body.maxZ,rider.maxZ));
         for(var p:BlockPos.betweenClosed(min,max)) {
-            var wanted=current.get(p);if(wanted==null || !onPass(p) || !placeable(p,wanted) || plan.matchesAt(p,wanted,MC.level.getBlockState(p)))continue;
+            var wanted=cells.current.get(p);if(wanted==null || !onPass(p) || !placeable(p,wanted) || plan.matchesAt(p,wanted,MC.level.getBlockState(p)))continue;
             var shape=wanted.getCollisionShape(plan.projectedWorld(),p).move(p.getX(),p.getY(),p.getZ());
             boolean intersects=shape.toAabbs().stream().anyMatch(box->body.intersects(box)||rider.intersects(box));
             if(wanted.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
@@ -2736,19 +2520,19 @@ public final class GhastBuilder {
         else transition("arm","本工位完成，回驾驶位移动");
     }
     private void reconcileDeferred(){
-        if(resumeLayer!=Integer.MIN_VALUE)deferred.completed(Math.max(deferred.completedThrough(),resumeLayer-1));
-        for(var e:deferred.entries()){
-            var row=targets.get(e.pos().getY());
-            if(row==null || !row.containsKey(e.pos())){deferred.resolved(e.pos());continue;}
+        if(resumeLayer!=Integer.MIN_VALUE)cells.deferred.completed(Math.max(cells.deferred.completedThrough(),resumeLayer-1));
+        for(var e:cells.deferred.entries()){
+            var row=cells.targets.get(e.pos().getY());
+            if(row==null || !row.containsKey(e.pos())){cells.deferred.resolved(e.pos());continue;}
             if(!e.wanted().equals(row.get(e.pos()).toString()))throw new IllegalStateException("遗留位置与工程目标不一致，请核对投影");
         }
-        int reopened=deferred.reopenLegacySearchFailures(e->{
-            var wanted=targets.get(e.pos().getY()).get(e.pos());
+        int reopened=cells.deferred.reopenLegacySearchFailures(e->{
+            var wanted=cells.targets.get(e.pos().getY()).get(e.pos());
             return GhastPlacement.rangeOnly(continuous,nativePlacement(e.pos(),wanted),MC.level.getBlockState(e.pos()));
         });
-        if(reopened>0)recordLocal("legacy_range_failures_reopened",Map.of("count",reopened,"layer",deferred.completedThrough()-1));
-        targets.headMap(deferred.completedThrough(),true).values().forEach(row->row.forEach((pos,state)->{
-            if(!deferred.recorded(pos))deferred.defer(pos,state.toString(),"重新核对发现已越过楼层的缺块，保留遗留记录",true);
+        if(reopened>0)recordLocal("legacy_range_failures_reopened",Map.of("count",reopened,"layer",cells.deferred.completedThrough()-1));
+        cells.targets.headMap(cells.deferred.completedThrough(),true).values().forEach(row->row.forEach((pos,state)->{
+            if(!cells.deferred.recorded(pos))cells.deferred.defer(pos,state.toString(),"重新核对发现已越过楼层的缺块，保留遗留记录",true);
         }));
     }
     private void verify() {
@@ -2756,20 +2540,20 @@ public final class GhastBuilder {
         if(age==1)rescan();plan.tick();status="核对施工结果与遗留清单 · "+plan.progress();
         if(!plan.done())return;
         if(plan.unknown()>0)throw new IllegalStateException("最终核对仍有未加载区域，保留现场等待核对");
-        targets.clear();plan.targets().forEach((y,row)->targets.put(y,new LinkedHashMap<>(row)));reconcileDeferred();
-        targets.values().forEach(row->row.forEach((pos,state)->{if(!deferred.excluded(pos))deferred.defer(pos,state.toString(),"最终核对仍未确认，保留记录不自动返工",true);}));
-        deferred.finishTop();totalTargets=plan.totalTargets();
-        recordLocal("final_audit",Map.of("remaining",targets.values().stream().mapToLong(Map::size).sum(),"retained",deferred.failures()));complete();
+        cells.loadTargets(plan.targets());reconcileDeferred();
+        cells.targets.values().forEach(row->row.forEach((pos,state)->{if(!cells.deferred.excluded(pos))cells.deferred.defer(pos,state.toString(),"最终核对仍未确认，保留记录不自动返工",true);}));
+        cells.deferred.finishTop();totalTargets=plan.totalTargets();
+        recordLocal("final_audit",Map.of("remaining",cells.targets.values().stream().mapToLong(Map::size).sum(),"retained",cells.deferred.failures()));complete();
     }
-    private void complete() {
-        if(mapArt())journal.flushMapProgress(plan.map.progress);
+    void complete() {
+        mapSession.flush(journal);
         recordUsage(phase(),false);
-        long failures=mapArt()?plan.map.progress.retained():deferred.failures();
+        var map=mapSession.progress();long failures=map==null?cells.deferred.failures():map.retained();
         flight.release();closePrinter();running=false;moveState("complete",failures==0?"整座投影核对完成":"施工结束并保留遗留清单");status=failures==0?"整座投影核对完成":"施工流程结束 · 遗留 "+failures+" 格，可在工程日志查看";
         try{BuildAutoResume.finished();}catch(Exception error){recordLocal("auto_resume_save_failed",Map.of("reason",FlightClient.message(error)));report("自动续建停止状态保存失败 · "+FlightClient.message(error));}
         publishProgress();
         FlightClient.instance().warehouse().buildingStopped();
-        recordLocal("completed",Map.of("confirmed",mapArt()?plan.map.progress.confirmed():confirmed,"ticks",ticks,"position",position()));checkpoint();journal.close();
+        recordLocal("completed",Map.of("confirmed",mapSession.confirmed(confirmed),"ticks",ticks,"position",position()));checkpoint();journal.close();
         report(status+" · 可在自动建造页查看工程；打印已停止，操作已交还。");
         var project=BuildProjects.running();if(project!=null)BuildProjects.requestHistory(project.id(),true);
     }

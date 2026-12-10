@@ -34,8 +34,12 @@ public final class GhastBuilderControlTest {
         for(Class<?> t=type;t!=null;t=t.getSuperclass())try{var f=t.getDeclaredField(key);f.setAccessible(true);return f;}catch(NoSuchFieldException ignored){}
         throw new NoSuchFieldException(key);
     }
-    static Object get(Object owner,String key)throws Exception{return field(owner.getClass(),key).get(owner);}
-    static void set(Object owner,String key,Object value)throws Exception{field(owner.getClass(),key).set(owner,value);}
+    static Object get(Object owner,String key)throws Exception{
+        try{return field(owner.getClass(),key).get(owner);}catch(NoSuchFieldException absent){if(!(owner instanceof GhastBuilder))throw absent;return get(get(owner,"cells"),key);}
+    }
+    static void set(Object owner,String key,Object value)throws Exception{
+        try{field(owner.getClass(),key).set(owner,value);}catch(NoSuchFieldException absent){if(!(owner instanceof GhastBuilder))throw absent;set(get(owner,"cells"),key,value);}
+    }
     static Object call(Object owner,String name,Object... args)throws Exception{
         var method=Arrays.stream(owner.getClass().getDeclaredMethods()).filter(m->m.getName().equals(name)&&m.getParameterCount()==args.length).findFirst().orElseThrow();method.setAccessible(true);
         try{return method.invoke(owner,args);}catch(InvocationTargetException e){if(e.getCause() instanceof Exception cause)throw cause;throw (Error)e.getCause();}

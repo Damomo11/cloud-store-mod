@@ -1,0 +1,196 @@
+package dev.cloudflight.building;
+
+import com.google.common.collect.ImmutableMap;
+import fi.dy.masa.litematica.schematic.placement.*;
+import fi.dy.masa.litematica.selection.Box;
+import fi.dy.masa.litematica.world.WorldSchematic;
+import java.lang.invoke.*;
+import java.lang.reflect.*;
+import java.util.*;
+import java.util.function.Predicate;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.*;
+import net.minecraft.client.multiplayer.*;
+import net.minecraft.client.player.*;
+import net.minecraft.core.*;
+import net.minecraft.core.component.*;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.*;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.ai.attributes.*;
+import net.minecraft.world.entity.animal.happyghast.HappyGhast;
+import net.minecraft.world.entity.player.*;
+import net.minecraft.world.food.FoodData;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.*;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.objectweb.asm.*;
+import org.objectweb.asm.Type;
+
+public final class SimClient {
+    static Minecraft mc;
+    static LocalPlayer rider;
+    static HappyGhast ghast;
+    public static WorldSchematic projection;
+    public static SchematicPlacementManager manager;
+    static SchematicPlacement placement;
+    static final Map<BlockPos,BlockState> blocks=new HashMap<>(),blueprint=new LinkedHashMap<>();
+    static final Set<Long> unloaded=new HashSet<>();
+    static List<Box> bounds;
+    static long time;
+    static boolean shift;
+    static int inputPackets,collisions;
+    static float health;
+    private static WorldBorder border;
+    private static sun.misc.Unsafe memory;
+    private static MethodHandle ridden;
+    private static EntityDimensions mountSize;
+    private static final Map<String,Field> fields=new HashMap<>();
+
+    static Field field(Class<?> type,String name){return fields.computeIfAbsent(type.getName()+":"+name,key->{
+        for(var parent=type;parent!=null;parent=parent.getSuperclass())try{var result=parent.getDeclaredField(name);result.setAccessible(true);return result;}catch(NoSuchFieldException ignored){}
+        throw new AssertionError(key);
+    });}
+    static void set(Object target,String field,Object value){try{field(target.getClass(),field).set(target,value);}catch(IllegalAccessException e){throw new AssertionError(e);}}
+    static <T> T allocate(Class<T> type)throws Exception{return type.cast(memory.allocateInstance(type));}
+    private static <T> T device(Class<T> type,Class<?> hooks)throws Exception{
+        var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V21,Opcodes.ACC_PUBLIC,"dev/cloudflight/building/Device"+hooks.getSimpleName(),null,Type.getInternalName(type),null);
+        for(var method:hooks.getDeclaredMethods())if(Modifier.isPublic(method.getModifiers())){
+            var actual=type.getMethod(method.getName(),method.getParameterTypes());
+            if(actual.getReturnType()!=method.getReturnType() || Modifier.isFinal(actual.getModifiers()))throw new AssertionError(actual);
+            var desc=Type.getMethodDescriptor(method);var code=writer.visitMethod(Opcodes.ACC_PUBLIC,method.getName(),desc,null,null);
+            code.visitCode();int slot=1;for(var arg:Type.getArgumentTypes(desc)){code.visitVarInsn(arg.getOpcode(Opcodes.ILOAD),slot);slot+=arg.getSize();}
+            code.visitMethodInsn(Opcodes.INVOKESTATIC,Type.getInternalName(hooks),method.getName(),desc,false);
+            code.visitInsn(Type.getReturnType(desc).getOpcode(Opcodes.IRETURN));code.visitMaxs(0,0);code.visitEnd();
+        }
+        writer.visitEnd();return type.cast(allocate(MethodHandles.lookup().defineClass(writer.toByteArray())));
+    }
+    public static final class World {
+        public static BlockState getBlockState(BlockPos pos){return blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
+        public static BlockGetter getChunkForCollisions(int x,int z){return hasChunk(x,z)?mc.level:null;}
+        public static boolean hasChunk(int x,int z){return !unloaded.contains(GhastProjectionPlan.chunkKey(x,z));}
+        public static boolean hasChunkAt(BlockPos pos){return hasChunk(pos.getX()>>4,pos.getZ()>>4);}
+        public static int getMinY(){return -64;}
+        public static int getHeight(){return 384;}
+        public static WorldBorder getWorldBorder(){return border;}
+        public static List<VoxelShape> getEntityCollisions(Entity entity,AABB area){return List.of();}
+        public static List<Entity> getEntities(Entity entity,AABB area,Predicate<?> filter){return List.of();}
+        public static List<HappyGhast> getEntitiesOfClass(Class<?> type,AABB area,Predicate<HappyGhast> filter){
+            return type.isInstance(ghast)&&area.intersects(ghast.getBoundingBox())&&filter.test(ghast)?List.of(ghast):List.of();
+        }
+    }
+    public static final class Source {
+        public static BlockState getBlockState(BlockPos pos){return blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
+    }
+    public static final class Selection {
+        public static boolean isEnabled(){return true;}
+        public static boolean isRenderingEnabled(){return true;}
+        public static ImmutableMap<String,SubRegionPlacement> getEnabledRelativeSubRegionPlacements(){return ImmutableMap.of();}
+        public static ImmutableMap<String,Box> getSubRegionBoxes(SubRegionPlacement.RequiredEnabled ignored){
+            var builder=ImmutableMap.<String,Box>builder();for(int i=0;i<bounds.size();i++)builder.put("region"+i,bounds.get(i));return builder.build();
+        }
+    }
+    public static final class Placements {
+        public static SchematicPlacement getSelectedSchematicPlacement(){return placement;}
+        public static List<SchematicPlacement> getAllSchematicsPlacements(){return List.of(placement);}
+    }
+    public static final class Client {
+        public static Entity getCameraEntity(){return rider;}
+        public static ClientPacketListener getConnection(){return rider.connection;}
+    }
+    public static final class Chat {public static void addClientSystemMessage(net.minecraft.network.chat.Component ignored){}}
+    public static final class Passenger {
+        public static float getHealth(){return 20;}
+        public static boolean isShiftKeyDown(){return shift;}
+        public static void setShiftKeyDown(boolean value){shift=value;}
+    }
+    public static final class Mount {
+        public static Pose getPose(){return Pose.STANDING;}
+        public static float getHealth(){return health;}
+        public static boolean isInWall(){return !mc.level.noCollision(ghast,ghast.getBoundingBox().deflate(.01));}
+        public static boolean isOnFire(){return false;}
+        public static boolean isNoAi(){return false;}
+        public static boolean isShiftKeyDown(){return false;}
+    }
+    public static final class Connection {public static void send(Packet<?> packet){if(packet instanceof net.minecraft.network.protocol.game.ServerboundPlayerInputPacket)inputPackets++;}}
+    public static final class Interaction {
+        public static InteractionResult interact(Player player,Entity entity,EntityHitResult hit,InteractionHand hand){
+            if(entity!=ghast || player.getVehicle()!=null)throw new AssertionError("invalid mount request");
+            set(rider,"vehicle",ghast);position(ghast.position());return InteractionResult.SUCCESS;
+        }
+        public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
+    }
+    static void boot()throws Exception{
+        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+        var unsafe=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafe.setAccessible(true);memory=(sun.misc.Unsafe)unsafe.get(null);
+        var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
+        for(var block:BuiltInRegistries.BLOCK)bind.invoke(block.builtInRegistryHolder(),Set.of());
+        for(var item:BuiltInRegistries.ITEM)bind.invoke(item.builtInRegistryHolder(),Set.of());
+        try{
+            var bound=Holder.Reference.class.getMethod("areComponentsBound");var components=Holder.Reference.class.getMethod("bindComponents",DataComponentMap.class);
+            for(var item:BuiltInRegistries.ITEM){var holder=item.builtInRegistryHolder();if(!(boolean)bound.invoke(holder))components.invoke(holder,DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE,item instanceof BlockItem block && block.getBlock() instanceof net.minecraft.world.level.block.BedBlock?1:64).build());}
+        }catch(NoSuchMethodException older){}
+        mc=device(Minecraft.class,Client.class);field(Minecraft.class,"instance").set(null,mc);set(mc,"gameThread",Thread.currentThread());
+        mc.level=device(ClientLevel.class,World.class);border=new WorldBorder();
+        projection=device(WorldSchematic.class,Source.class);placement=device(SchematicPlacement.class,Selection.class);manager=device(SchematicPlacementManager.class,Placements.class);
+        mc.player=rider=device(LocalPlayer.class,Passenger.class);ghast=device(HappyGhast.class,Mount.class);
+        ghast.setId(1);rider.setId(2);
+        rider.input=new ClientInput();set(rider,"eyeHeight",1.62f);set(rider,"level",mc.level);set(ghast,"level",mc.level);
+        var gui=allocate(net.minecraft.client.gui.Gui.class);set(mc,"gui",gui);Object hud=gui;
+        try{var member=gui.getClass().getField("hud");hud=allocate(member.getType());set(gui,"hud",hud);}catch(NoSuchFieldException older){}
+        set(hud,"chat",device(net.minecraft.client.gui.components.ChatComponent.class,Chat.class));
+        set(rider,"connection",device(ClientPacketListener.class,Connection.class));
+        set(mc,"gameMode",device(MultiPlayerGameMode.class,Interaction.class));set(mc,"options",allocate(Options.class));
+        for(String name:List.of("keyUp","keyDown","keyLeft","keyRight","keyJump","keyShift"))set(mc.options,name,allocate(KeyMapping.class));
+        set(rider,"attributes",new AttributeMap(Player.createAttributes().build()));rider.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
+        rider.containerMenu=allocate(net.minecraft.world.inventory.InventoryMenu.class);rider.containerMenu.setCarried(ItemStack.EMPTY);
+        set(ghast,"attributes",new AttributeMap(HappyGhast.createAttributes().build()));set(ghast,"equipment",new EntityEquipment());
+        set(ghast,"uuid",new UUID(0,1));set(ghast,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:happy_ghast")));set(rider,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:player")));set(rider,"foodData",new FoodData());
+        var vanilla=ghast.getType().getDimensions();ghast.getAttribute(Attributes.SCALE).setBaseValue(1.4f/vanilla.width());mountSize=ghast.getDimensions(Pose.STANDING);
+        set(ghast,"dimensions",mountSize);set(rider,"dimensions",rider.getType().getDimensions());
+        set(ghast,"passengers",com.google.common.collect.ImmutableList.of(rider));
+        var method=HappyGhast.class.getDeclaredMethod("getRiddenInput",Player.class,Vec3.class);method.setAccessible(true);ridden=MethodHandles.lookup().unreflect(method);
+        BuildTime.clock=()->1700000000000L+time*50;
+    }
+    static void reset(Vec3 start){
+        time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        var gear=new EntityEquipment();set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
+        set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
+        rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
+    }
+    static void position(Vec3 foot){
+        boolean driving=rider.getVehicle()==ghast;
+        set(ghast,"position",foot);set(ghast,"blockPosition",BlockPos.containing(foot));
+        ghast.setBoundingBox(mountSize.makeBoundingBox(foot));
+        var passenger=driving?ghast.getPassengerRidingPosition(rider).subtract(rider.getVehicleAttachmentPoint(ghast)):foot.add(0,ghast.getBbHeight(),0);
+        set(rider,"position",passenger);set(rider,"blockPosition",BlockPos.containing(passenger));
+        rider.setBoundingBox(rider.getType().getDimensions().makeBoundingBox(passenger));
+    }
+    static void physics()throws Throwable{
+        var keys=rider.input.keyPresses;
+        if(rider.getVehicle()==ghast && keys.shift()){set(rider,"vehicle",null);position(ghast.position());}
+        if(rider.getVehicle()==ghast){
+            int forward=(keys.forward()?1:0)-(keys.backward()?1:0),side=(keys.left()?1:0)-(keys.right()?1:0);
+            rider.zza=forward;rider.xxa=side*(forward==0?1:.70710677f);rider.setJumping(keys.jump());ghast.setYRot(rider.getYRot());
+            var local=(Vec3)ridden.invoke(ghast,rider,Vec3.ZERO);
+            ghast.moveRelative((float)ghast.getAttributeValue(Attributes.FLYING_SPEED)*5/3,local);
+        }
+        position(ghast.position());var velocity=ghast.getDeltaMovement();if(velocity.lengthSqr()==0)return;
+        var moved=Entity.collideBoundingBox(ghast,velocity,ghast.getBoundingBox(),mc.level,List.of());
+        moved=Entity.collideBoundingBox(rider,moved,rider.getBoundingBox(),mc.level,List.of());
+        if(!moved.equals(velocity))collisions++;
+        position(ghast.position().add(moved));
+        var coast=new Vec3(moved.x==velocity.x?velocity.x:0,moved.y==velocity.y?velocity.y:0,moved.z==velocity.z?velocity.z:0).scale(.91);
+        ghast.setDeltaMovement(coast.lengthSqr()<1e-12?Vec3.ZERO:coast);
+    }
+}

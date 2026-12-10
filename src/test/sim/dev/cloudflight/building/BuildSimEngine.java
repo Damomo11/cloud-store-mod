@@ -1,0 +1,287 @@
+package dev.cloudflight.building;
+
+import com.google.gson.*;
+import fi.dy.masa.litematica.selection.Box;
+import java.util.*;
+import java.util.function.Consumer;
+import net.minecraft.core.*;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.*;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.*;
+import net.minecraft.world.phys.*;
+import static dev.cloudflight.building.SimClient.*;
+
+public final class BuildSimEngine {
+    public static BuildSimEngine active;
+    final GhastBuilder run=new GhastBuilder();
+    final GhastBuildJournal journal=new GhastBuildJournal();
+    final String scenario;
+    final Random random;
+    final int limit,seed;
+    final Map<BlockPos,BlockState> server=new HashMap<>();
+    final Set<BlockPos> inFlight=new HashSet<>();
+    final List<String> orders=new ArrayList<>();
+    final NavigableMap<Long,List<Runnable>> events=new TreeMap<>();
+    final GhastBuildMachine machine;
+    int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,ordersBeforeFault=-1;
+    double loss;
+    boolean drifted,stockLost;
+    final String original="00000000-0000-4000-8000-000000000001";
+    long injected=-1,elapsed,activeTicks,firstTenThousand;
+
+    BuildSimEngine(String scenario,int seed,int limit)throws Exception{
+        active=this;this.scenario=scenario;this.limit=limit;this.seed=seed;random=new Random(seed);
+        machine=(GhastBuildMachine)field(GhastBuilder.class,"machine").get(run);
+        reset(new Vec3(-2,65.8,0));
+        set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.continuous=true;run.flight.fixedCamera(true);
+        set(run,"observedMount",ghast);set(run,"mountHealth",ghast.getHealth());set(run,"connection",mc.getConnection());
+        field(GhastBuilder.class,"instance").set(null,run);
+        field(GhastBuilder.class,"running").set(null,true);
+        set(run,"visibleBatch",field(GhastBuilder.class,"WAITING_FOR_BATCH").get(null));
+    }
+    void start(){
+        var low=new BlockPos(blueprint.keySet().stream().mapToInt(BlockPos::getX).min().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getY).min().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getZ).min().orElseThrow());
+        var high=new BlockPos(blueprint.keySet().stream().mapToInt(BlockPos::getX).max().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getY).max().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getZ).max().orElseThrow());
+        if(bounds==null)bounds=List.of(new Box(low,high,"sim"));server.putAll(blocks);
+        run.plan=new GhastProjectionPlan();run.transition("scan","offline scan");
+        if(scenario.equals("zero_863")||scenario.equals("partial_629")){
+            set(rider,"vehicle",null);position(ghast.position());run.transition("back","recover saved pickup");
+            var supply=original(scenario.equals("zero_863")?863:629);
+            set(run,"supply",supply);set(run,"reconciling",true);set(run,"supplyPosition",ghast.position());set(run,"supplyLayer",run.layer);
+            run.transition("supply","original receipt");
+            if(scenario.equals("partial_629")){add(Items.STONE,566);supply.confirmLegacyPartial(original);}
+        }
+    }
+    GhastSupply original(int expected){
+        var saved=GhastSupply.direct(Map.of(Items.STONE,(long)expected),false).checkpoint();var wanted=new JsonObject();wanted.addProperty("minecraft:stone",expected);
+        var order=new JsonObject();order.addProperty("minecraft:stone|sim",expected);
+        saved.add("order",order);saved.add("expected",wanted);saved.addProperty("submitted",true);saved.addProperty("started",BuildTime.now()-60_000);
+        saved.addProperty("stage","receive");saved.addProperty("requestId",original);saved.addProperty("deliveryKind","SENT");return GhastSupply.recover(saved);
+    }
+    void later(int delay,Runnable action){events.computeIfAbsent(time+delay,key->new ArrayList<>()).add(action);}
+    void drain(){while(!events.isEmpty()&&events.firstKey()<=time)events.pollFirstEntry().getValue().forEach(Runnable::run);}
+    void add(Item item,int amount){
+        var inv=rider.getInventory();
+        for(int pass=0;pass<2;pass++)for(int slot=0;slot<36&&amount>0;slot++){
+            var stack=inv.getItem(slot);if(pass==0?!stack.is(item):!stack.isEmpty())continue;
+            int take=Math.min(amount,item.getDefaultInstance().getMaxStackSize()-stack.getCount());
+            if(take>0){inv.setItem(slot,new ItemStack(item,stack.getCount()+take));amount-=take;}
+        }
+        check(amount==0,"delivery exceeded inventory capacity");
+    }
+    int slot(Item item){var inv=rider.getInventory();for(int slot=0;slot<36;slot++)if(inv.getItem(slot).is(item))return slot;return -1;}
+    void select(int slot){
+        var inv=rider.getInventory();if(slot<9){inv.setSelectedSlot(slot);return;}
+        var prior=inv.getItem(0);inv.setItem(0,inv.getItem(slot));inv.setItem(slot,prior);inv.setSelectedSlot(0);
+    }
+    public void request(String path,JsonObject body,Consumer<JsonObject> callback){
+        var reply=new JsonObject();
+        switch(path){
+            case "/api/me" -> reply.add("active",JsonNull.INSTANCE);
+            case "/api/action/withdraw/plan" -> {
+                var requested=new JsonArray();var rows=new JsonArray();
+                for(var value:body.getAsJsonArray("items")){
+                    var item=value.getAsJsonObject();String id=item.has("item")?item.get("item").getAsString():item.get("itemKey").getAsString().split("\\|")[0];
+                    var row=new JsonObject();row.addProperty("itemId",id);row.add("amount",item.get("amount"));requested.add(row.deepCopy());
+                    row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
+                }
+                reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
+            }
+            case "/api/action/withdraw" -> {
+                check(GhastBuilder.pendingOrder(),"submit without original intent");String order=GhastBuilder.pendingSupply().get("requestId").getAsString();
+                check(!orders.contains(order),"duplicate original order");orders.add(order);
+                later(4,()->{for(var value:body.getAsJsonArray("items")){
+                    var item=value.getAsJsonObject();check(item.get("looseOnly").getAsBoolean(),"non-loose order");
+                    String id=item.get("itemKey").getAsString().split("\\|")[0];int quantity=item.get("amount").getAsInt();
+                    add(BuiltInRegistries.ITEM.getValue(Identifier.parse(id)),quantity);delivered+=quantity;
+                }});
+            }
+            default -> throw new AssertionError("unexpected cloud route "+path);
+        }
+        later(1,()->callback.accept(reply));
+    }
+    void snapshot(int x,int z){
+        if(!World.hasChunk(x,z))return;
+        server.forEach((pos,state)->{if(pos.getX()>>4==x && pos.getZ()>>4==z)blocks.put(pos,state);});GhastBuilder.chunkSnapshot(x,z);
+    }
+    void echo(BlockPos pos,BlockState state){
+        server.put(pos,state);
+        if(!World.hasChunkAt(pos))return;
+        if(loss>0 && random.nextDouble()<loss){lostEchoes++;later(7,()->snapshot(pos.getX()>>4,pos.getZ()>>4));return;}
+        blocks.put(pos,state);GhastBuilder.blockEcho(pos,state);
+    }
+    int delay(){return random.nextInt(maxDelay-minDelay+1)+minDelay;}
+    InteractionResult use(BlockHitResult hit,InteractionHand hand){
+        if(GhastBuilder.beforeUse(rider,mc.level,hand,hit)==InteractionResult.FAIL)return InteractionResult.FAIL;
+        var pos=hit.getBlockPos();var actual=World.getBlockState(pos);
+        if(!actual.hasProperty(BlockStateProperties.OPEN))return InteractionResult.PASS;
+        if(inFlight.add(pos)){toggles++;GhastBuilder.record("place_packet",Map.of());later(delay(),()->{inFlight.remove(pos);echo(pos,actual.cycle(BlockStateProperties.OPEN));});}
+        return InteractionResult.SUCCESS;
+    }
+    void print(){
+        if(!run.printer.enabled||!GhastBuilder.permits())return;
+        for(var entry:List.copyOf(run.cells.current.entrySet())){
+            var pos=entry.getKey();var wanted=entry.getValue();var actual=World.getBlockState(pos);
+            if(GhastPlacement.secondary(wanted)||inFlight.contains(pos)||!World.hasChunkAt(pos) || !GhastBuilder.contains(pos)
+                    || rider.getEyePosition().distanceTo(Vec3.atCenterOf(pos))>=rider.blockInteractionRange()-.25)continue;
+            var kind=GhastBlockInteraction.difference(wanted,actual);
+            if(kind==GhastBlockInteraction.Kind.USE)continue;
+            if(kind==GhastBlockInteraction.Kind.REBUILD && !actual.canBeReplaced()){
+                inFlight.add(pos);later(delay(),()->{inFlight.remove(pos);echo(pos,Blocks.AIR.defaultBlockState());});return;
+            }
+            int slot=slot(wanted.getBlock().asItem());if(slot<0)continue;select(slot);
+            var hit=new BlockHitResult(Vec3.atCenterOf(pos.below()).add(0,.5,0),Direction.UP,pos.below(),false);
+            if(GhastBuilder.beforeUse(rider,mc.level,InteractionHand.MAIN_HAND,hit)==InteractionResult.FAIL)continue;
+            attempts++;GhastBuilder.record("place_packet",Map.of());boolean nativeMode=GhastBuilder.nativePlacement(pos,wanted);
+            if(nativeMode)nativeClicks++;
+            var result=wanted;
+            if(wanted.getBlock() instanceof StairBlock){
+                if(!nativeMode && !scenario.equals("litematic"))result=wanted.cycle(BlockStateProperties.HORIZONTAL_FACING);
+                else if(nativeMode){
+                    float yaw=rider.getYRot();try{
+                        rider.setYRot(wanted.getValue(BlockStateProperties.HORIZONTAL_FACING).toYRot());
+                        result=wanted.getBlock().getStateForPlacement(new net.minecraft.world.item.context.BlockPlaceContext(rider,InteractionHand.MAIN_HAND,rider.getMainHandItem(),hit));
+                    }finally{rider.setYRot(yaw);}
+                }
+            }
+            if(wanted.getBlock() instanceof TrapDoorBlock)result=wanted.setValue(BlockStateProperties.OPEN,false);
+            final var placed=result;
+            inFlight.add(pos);later(delay(),()->{
+                inFlight.remove(pos);
+                if(random.nextDouble()<loss){drops++;return;}
+                int held=slot(wanted.getBlock().asItem());if(held<0)return;rider.getInventory().getItem(held).shrink(1);
+                echo(pos,placed);
+                if(wanted.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
+                if(wanted.getBlock() instanceof BedBlock)echo(pos.relative(placed.getValue(BedBlock.FACING)),placed.setValue(BedBlock.PART,BedPart.HEAD));
+                if(storm() && rollbacks==0 && placed.is(Blocks.STONE)){rollbacks++;later(12,()->echo(pos,Blocks.AIR.defaultBlockState()));}
+            });return;
+        }
+    }
+    boolean storm(){return scenario.equals("fault_storm")||scenario.equals("fuzz");}
+    void tick()throws Throwable{
+        time++;rider.tickCount++;drain();
+        if(machine.state()==GhastBuildMachine.State.CRUISE && injected<0){
+            if(scenario.equals("wounded")){health-=1;injected=time;}
+            if(scenario.equals("escaped_order")){set(run,"supply",original(863));injected=time;}
+        }
+        if(scenario.equals("zero_863") && GhastBuilder.pendingSupply().has("fatal") && !GhastBuilder.pendingSupply().get("fatal").getAsString().isEmpty() && injected<0)injected=time;
+        if(injected==time)ordersBeforeFault=orders.size();
+        run.tick();activeTicks++;if(!GhastBuilder.active())return;
+        print();drain();physics();
+        if(storm() && !drifted && machine.state()==GhastBuildMachine.State.SUPPLY && GhastBuilder.pendingOrder()){
+            double angle=scenario.equals("fuzz")?random.nextDouble()*Math.TAU:0;
+            position(ghast.position().add(.5*Math.cos(angle),0,.5*Math.sin(angle)));drifted=true;
+        }
+        if(storm() && chunkReloads==0 && machine.state()==GhastBuildMachine.State.CRUISE && !run.cells.current.isEmpty()){
+            var pos=run.cells.current.keySet().iterator().next();int x=pos.getX()>>4,z=pos.getZ()>>4;long key=GhastProjectionPlan.chunkKey(x,z);
+            unloaded.add(key);chunkReloads++;later(9,()->{unloaded.remove(key);snapshot(x,z);});
+        }
+        if(storm() && obstacles==0 && attempts>0 && ghast.getDeltaMovement().horizontalDistance()>.09){
+            var ahead=BlockPos.containing(ghast.position().add(ghast.getDeltaMovement().normalize().scale(1.6)));obstacles++;
+            var wall=ahead.above(random.nextInt(2));var old=World.getBlockState(wall);blocks.put(wall,Blocks.STONE.defaultBlockState());later(15,()->blocks.put(wall,old));
+        }
+        if(scenario.equals("supply_refill") && attempts>2 && !stockLost && machine.state()==GhastBuildMachine.State.CRUISE){
+            int slot=slot(Items.COBBLESTONE);if(slot>=0){rider.getInventory().setItem(slot,ItemStack.EMPTY);stockLost=true;}
+        }
+    }
+    int count(String event){return journal.events.getOrDefault(event,0);}
+    static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+    void execute()throws Throwable{
+        minDelay=Integer.getInteger("sim.minDelay",minDelay);maxDelay=Integer.getInteger("sim.maxDelay",maxDelay);
+        loss=Double.parseDouble(System.getProperty("sim.loss",Double.toString(loss)));
+        start();long started=System.nanoTime();
+        while(time<limit && GhastBuilder.active()){
+            tick();if(activeTicks==10_001)firstTenThousand=System.nanoTime()-started;
+        }
+        elapsed=System.nanoTime()-started;
+        boolean red=Set.of("zero_863","wounded","escaped_order").contains(scenario);
+        check(red?machine.state()==GhastBuildMachine.State.PAUSED:machine.state()==GhastBuildMachine.State.COMPLETE,"did not converge at tick "+time+" seed="+seed+" "+machine.state()+" "+run.status+" "+journal.lastFault);
+        int confirmed=0;for(var entry:blueprint.entrySet()){
+            var pos=entry.getKey();boolean matches=run.plan.matchesAt(pos,entry.getValue(),server.getOrDefault(pos,Blocks.AIR.defaultBlockState()));
+            if(matches)confirmed++;else if(!red)check(run.cells.deferred.entries().stream().anyMatch(row->row.pos().equals(pos)&&!row.reason().isBlank()),"unaccounted target "+pos+" phase="+machine.state()+" "+run.status+" "+journal.lastFault);
+        }
+        long remaining=run.cells.deferred.failures();
+        if(red){
+            check(time==injected && count("paused")==1 && journal.lastFault.contains("FATAL_PAUSE"),"not L3 on first tick with redline evidence: "+injected+" "+journal.lastFault);
+            check(ordersBeforeFault==orders.size(),"redline submitted a new order");
+            if(!scenario.equals("wounded"))check(GhastBuilder.pendingOrder() && GhastBuilder.pendingSupply().get("requestId").getAsString().equals(original) && !orders.contains(original),"lost or reissued original");
+            if(scenario.equals("zero_863"))check(orders.isEmpty() && run.status.contains("0/863"),"empty pickup was not verified");
+        }else{
+            check(confirmed+remaining==blueprint.size() && count("paused")==0,"ledger/world disagree");
+            if(!scenario.equals("litematic"))check(remaining==(scenario.equals("tricky_blocks")?1:0),"unexpected residual: "+run.cells.deferred.entries());
+            if(scenario.equals("tricky_blocks"))check(nativeClicks>0 && count("printer_protocol_rejected")>0 && toggles>0 && run.cells.deferred.failed(new BlockPos(16,65,0)),"missing tricky branch");
+            if(scenario.equals("fault_storm"))check(drops>0 && lostEchoes>0 && rollbacks>0 && chunkReloads>0 && obstacles>0 && drifted && count("supply_anchor_drifted")>0,"missing storm fault");
+            if(scenario.equals("supply_refill"))check(stockLost && orders.size()>1 && count("shortage_next_batch")>0,"no real shortage/refill");
+            if(scenario.equals("partial_629"))check(count("partial_delivery_closed")==1 && !orders.contains(original)
+                && Map.of("minecraft:stone",566L).equals(journal.partial.get("actual")) && Map.of("minecraft:stone",63L).equals(journal.partial.get("missing")),"partial original was not settled: "+journal.partial);
+        }
+        System.out.printf(Locale.ROOT,"%-16s %,6d ticks %6.1fs %8.2f ms %,8.0fx targets=%d confirmed=%d retained=%d refills=%d degraded=%d %s PASS%n",scenario.equals("fuzz")?"fuzz/"+seed:scenario,time,time/20.,elapsed/1e6,time*50e6/elapsed,blueprint.size(),confirmed,remaining,orders.size(),count("cruise_degraded_to_stationary"),machine.state());
+    }
+    void layout(){
+        minDelay=storm()?1:0;maxDelay=storm()?4:2;loss=storm()?.15:0;
+        if(scenario.equals("fuzz")){minDelay=random.nextInt(3);maxDelay=minDelay+random.nextInt(6-minDelay);loss=.03+.12*random.nextDouble();}
+        var origin=new BlockPos(0,64,0);
+        if(scenario.equals("throughput")){
+            for(int floor=0;floor<100;floor++)blueprint.put(origin.offset(floor%2*9,floor,0),Blocks.STONE.defaultBlockState());
+            return;
+        }
+        int length=scenario.equals("supply_refill")?45:storm()?17+random.nextInt(9):9;
+        int width=scenario.equals("fuzz")?2+random.nextInt(3):3;
+        for(int x=0;x<length;x++)for(int z=0;z<width;z++){
+            if(scenario.equals("fuzz") && random.nextInt(5)==0)continue;
+            var pos=origin.offset(x,0,z);blocks.put(pos.below(),Blocks.STONE.defaultBlockState());
+            blueprint.put(pos,(x%5==0?Blocks.COBBLESTONE:Blocks.STONE).defaultBlockState());
+            if(x%6==2 && z==1)blueprint.put(pos.above(),Blocks.OAK_FENCE.defaultBlockState());
+        }
+        if(scenario.equals("supply_refill"))add(Items.BEDROCK,31*64);
+        if(scenario.equals("tricky_blocks")||scenario.equals("fuzz")&&random.nextBoolean()){
+            blueprint.put(origin,Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING,Direction.EAST));
+            if(scenario.equals("tricky_blocks")){
+                blueprint.put(origin.east(2),Blocks.OAK_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.OPEN,true));
+                var door=Blocks.OAK_DOOR.defaultBlockState();blueprint.put(origin.east(4),door);blueprint.put(origin.east(4).above(),door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
+                var bed=BuiltInRegistries.BLOCK.getValue(Identifier.parse("minecraft:red_bed")).defaultBlockState().setValue(BedBlock.FACING,Direction.EAST);
+                blueprint.put(origin.east(6),bed);blueprint.put(origin.east(7),bed.setValue(BedBlock.PART,BedPart.HEAD));
+                blueprint.put(new BlockPos(16,65,0),Blocks.OAK_BUTTON.defaultBlockState());
+            }
+        }
+    }
+    static BuildSimEngine play(String name,int seed,int limit)throws Throwable{
+        var sim=new BuildSimEngine(name,seed,limit);sim.layout();sim.execute();return sim;
+    }
+    static void checkCollision()throws Throwable{
+        var sim=new BuildSimEngine("collision",1,0);var start=new Vec3(0,66,.5);reset(start);
+        blocks.put(new BlockPos(2,66,0),Blocks.STONE.defaultBlockState());
+        check(!sim.run.flight.clearPath(ghast,start,start.add(3,0,0)),"wall not visible to flight");
+        ghast.setDeltaMovement(2,0,0);physics();check(collisions==1 && ghast.getX()<1.31 && ghast.getDeltaMovement().x==0,"wall did not stop mount");
+        reset(start);blocks.put(BlockPos.containing(rider.getX(),Math.ceil(rider.getBoundingBox().maxY),rider.getZ()),Blocks.STONE.defaultBlockState());
+        check(mc.level.noCollision(ghast,ghast.getBoundingBox().expandTowards(0,1.5,0)) && !sim.run.flight.clearPath(ghast,start,start.add(0,1.5,0)),"rider-only ceiling not detected");
+        ghast.setDeltaMovement(0,1.5,0);physics();check(collisions==1 && ghast.getDeltaMovement().y==0,"ceiling did not stop rider");
+        System.out.println("Collision: mount wall + rider-only ceiling PASS");
+    }
+    public static void main(String[] args)throws Throwable{
+        boot();checkCollision();int limit=Integer.parseInt(args[2]);
+        if(args.length==4){
+            var sim=new BuildSimEngine("litematic",0,limit);var source=SimSchematic.load(java.nio.file.Path.of(args[3]));
+            var low=source.regions().stream().map(SimSchematic.Region::first).reduce(BlockPos::min).orElseThrow();
+            var high=source.regions().stream().map(SimSchematic.Region::last).reduce(BlockPos::max).orElseThrow();
+            long base=Math.min(64L,319L-((long)high.getY()-low.getY()));
+            check(base>=-64 && (long)high.getX()-low.getX()<30_000_000 && (long)high.getZ()-low.getZ()<30_000_000,"schematic exceeds simulated world dimensions");
+            java.util.function.UnaryOperator<BlockPos> move=pos->new BlockPos(pos.getX()-low.getX(),(int)(base+pos.getY()-low.getY()),pos.getZ()-low.getZ());
+            bounds=source.regions().stream().map(region->new Box(move.apply(region.first()),move.apply(region.last()),"sim")).toList();position(new Vec3(-2,base+1.8,0));
+            source.cells().forEach((pos,state)->{var target=move.apply(pos);blueprint.put(target,state);if(target.getY()==base)blocks.put(target.below(),Blocks.STONE.defaultBlockState());});sim.maxDelay=5;sim.execute();return;
+        }
+        for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
+            case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
+            case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}
+            case "fuzz" -> {for(int seed=1;seed<=Integer.parseInt(args[1]);seed++)play(name,seed,limit);}
+            default -> play(name,1,limit);
+        }
+        if(args[0].equals("all") && limit>=25_000){var bench=play("throughput",1,limit);
+            check(bench.activeTicks>=10_001 && bench.firstTenThousand<1_000_000_000L,"throughput below 10,001 active ticks/second");
+            System.out.printf(Locale.ROOT,"10,001 active ticks: %.2f ms PASS%n",bench.firstTenThousand/1e6);}
+    }
+}
