@@ -53,7 +53,8 @@ public final class GhastProjectionPlan {
     private final Set<BlockPos> obstructed=new HashSet<>();
     private final GhastTargetWorld targetWorld;
     private final fi.dy.masa.litematica.world.WorldSchematic projected;
-    private final List<Bounds> boxes, others;
+    private final List<Bounds> boxes;
+    private List<Bounds> others;
     private final String transform;
     private final Map<BlockState,List<ItemStack>> costs = new IdentityHashMap<>();
     private final Set<net.minecraft.world.item.Item> buildItems=new LinkedHashSet<>();
@@ -106,6 +107,25 @@ public final class GhastProjectionPlan {
         targetWorld.window(blocks);targets.clear();blocks.forEach((p,b)->targets.computeIfAbsent(p.getY(),k->new LinkedHashMap<>()).put(p,b));
     }
     boolean obstructed(BlockPos p){return obstructed.contains(p);}
+    boolean boundScene(){
+        boolean attached=current();
+        if(!attached){
+            var manager=DataManager.getSchematicPlacementManager();var selected=manager.getSelectedSchematicPlacement();
+            if(mc.level!=world || map!=null || !transform.equals(signature()) || selected!=null && selected!=placement
+                    && (manager.getAllSchematicsPlacements().contains(placement) || !fingerprint().equals(fingerprint(selected))))
+                throw new IllegalStateException("投影身份、位置或维度冲突，请核对绑定工程");
+            return false;
+        }
+        checkOtherBounds(otherBounds());return true;
+    }
+    private void checkOtherBounds(List<Bounds> live){
+        if(others.equals(live))return;
+        for(var box:live)if(!others.contains(box) && (map!=null
+                ? targets.values().stream().anyMatch(row->row.keySet().stream().anyMatch(box::contains))
+                : sourceChunks.values().stream().anyMatch(row->row.stream().anyMatch(box::contains))))
+            throw new IllegalStateException("施工目标与其他投影重叠，请核对绑定工程");
+        others=live;
+    }
     private List<Bounds> otherBounds() {
         return DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().stream()
             .filter(p -> (map!=null ? !BuildProjects.samePlacement(mapProject,p) : p!=placement) && p.isEnabled()).flatMap(p -> bounds(p).stream()).toList();

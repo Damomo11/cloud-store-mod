@@ -11,6 +11,9 @@ public final class GhastRecovery {
         QueryUnavailable(String message){super(message);}
     }
     private GhastRecovery() {}
+    public static BuildFaultLevel level(Throwable failure,boolean pendingOrder){
+        return !pendingOrder && failure instanceof Transient ? BuildFaultLevel.LOCAL_RECOVER : BuildFaultLevel.FATAL_PAUSE;
+    }
     static boolean flight(Throwable failure,int attempts){
         return attempts<3 && failure instanceof Transient t && t.cause==Cause.FLIGHT_BLOCKED;
     }

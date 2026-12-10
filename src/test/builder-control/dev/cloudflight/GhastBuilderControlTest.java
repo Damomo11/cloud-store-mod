@@ -113,6 +113,7 @@ public final class GhastBuilderControlTest {
     }
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
+        GhastFaultControlTest.runAll();
         blockedOrigins();
         cathedralDeparture();
         restoreCathedralLayer();

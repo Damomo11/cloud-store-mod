@@ -1,6 +1,7 @@
 package dev.cloudflight.building;
 
 import dev.cloudflight.compat.MinecraftCompat;
+import static dev.cloudflight.building.BuildFaultLevel.*;
 
 import dev.cloudflight.FlightClient;
 import com.google.gson.*;
@@ -91,6 +92,7 @@ public final class GhastBuilder {
     private final Set<BlockPos> deferredPlacement=new HashSet<>();
     private GhastDeferredWork deferred=new GhastDeferredWork();
     private boolean retryingLayer,layerStarted,workHeightKnown,enteringLayer,finishingLayer;
+    private boolean heightCalibrationTried;
     private int resumeLayer=Integer.MIN_VALUE;
     private double resumeHeight=Double.NaN;
     private BlockPos retryTarget;
@@ -117,6 +119,9 @@ public final class GhastBuilder {
     private boolean routeRefill;
     private boolean layerMaterialsChecked;
     private boolean continuous,resumeCruise;
+    private boolean stationaryFallback,fallbackProgress,retriedLocal,waitingRouteChunk,retryPrinted;
+    private int flightRecoveryWaits,chunkWaitSince;
+    private String chunkWait="";
     private Vec3 cruiseGoal;
     private double baseWorkY=Double.NaN,upperWorkY;
     private Vec3 seatOffset;
@@ -378,7 +383,7 @@ public final class GhastBuilder {
         observeMount();
         resumeLayer=layer;if(workHeightKnown)resumeHeight=workY;
         repairTarget=null;repairSearch=null;blockedDeparture=null;rejectedHeadings.clear();liftingDeparture=false;liftedDepartureTarget=null;
-        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(continuous);continuousFailures=0;placeAttempts.clear();deferredPlacement.clear();adjustmentBefore.clear();lastNativeFailure.clear();
+        printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(effectiveContinuous());continuousFailures=0;placeAttempts.clear();deferredPlacement.clear();adjustmentBefore.clear();lastNativeFailure.clear();
         printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();activate();
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply"))resumeOriginalSupply();
@@ -423,7 +428,7 @@ public final class GhastBuilder {
         if(!cleanup.isEmpty())run.status+=" · 停止操作仍需核对，详见诊断";
         BuildProjects.interrupted(stop);
         run.publishProgress();
-        run.recordLocal("paused",Map.of("reason",reason,"from",run.beforePause,"layer",run.layer,"interruption",stop,"cleanupFailures",cleanup));
+        run.faultEvent(recoverable?LOCAL_RECOVER:FATAL_PAUSE,"paused",Map.of("reason",reason,"from",run.beforePause,"layer",run.layer,"interruption",stop,"cleanupFailures",cleanup));
         report(stop.advice().title()+" · "+BuildFeedback.phaseName(stop.phase())+" · "+reason+"\n"+stop.advice().next());
         if(!cleanup.isEmpty())report("停止时有操作尚未确认 · "+String.join("；",cleanup)+"。请保留现场并复制诊断。");
         checkpoint();run.journal.flush();
@@ -439,7 +444,7 @@ public final class GhastBuilder {
     public static void warning(String message){
         var run=instance;long now=System.currentTimeMillis();
         if(!running || run==null || now-run.warningAt<30000)return;
-        run.warningAt=now;run.recordLocal("retry_notice",Map.of("phase",run.phase(),"message",message));
+        run.warningAt=now;run.faultEvent(LOCAL_RECOVER,"retry_notice",Map.of("message",message));
         report(message+"。正在按既有间隔重试，可按 Esc 暂停。");
     }
     public static void finishPaused() {
@@ -462,7 +467,8 @@ public final class GhastBuilder {
         var run=instance;if(run==null)return false;
         // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
         if(!MC.isSameThread())return run.printerPermitted;
-        if(!(run.machine.prints(run.continuous,run.supply!=null&&run.supply.pending()) || run.mapArt()&&run.phase().equals("strip")&&run.stripPrinting&&(run.supply==null||!run.supply.pending())) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
+        if(!run.chunkWait.isEmpty())return false;
+        if(!(run.machine.prints(run.effectiveContinuous(),run.supply!=null&&run.supply.pending()) || run.mapArt()&&run.phase().equals("strip")&&run.stripPrinting&&(run.supply==null||!run.supply.pending())) || MC.player==null || MC.level==null || MC.getConnection()!=run.connection)return false;
         if(run.continuous && run.phase().equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.workY))return false;
         var equipment=GhastEquipment.read(MC.player);
         return MinecraftCompat.screen(MC)==null
@@ -505,6 +511,17 @@ public final class GhastBuilder {
     }
     public static boolean stripActive(){return running&&instance!=null&&instance.mapArt();}
     public static boolean continuousPrinting(){return running && instance!=null && instance.continuous;}
+    private boolean effectiveContinuous(){return continuous && !stationaryFallback;}
+    private void degradeCruise(String reason){
+        if(!effectiveContinuous())return;
+        stationaryFallback=true;fallbackProgress=false;discardApproach();flight.fixedCamera(false);
+        faultEvent(LOCAL_RECOVER,"cruise_degraded_to_stationary",Map.of("reason",reason,"layer",layer,"confirmed",confirmed));
+    }
+    private void discardApproach(){
+        workRoute=null;route=List.of();stop=clearanceRaises=0;activeLeg=-1;baseWorkY=Double.NaN;
+        liveTarget=retryTarget=repairTarget=null;repairSearch=null;repeatLeg=resumeCruise=false;cruiseGoal=null;cruiseRemainder=List.of();
+        missed.clear();localTried.clear();
+    }
     public static boolean stationaryPrinting(){return running && instance!=null && instance.phase().equals("print");}
     private static final int GUIDANCE_POINTS=10;
     private static void addGuidancePoint(List<Vec3> points,Vec3 p){
@@ -557,7 +574,7 @@ public final class GhastBuilder {
     }
     public static Vec3 cameraMotion() {
         var run=instance;
-        if(!running || run==null || !run.continuous || run.inventory.active() || MC.player==null
+        if(!running || run==null || !run.effectiveContinuous() || run.inventory.active() || MC.player==null
                 || MC.player.getVehicle()!=run.observedMount || MC.getConnection()!=run.connection)return null;
         return run.phase().equals("cruise") || run.phase().equals("fly") || run.phase().equals("settle")
             ?run.observedMount.getDeltaMovement():null;
@@ -687,10 +704,10 @@ public final class GhastBuilder {
     }
     private void deferPlacement(BlockPos p,String reason) {
         var wanted=current.get(p);if(wanted==null)return;
-        if(mapArt()){if(p.equals(airProbe)){airProbeRejected=true;airProbe=null;}plan.map.retain(p);current.remove(p);recordLocal("map_target_retained",Map.of("position",p.toShortString(),"reason",reason));return;}
+        if(mapArt()){if(p.equals(airProbe)){airProbeRejected=true;airProbe=null;}plan.map.retain(p);current.remove(p);faultEvent(CELL_DEFER,"map_target_retained",Map.of("position",p.toShortString(),"reason",reason));return;}
         deferred.defer(p,wanted.toString(),reason,retryingLayer);current.remove(p);
         if(hasSelectedBatch())printer.refreshProjection(p);
-        if(deferredPlacement.add(p.immutable()))recordLocal("placement_deferred",Map.of("position",p.toShortString(),"layer",layer,"reason",reason,"final",retryingLayer));
+        if(deferredPlacement.add(p.immutable()))faultEvent(CELL_DEFER,"placement_deferred",Map.of("position",p.toShortString(),"layer",layer,"reason",reason,"final",retryingLayer));
     }
     private void deferUnchanged(BlockPos p,String reason){
         pendingEvidence.remove(p);intentTick.remove(p);adjustmentBefore.remove(p);lastNativeFailure.remove(p);
@@ -701,7 +718,7 @@ public final class GhastBuilder {
         deferredPlacement.clear();
         layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;routeRefill=layerMaterialsChecked=false;current=new LinkedHashMap<>();
         var row=targets.get(layer);if(row!=null)row.forEach((p,state)->{if(!deferred.excluded(p))current.put(p,state);});
-        continuousFailures=confirmationWaits=0;resetWorkRoute();
+        newBatch();confirmationWaits=0;resetWorkRoute();
     }
     private void resetWorkRoute(){
         nextBatch.clear();
@@ -720,7 +737,17 @@ public final class GhastBuilder {
     private void closePrinter(){
         try{showBatch(null);}finally{printer.close();}
     }
+    private boolean newBatch(){
+        flightRecoveryWaits=continuousFailures=0;
+        if(stationaryFallback && fallbackProgress){
+            stationaryFallback=false;flight.fixedCamera(continuous);
+            faultEvent(LOCAL_RECOVER,"cruise_restored",Map.of("layer",layer,"confirmed",confirmed));
+            return true;
+        }
+        return false;
+    }
     private void resetBatchRoute(boolean continueSweep){
+        heightCalibrationTried=false;
         if(visibleBatch!=null)showBatch(WAITING_FOR_BATCH);
         blockedStarts.clear();missingSince.clear();batchShortages.clear();shortageReviewSince=-1;
         if(continueSweep){
@@ -744,6 +771,10 @@ public final class GhastBuilder {
         run.journal.event(type,data);
     }
     private void recordLocal(String type,Map<String,?> data){journal.event(type,data);}
+    private void faultEvent(BuildFaultLevel level,String type,Map<String,?> data){
+        var fields=new LinkedHashMap<String,Object>(data);fields.put("faultLevel",level.name());fields.put("phase",phase());
+        journal.event(type,fields);
+    }
     private void recordUsage(String next,boolean active){
         for(var interval:usageClock.update(next,active,java.time.Instant.now(),System.nanoTime()))recordLocal("usage_interval",interval);
     }
@@ -760,7 +791,7 @@ public final class GhastBuilder {
         long seconds=Math.max(0,(now-progressStarted)/1000);
         String elapsed=seconds<60?seconds+" 秒":seconds/60+" 分 "+seconds%60+" 秒";
         long remaining=targets.values().stream().mapToLong(Map::size).sum();
-        String place="Y"+layer+(route.isEmpty()?"":" · "+(continuous?"路线点 ":"工位 ")+Math.min(stop,route.size())+"/"+route.size());
+        String place="Y"+layer+(route.isEmpty()?"":" · "+(effectiveContinuous()?"路线点 ":"工位 ")+Math.min(stop,route.size())+"/"+route.size());
         if(retryingLayer){
             String ys=current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
             place="主施工 Y"+layer+(ys.isEmpty()?" · 补放核对":" · 补放 "+ys);
@@ -842,7 +873,7 @@ public final class GhastBuilder {
             if(matches && run.intentTick.containsKey(p) && run.phase().equals("cruise"))
                 run.observePlacement(expected.getBlock().asItem());
             run.intentTick.remove(p);run.deferred.resolved(p);run.deferredPlacement.remove(p);
-            if(matches && !run.current.containsKey(p)){var row=run.targets.get(p.getY());if(row!=null&&row.remove(p)!=null)run.confirmed++;run.nextBatch.remove(p);}
+            if(matches && !run.current.containsKey(p)){var row=run.targets.get(p.getY());if(row!=null&&row.remove(p)!=null)run.confirmProgress(1);run.nextBatch.remove(p);}
             if(!matches && run.layerStarted && p.getY()==run.layer && !run.current.containsKey(p)){
                 run.reopenCell(p,expected);
             }
@@ -983,11 +1014,11 @@ public final class GhastBuilder {
     private static List<Double> position(){return MC.player==null?List.of():List.of(MC.player.getX(),MC.player.getY(),MC.player.getZ());}
     private void moveState(String next,String detail) {
         try {recordLocal("state_transition",machine.move(GhastBuildMachine.State.read(next),supply!=null&&supply.pending(),detail,java.time.Instant.now(),System.nanoTime()));}
-        catch(IllegalStateException error){recordLocal("state_transition_rejected",Map.of("phase",phase(),"next",next,"reason",error.getMessage()));throw error;}
+        catch(IllegalStateException error){faultEvent(FATAL_PAUSE,"state_transition_rejected",Map.of("next",next,"reason",error.getMessage()));throw error;}
     }
     private void transition(String next,String detail) {
         printerPermitted=false;priorityTarget=null;
-        moveState(next,detail);recordUsage(next,running);status=detail;age=stable=0;
+        moveState(next,detail);recordUsage(next,running);status=detail;age=stable=0;retriedLocal=waitingRouteChunk=false;chunkWait="";
         recordLocal("phase",Map.of("phase",next,"detail",detail,"layer",layer,"position",position()));
         if(ticks-lastCheckpointTick>=20 || next.equals("supply") || next.equals("back")){checkpoint();lastCheckpointTick=ticks;}
     }
@@ -1002,9 +1033,13 @@ public final class GhastBuilder {
         printer.pause();flight.release();afterBack=next;transition("back","下鞍并在乐魂背顶站稳");
     }
     private void checkSupplyPosition() {
-        if(reconciling && supply!=null && layer==supplyLayer && onBack())return;
-        if(supplyPosition==null || layer!=supplyLayer || mount().position().distanceToSqr(supplyPosition)>.04)
-            throw new IllegalStateException("补货期间工位或施工层发生变化，已停止自动走位");
+        if(supplyPosition==null)throw new IllegalStateException("缺少背顶站稳后的补货工位记录");
+        var position=mount().position();
+        if(layer==supplyLayer && position.distanceToSqr(supplyPosition)<=.04)return;
+        faultEvent(LOCAL_RECOVER,"supply_anchor_drifted",Map.of("from",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"to",List.of(position.x,position.y,position.z),
+            "fromLayer",supplyLayer,"layer",layer,"pendingOrder",supply!=null && supply.pending()));
+        supplyPosition=position;supplyLayer=layer;printAfterSupply=false;
+        discardApproach();
     }
     private void observeMount() {
         observedMount=mount();mountEntityId=observedMount.getId();mountHealth=observedMount.getHealth();mountWasHurt=false;
@@ -1031,26 +1066,58 @@ public final class GhastBuilder {
     }
     private void checkMountHealth() {
         float health=observedMount.getHealth();
-        if(mountWasHurt || health<mountHealth || !observedMount.isAlive() || observedMount.isRemoved()) {
-            recordLocal("mount_unsafe",Map.of("previousHealth",mountHealth,"mountState",mountState(),"damageSignal",mountWasHurt));
+        if(mountWasHurt || observedMount.hurtTime>0 || health<mountHealth || !observedMount.isAlive() || observedMount.isRemoved()) {
+            faultEvent(FATAL_PAUSE,"mount_unsafe",Map.of("previousHealth",mountHealth,"mountState",mountState(),"damageSignal",mountWasHurt));
             throw new IllegalStateException(observedMount.isRemoved()?"绑定乐魂已消失，施工已暂停":"乐魂受伤，已停止施工以免继续受损");
         }
         mountHealth=health;
+    }
+    private void waitForChunk(String site,String detail){
+        printerPermitted=false;printer.pause();flight.coast();status=detail;
+        if(chunkWait.isEmpty())chunkWaitSince=age;
+        if(!chunkWait.equals(site)){
+            chunkWait=site;
+            faultEvent(LOCAL_RECOVER,"chunk_hover_wait",Map.of("site",site,"limitTicks",200,"layer",layer,"remaining",current.size()));
+        }
+        if(age-chunkWaitSince>=200){
+            faultEvent(LOCAL_RECOVER,"chunk_hover_timeout",Map.of("site",site,"ticks",age-chunkWaitSince,"remaining",current.size()));
+            throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,detail);
+        }
+    }
+    private void localTimeout(int limit,String reason,boolean remount){
+        if(age<limit-20)return;
+        if(retriedLocal){if(age>limit+20)throw new IllegalStateException(reason);return;}
+        var ghast=mount();checkMountHealth();
+        flight.release();if(remount)flight.mount(ghast);
+        retriedLocal=true;stable=0;
+        faultEvent(LOCAL_RECOVER,"local_recovery_retry",Map.of("reason",reason,"ticks",age,"mount",mountId.toString(),"remount",remount));
+    }
+    private void checkPersistence(){
+        if(!journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+journal.failure());
+        String warning=BuildProjects.warning();if(!warning.isEmpty())throw new IllegalStateException(warning);
     }
     private void tick() {
         try {
             ticks++;age++;
             dev.cloudflight.compat.AutomationCameraGuard.requireBody();
             if(MC.player==null || MC.level==null || MC.getConnection()!=connection)throw new IllegalStateException("客户端连接变化");
-            if(!journal.failure().isEmpty())throw new IllegalStateException("施工记录写入失败 "+journal.failure());
+            checkPersistence();
+            if(supply!=null && supply.pending() && !machine.holdsOriginalOrder())throw new IllegalStateException("原单未结清，禁止在当前阶段继续施工");
             var equipment=GhastEquipment.read(MC.player);
+            if(equipment.mount()!=null){
+                if(!mountId.equals(equipment.mount()) || !equipment.harness())throw new IllegalStateException("失去绑定乐魂或专用挽具");
+            }else if(!phase().equals("back") || MC.player.isPassenger() || !GhastEquipment.harness(mount()))throw new IllegalStateException("失去绑定乐魂或专用挽具");
             if(equipment.driver())seatOffset=MC.player.getEyePosition().subtract(mount().position());
             if(!equipment.chest())throw new IllegalStateException("延展 IV 装备被更换");
             if(MC.player.getHealth()<10)throw new IllegalStateException("角色生命值过低");
             if(MC.player.getFoodData().getFoodLevel()<=6)throw new IllegalStateException("角色需要补充食物");
             GhastPacketTrace.drain();
             checkMountHealth();
-            if(!plan.current()){repairProjection();return;}
+            var screen=MinecraftCompat.screen(MC);
+            if(screen!=null && !(inventory.active() && screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container
+                    && container.getMenu()==MC.player.containerMenu && MC.player.containerMenu instanceof net.minecraft.world.inventory.ShulkerBoxMenu))
+                throw new IllegalStateException("玩家打开界面，施工交还手动操作");
+            if(!plan.boundScene()){repairProjection();return;}
             if(ticks%20==0) {
                 recordLocal("sample",Map.of("phase",phase(),"layer",layer,"remaining",current.size(),"confirmed",mapArt()&&plan.map.progress!=null?plan.map.progress.confirmed():confirmed,"position",position(),
                     "mountPosition",mount().position().toString(),"pose",equipment.pose(),"health",MC.player.getHealth(),"inventory",GhastInventory.snapshot(),
@@ -1058,9 +1125,12 @@ public final class GhastBuilder {
                         "playerPitch",MC.player.getXRot(),"target",String.valueOf(flight.goal()),
                         "selectedSlot",MC.player.getInventory().getSelectedSlot(),"heldItem",MC.player.getMainHandItem().toString(),
                         "mountEntityId",mount().getId(),"playerEntityId",MC.player.getId(),"mountState",mountState())));
-                checkpoint();
+                checkpoint();checkPersistence();
             }
-            if(MinecraftCompat.screen(MC)!=null && !inventory.active())throw new IllegalStateException("玩家打开界面，施工交还手动操作");
+            if(waitingRouteChunk){
+                if(!equipment.driver())throw new IllegalStateException("等待区块时失去绑定乐魂驾驶位");
+                waitingRouteChunk=false;nextStop();return;
+            }
             switch(phase()) {
                 case "projection" -> finishProjectionRepair();
                 case "scan" -> scan();
@@ -1068,30 +1138,33 @@ public final class GhastBuilder {
                 case "back" -> {
                     var ghast=mount();
                     if(equipment.driver()) {
-                        if(continuous && ghast.getDeltaMovement().lengthSqr()>1e-8) {
+                        if(ghast.getDeltaMovement().lengthSqr()>1e-8) {
                             flight.coast();status="补货前先停止移动，再下鞍站稳";
-                            if(age>200)throw new IllegalStateException("补货前乐魂未能停稳");
+                            localTimeout(200,"补货前乐魂未能停稳",false);
                             return;
                         }
                         if(!MC.level.noCollision(MC.player,flight.riderSpace(ghast)))throw new IllegalStateException("乐魂背顶头顶空间不足，无法安全下鞍，请先移至开阔位置");
-                        flight.dismount();return;
+                        localTimeout(160,"下鞍后未能站在乐魂背顶",false);flight.dismount();return;
                     }
                     flight.release();
                     if(onBack()) { if(++stable>=8) {
-                        if(afterBack.equals("supply") && (supplyPosition==null || reconciling && supply!=null && supply.pending())) {
+                        if(afterBack.equals("supply") && supplyPosition==null) {
                             supplyPosition=ghast.position();supplyLayer=layer;
                             recordLocal("supply_anchor",Map.of("layer",layer,"position",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"continuePrint",printAfterSupply,"stop",stop));
                         }
                         transition(afterBack,"背顶站稳，执行"+afterBack);
                     } }
-                    else { stable=0;if(age>160)throw new IllegalStateException("下鞍后未能站在乐魂背顶"); }
+                    else { stable=0;localTimeout(160,"下鞍后未能站在乐魂背顶",false); }
                 }
                 case "preflight" -> {
                     if(supply==null)supply=GhastSupply.direct(allDemand(),true);
                     supply.tick();status="核料与合成 · "+supply.status();
                     if(supply.ready()){supply=null;transition("choose","全部用料已核实，规划当前层");}
                 }
-                case "supply" -> supply();
+                case "supply" -> {
+                    if(!equipment.onBack() || !mountId.equals(equipment.mount()))throw new IllegalStateException("补货必须站在本任务乐魂背顶");
+                    supply();
+                }
                 case "choose" -> choose();
                 case "arm" -> {
                     if(!mapArt() && !hasLayerMaterial(GhastInventory.counts(false))){
@@ -1104,10 +1177,11 @@ public final class GhastBuilder {
                             recordLocal("supply_cycle_finished_v1",cycle);supplyCycle=Map.of();
                         }
                         if(mapArt()){transition("strip","沿地图画条带施工");return;}
+                        if(printAfterSupply)checkSupplyPosition();
                         if(printAfterSupply) {
-                            checkSupplyPosition();printAfterSupply=false;lastProgress=ticks;
+                            printAfterSupply=false;lastProgress=ticks;
                             printer.layer(layer);
-                            if(continuous && resumeCruise && cruiseGoal!=null)resumeCruise("原位补货完成，继续沿路打印");
+                            if(effectiveContinuous() && resumeCruise && cruiseGoal!=null)resumeCruise("原位补货完成，继续沿路打印");
                             else {transition("print","原位补货完成，继续当前工位");printer.print();}
                             recordLocal("supply_same_stop_resumed",Map.of("layer",layer,"position",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"stop",stop));
                         }else beginRoute();
@@ -1116,16 +1190,17 @@ public final class GhastBuilder {
                     // Mount prediction can report a passenger before the server confirms the driving seat.
                     if(MC.player.getVehicle() instanceof HappyGhast g && g.getUUID().equals(mountId)) {
                         flight.release();
-                        if(age>160)throw new IllegalStateException("重新骑乘未获服务端驾驶位确认");
+                        localTimeout(160,"重新骑乘未获服务端驾驶位确认",false);
                         if(age%20==0)recordLocal("mount_confirmation_wait",Map.of("ticks",age,"mount",mountId.toString(),"pose",equipment.pose()));
                         return;
                     }
                     if(!onBack())throw new IllegalStateException("请站在绑定乐魂背顶");
-                    if(age%15==1)flight.mount(mount());
-                    if(age>160)throw new IllegalStateException("重新骑乘未获服务端确认");
+                    if(age<140 && age%15==1)flight.mount(mount());
+                    localTimeout(160,"重新骑乘未获服务端确认",true);
                 }
                 case "fly" -> {
                     if(!equipment.driver() || !mountId.equals(equipment.mount()))throw new IllegalStateException("飞行时失去绑定乐魂驾驶位");
+                    if(repairTarget!=null && (!chunkWait.isEmpty() || !MC.level.hasChunkAt(repairTarget)) && prepareRepairRoute())return;
                     if(!hasLayerMaterial(GhastInventory.counts(false))){
                         printer.pause();flight.coast();transition("choose","当前工位没有可执行的放置操作，先核对材料与回执");return;
                     }
@@ -1141,8 +1216,7 @@ public final class GhastBuilder {
                 case "settle" -> {
                     printer.pause();flight.coast();
                     if((!equipment.driver() && !onBack()) || !mountId.equals(equipment.mount()))throw new IllegalStateException("停稳时失去绑定乐魂");
-                    if(age>200)throw new IllegalStateException("乐魂未能停稳，已暂停");
-                    if(mount().getDeltaMovement().lengthSqr()>1e-8){stable=0;return;}
+                    if(mount().getDeltaMovement().lengthSqr()>1e-8){stable=0;localTimeout(200,"乐魂未能停稳，已暂停",false);return;}
                     if(++stable<3)return;
                     if(afterSettle.equals("supply")){supply=null;back("supply",true);}
                     else if(afterSettle.equals("arm"))transition("arm","交互完成，回到驾驶位");
@@ -1151,8 +1225,7 @@ public final class GhastBuilder {
                 case "recover_flight" -> {
                     flight.release();
                     if(!equipment.driver() || !equipment.harness() || !mountId.equals(equipment.mount()))throw new IllegalStateException("等待停稳时失去绑定乐魂驾驶位");
-                    if(age>200)throw new IllegalStateException("乐魂未能在十秒内停稳");
-                    if(age<40 || mount().getDeltaMovement().lengthSqr()>.001225){stable=0;return;}
+                    if(age<40 || mount().getDeltaMovement().lengthSqr()>.001225){stable=0;localTimeout(200,"乐魂未能在受控等待内停稳",false);return;}
                     if(++stable>=5)transition("arm","乐魂已停稳，重新规划当前层工位");
                 }
                 case "confirm" -> confirm();
@@ -1165,36 +1238,42 @@ public final class GhastBuilder {
                 default -> throw new IllegalStateException("未知施工阶段 "+phase());
             }
         }catch(Throwable failure) {
-            if(phase().equals("strip") && GhastRecovery.flight(failure,0)){
-                stripTry++;stripStand=null;stripPrinting=false;printer.pause();flight.coast();
-                recordLocal("strip_flight_blocked",Map.of("attempt",stripTry,"reason",failure.getMessage()));return;
-            }
-            if(liftingDeparture && GhastRecovery.flight(failure,0)){
-                liftingDeparture=false;pause(blockedDepartureReason(),false);return;
-            }
-            if(retryTarget!=null && current.containsKey(retryTarget) && GhastRecovery.flight(failure,0)){
-                var gear=GhastEquipment.read(MC.player);
-                if(gear.driver() && mountId.equals(gear.mount())){
-                    if(!retryDeparture(retryTarget,flight.goal()) && !liftDeparture(retryTarget))pause(blockedDepartureReason(),false);
-                    return;
+            boolean pending=supply!=null && supply.pending();
+            try{
+                if(GhastRecovery.level(failure,pending)==LOCAL_RECOVER){
+                    checkPersistence();checkMountHealth();
+                    if(GhastRecovery.flight(failure,0) && recoverFlight(failure,GhastEquipment.read(MC.player)))return;
                 }
-            }
-            if(liveTarget!=null && GhastRecovery.flight(failure,0)){
-                var gear=GhastEquipment.read(MC.player);
-                if(gear.driver() && mountId.equals(gear.mount())){finishLiveRepair();printer.pause();flight.coast();nextStop();return;}
-            }
-            if((phase().equals("fly") || phase().equals("cruise")) && failure instanceof IllegalStateException
-                    && GhastRecovery.flight(failure,routeRound)) {
-                var equipment=GhastEquipment.read(MC.player);
-                if(equipment.driver() && equipment.harness() && equipment.chest() && mountId.equals(equipment.mount())) {
-                    flight.release();printer.pause();
-                    recordLocal("flight_recovery_wait",Map.of("attempt",routeRound+1,"reason",failure.getMessage(),"layer",layer));
-                    transition("recover_flight","通道受阻或移动停滞，停稳后重规划当前层");return;
-                }
-            }
-            recordLocal("failure",Map.of("exception",failure.getClass().getName(),"reason",FlightClient.message(failure),"trace",Arrays.toString(failure.getStackTrace())));
-            pause(FlightClient.message(failure),failure instanceof GhastRecovery.Transient);
+            }catch(Throwable recoveryFailure){failure=recoveryFailure;}
+            var level=GhastRecovery.level(failure,pending);
+            faultEvent(level,"failure",Map.of("exception",failure.getClass().getName(),"reason",FlightClient.message(failure),"trace",Arrays.toString(failure.getStackTrace())));
+            pause(FlightClient.message(failure),level==LOCAL_RECOVER);
         }
+    }
+    private boolean recoverFlight(Throwable failure,GhastEquipment gear){
+        if(!gear.driver() || !gear.harness() || !gear.chest() || !mountId.equals(gear.mount()))throw new IllegalStateException("飞行恢复时失去绑定乐魂或装备");
+        if(phase().equals("strip")){
+            stripTry++;stripStand=null;stripPrinting=false;printer.pause();flight.coast();
+            faultEvent(LOCAL_RECOVER,"strip_flight_blocked",Map.of("attempt",stripTry,"reason",failure.getMessage()));return true;
+        }
+        prune();
+        if(liftingDeparture){
+            liftingDeparture=false;
+            if(current.containsKey(repairTarget))parkBlockedDeparture(repairTarget);
+            else{repairTarget=null;repairSearch=null;nextStop();}
+            return true;
+        }
+        if(retryTarget!=null && current.containsKey(retryTarget)){
+            if(!retryDeparture(retryTarget,flight.goal()) && !liftDeparture(retryTarget))parkBlockedDeparture(retryTarget);
+            return true;
+        }
+        if(liveTarget!=null){faultEvent(LOCAL_RECOVER,"local_approach_blocked",Map.of("target",liveTarget.toShortString()));
+            finishLiveRepair();printer.pause();flight.coast();nextStop();return true;}
+        if(!(phase().equals("fly") || phase().equals("cruise")) || !GhastRecovery.flight(failure,routeRound))return false;
+        flight.release();printer.pause();
+        faultEvent(LOCAL_RECOVER,"flight_recovery_wait",Map.of("attempt",routeRound+1,"reason",failure.getMessage(),"layer",layer,"consecutive",++flightRecoveryWaits));
+        if(flightRecoveryWaits>=2)degradeCruise("flight_recovery_wait");
+        transition("recover_flight","通道受阻或移动停滞，停稳后重规划当前层");return true;
     }
     private void scan()throws Exception {
         plan.tick();status=plan.progress();
@@ -1249,7 +1328,7 @@ public final class GhastBuilder {
         if(inventory.active()){inventory.tick();status="先完成当前物品操作，再恢复工程投影";return;}
         if(++projectionAttempts>3)throw new IllegalStateException("工程投影连续恢复仍不稳定，请关闭干扰投影的操作后继续");
         BuildProjects.restoreBoundProjection();rescan();
-        recordLocal("projection_restore_started",Map.of("from",projectionFrom,"attempt",projectionAttempts));
+        faultEvent(LOCAL_RECOVER,"projection_restore_started",Map.of("from",projectionFrom,"attempt",projectionAttempts));
     }
     private void finishProjectionRepair()throws Exception {
         printer.pause();flight.release();plan.tick();status="恢复工程投影并重新核对现场 · "+plan.progress();if(!plan.done())return;
@@ -1260,7 +1339,6 @@ public final class GhastBuilder {
         totalTargets=plan.totalTargets();
         seedNativeRepairs();
         reconcileDeferred();boolean materialOperation=supply!=null;
-        if(materialOperation && supplyPosition!=null)layer=supplyLayer;
         current=new LinkedHashMap<>();
         if(retryingLayer){for(var pos:deferred.beginRetry()){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));}}
         else {var row=targets.get(layer);if(row!=null)row.forEach((pos,state)->{if(!deferred.excluded(pos))current.put(pos,state);});}
@@ -1285,7 +1363,7 @@ public final class GhastBuilder {
             .add(0,MC.player.getEyeHeight(),0).subtract(ghast.position());
     }
     private double radiusAt(double height){
-        return LayerSweep.radius(MC.player.blockInteractionRange()-.25,height+driverOffset().y-layer-.5,continuous?.2:.65);
+        return LayerSweep.radius(MC.player.blockInteractionRange()-.25,height+driverOffset().y-layer-.5,effectiveContinuous()?.2:.65);
     }
     private void prepareLayerHeight(){
         if(Double.isFinite(baseWorkY))return;
@@ -1302,9 +1380,9 @@ public final class GhastBuilder {
             }
         }
         if(retryingLayer)low=workY;
-        else if(!continuous)low=high;
+        else if(!effectiveContinuous())low=high;
         // A saved height is a safe entry level. Resume ordinary low passes once descent is clear.
-        if(resumeLayer==layer && Double.isFinite(resumeHeight) && !continuous)low=Math.max(low,resumeHeight);
+        if(resumeLayer==layer && Double.isFinite(resumeHeight) && !effectiveContinuous())low=Math.max(low,resumeHeight);
         if(ghast.getY()>low && radiusAt(ghast.getY())>.1 &&
                 !flight.clearPath(ghast,ghast.position(),new Vec3(ghast.getX(),low,ghast.getZ())))low=ghast.getY();
         baseWorkY=low;upperWorkY=Math.max(high,low);
@@ -1317,11 +1395,11 @@ public final class GhastBuilder {
             var ghast=mount();var offset=driverOffset();
             var from=new LayerRoute.Point(ghast.getX()+offset.x,ghast.getZ()+offset.z);
             var parked=new HashSet<BlockPos>();
-            if(continuous)current.forEach((p,state)->{if(stationaryPlacement(p,state))parked.add(p);});
+            if(effectiveContinuous())current.forEach((p,state)->{if(stationaryPlacement(p,state))parked.add(p);});
             var body=ghast.getBoundingBox();
             double clearance=Math.hypot(body.getXsize()/2+.8,body.getZsize()/2+.8)+offset.horizontalDistance();
             double upper=tallCells.isEmpty()?radius:Math.min(radius,radiusAt(upperWorkY));
-            workRoute=new LayerWorkRoute(current.keySet(),from,radius,continuous&&!retryingLayer,parked,tallCells,clearance,upper,upperWorkY-baseWorkY);
+            workRoute=new LayerWorkRoute(current.keySet(),from,radius,effectiveContinuous()&&!retryingLayer,parked,tallCells,clearance,upper,upperWorkY-baseWorkY);
             route=workRoute.route().stops();stop=0;activeLeg=refillLeg=-1;
             planRefills(GhastInventory.counts(false));estimateLater();etaTick=ticks-20;
         }
@@ -1385,7 +1463,7 @@ public final class GhastBuilder {
         }
         if(first==cells.size() || batch.end()==first){
             var missing=uses.isEmpty()?Map.of():GhastSupply.ids(uses.get(0));
-            throw new IllegalStateException("背包无法完成路线首个位置 "+(cells.isEmpty()?"":cells.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
+            throw new NoSupplySpace("背包无法完成路线首个位置 "+(cells.isEmpty()?"":cells.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
         }
         var selected=new ConcurrentHashMap<BlockPos,BlockState>();
         for(int i=0;i<cells.size();i++){
@@ -1428,6 +1506,25 @@ public final class GhastBuilder {
     private void supply()throws Exception {
         checkSupplyPosition();
         if(inventory.active())throw new IllegalStateException("补货前盒子操作尚未对账，请保留现场");
+        if(reconciling && supply==null)throw new IllegalStateException("缺少待核对的原单，禁止重新取货");
+        try{supplyAtAnchor();}
+        catch(NoSupplySpace failure){if(reconciling || supply!=null && supply.pending() || !reviewSupplyTargets(GhastInventory.counts(false)))throw failure;}
+    }
+    private static final class NoSupplySpace extends IllegalStateException {
+        NoSupplySpace(String message){super(message);}
+    }
+    private boolean reviewSupplyTargets(Map<Item,Long> have){
+        prune();
+        for(var entry:List.copyOf(current.entrySet()))if(!freshIntent(entry.getKey()) && inspectWork(entry,have)==Work.BLOCKED)
+            deferPlacement(entry.getKey(),"补料前现场复核：当前不满足放置条件");
+        boolean funded=hasLayerMaterial(have);
+        if(!funded && hasPlaceableTarget() && !awaitingConfirmation())return false;
+        String next=awaitingConfirmation()?"confirm":funded?"arm":"choose";
+        refillTarget=null;supplyWindow=Map.of();printAfterSupply=false;
+        faultEvent(LOCAL_RECOVER,"supply_targets_reviewed",Map.of("layer",layer,"remaining",current.size(),"next",next));
+        transition(next,"核对现场和回执后，不再重复空补货");return true;
+    }
+    private void supplyAtAnchor()throws Exception {
         if(supply==null){
             if(!reconciling && !mapArt()){
                 prune();
@@ -1459,10 +1556,11 @@ public final class GhastBuilder {
             if(supplyWindow.isEmpty()){
                 if(++supplyPlanRetries<=2){
                     workRoute=null;stop=0;routeRefill=layerMaterialsChecked=false;
-                    recordLocal("supply_plan_retry",Map.of("attempt",supplyPlanRetries,"layer",layer,"remaining",current.size()));
+                    faultEvent(LOCAL_RECOVER,"supply_plan_retry",Map.of("attempt",supplyPlanRetries,"layer",layer,"remaining",current.size()));
                     transition("choose","备料计划为空，重新核对当前目标与施工路线（"+supplyPlanRetries+"/2）");return;
                 }
-                var target=current.entrySet().stream().filter(e->MC.level.hasChunkAt(e.getKey())&&!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).findFirst();
+                var have=GhastInventory.counts(false);if(reviewSupplyTargets(have))return;
+                var target=current.entrySet().stream().filter(entry->inspectWork(entry,have)==Work.NEEDS_MATERIAL).findFirst();
                 String example=target.map(e->" · 首个待建方块 "+net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock())+" "+e.getKey().toShortString()).orElse("");
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+current.size()+" 个待核对目标"+example);
             }
@@ -1470,16 +1568,18 @@ public final class GhastBuilder {
         }
         supply.tick();status=(reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();
         if(!supply.ready())return;
+        if(supply.pending())throw new IllegalStateException("原单仍未结清，禁止离开补货或重新取货");
 
         var requestedTarget=refillTarget;int withdrawals=supply.submissions();supply=null;refillTarget=null;
         if(withdrawals>0)layerSupplyCycles++;
         supplyBatches++;
         var have=GhastInventory.counts(false);
-        if(!reconciling && withdrawals==0 && requestedTarget!=null && current.containsKey(requestedTarget)
-                && inspectWork(Map.entry(requestedTarget,current.get(requestedTarget)),have)==Work.NEEDS_MATERIAL)
-            throw new IllegalStateException("工位补货结束后仍缺少 "+requestedTarget.toShortString()+" 所需材料，请核对散装库存和背包余位");
-        if(!reconciling && withdrawals==0 && hasPlaceableTarget() && !hasLayerMaterial(have))
+        boolean targetMissing=requestedTarget!=null && current.containsKey(requestedTarget) && inspectWork(Map.entry(requestedTarget,current.get(requestedTarget)),have)==Work.NEEDS_MATERIAL;
+        if(!reconciling && withdrawals==0 && (targetMissing || !hasLayerMaterial(have))){
+            if(reviewSupplyTargets(have))return;
+            if(targetMissing)throw new IllegalStateException("工位补货结束后仍缺少 "+requestedTarget.toShortString()+" 所需材料，请核对散装库存和背包余位");
             throw new IllegalStateException("核料结果与当前可施工目标不一致，已停止空补货循环；请重新核对材料与背包空位");
+        }
         long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
         if(!reconciling && !mapArt() && hasSelectedBatch() && !current.isEmpty()){
             int before=current.size();
@@ -1628,10 +1728,11 @@ public final class GhastBuilder {
                 for(var p:completed)if(chunks.add(GhastProjectionPlan.chunkKey(p.getX()>>4,p.getZ()>>4)))printer.refreshProjection(p);
             }
             supplyPlanRetries=0;
-            confirmed+=completed.size();lastProgress=ticks;routeRound=0;continuousFailures=confirmationWaits=0;
+            confirmProgress(completed.size());lastProgress=ticks;routeRound=confirmationWaits=0;
             recordLocal("blocks_confirmed",Map.of("layer",layer,"positions",completed.stream().map(BlockPos::toShortString).toList(),"remaining",current.size(),"total",confirmed,"placed",placed,"items",placedItems));
         }
     }
+    private void confirmProgress(int count){confirmed+=count;flightRecoveryWaits=continuousFailures=0;if(stationaryFallback)fallbackProgress=true;}
     private void choose() {
         if(mapArt()){transition("arm","准备地图画条带工位");return;}
         if(continuous)flight.coast();prune();
@@ -1663,13 +1764,14 @@ public final class GhastBuilder {
                 && (!deferred.failed(e.pos()) || echoed.containsKey(e.pos()) && plan.matchesAt(e.pos(),row.get(e.pos()),echoed.get(e.pos())))
                 && plan.matchesAt(e.pos(),row.get(e.pos()),MC.level.getBlockState(e.pos()))){row.remove(e.pos());current.remove(e.pos());nextBatch.remove(e.pos());deferred.resolved(e.pos());}
         }
+        revisitBlockedDepartures();
         if(current.isEmpty() && hasSelectedBatch() && pauseAtBatchEnd())return;
         if(current.isEmpty() && !nextBatch.isEmpty()){
             int leg=Math.max(0,stop-1);
             boolean follow=workRoute!=null && !retryingLayer && !finishingLayer
                 && nextBatch.keySet().stream().allMatch(p->workRoute.owner(p)>=leg);
             current=new LinkedHashMap<>(nextBatch);nextBatch.clear();
-            resetBatchRoute(follow);finishingLayer=false;printAfterSupply=false;
+            boolean restored=newBatch();resetBatchRoute(follow && !restored);finishingLayer=false;printAfterSupply=false;
             // External placements in the queued portion can already have a server echo.
             prune();
         }
@@ -1682,7 +1784,7 @@ public final class GhastBuilder {
             layerStarted=false;
             var due=deferred.beginRetry();
             if(!due.isEmpty()){
-                retryingLayer=true;current=new LinkedHashMap<>();resetWorkRoute();
+                retryingLayer=true;current=new LinkedHashMap<>();newBatch();resetWorkRoute();
                 for(var pos:due){var row=targets.get(pos.getY());if(row!=null&&row.containsKey(pos))current.put(pos,row.get(pos));else deferred.resolved(pos);}
                 if(!Double.isFinite(deferred.retryHeight()))deferred.retryHeight(mount().getY());
                 workY=deferred.retryHeight();workHeightKnown=true;
@@ -1708,7 +1810,7 @@ public final class GhastBuilder {
         if(awaitingConfirmation()){printer.pause();flight.coast();transition("confirm","本层已放置，等待服务端确认");return;}
         if(!hasPlaceableTarget()){
             if(current.keySet().stream().anyMatch(p->!MC.level.hasChunkAt(p))){
-                status="等待当前工位区块加载";if(age>200)throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,status);return;
+                waitForChunk("work","等待当前工位区块加载");return;
             }
             for(var e:List.copyOf(current.entrySet()))if(!plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
                 deferPlacement(e.getKey(),plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
@@ -1737,7 +1839,7 @@ public final class GhastBuilder {
             transition("choose","回执等待窗口已过，重新规划仍然缺失的方块");
         }
         else if(age>80){
-            recordLocal("continuous_confirmation_timeout",Map.of("layer",layer,"remaining",current.size(),"attempt",++confirmationWaits));
+            faultEvent(LOCAL_RECOVER,"continuous_confirmation_timeout",Map.of("layer",layer,"remaining",current.size(),"attempt",++confirmationWaits));
             if(confirmationWaits>=3){
                 for(var p:List.copyOf(current.keySet()))if(plan.matchesAt(p,current.get(p),MC.level.getBlockState(p))){
                     pendingEvidence.add(p);deferPlacement(p,"等待服务端方块或区块确认");
@@ -1912,13 +2014,16 @@ public final class GhastBuilder {
         var planned=nextBatch.isEmpty()?work.route():work.prefixRoute(current.keySet());
         route=planned.stops();routeRound++;planRefills(loose);estimateLater();etaTick=ticks-20;
         lastProgress=ticks;localVisibleSince=0;resumeCruise=false;cruiseGoal=null;
+        var heightTarget=GhastFlight.heightTarget(ghast.position(),workY);
         if(routeRound>3) {
-            if(!GhastFlight.printHeight(ghast.getY(),workY))throw new IllegalStateException("尚未到达本层工作高度，保留本层，不能跳层");
-            finishingLayer=true;route=List.of();stop=0;nextStop();return;
+            if(heightTarget==null){finishingLayer=true;route=List.of();stop=0;nextStop();return;}
+            if(heightCalibrationTried || !flight.clearEntry(ghast,heightTarget))
+                throw new IllegalStateException("尚未到达本层工作高度，垂直校准未能安全完成，保留本层，不能跳层");
+            heightCalibrationTried=true;
+            faultEvent(LOCAL_RECOVER,"layer_height_calibration",Map.of("layer",layer,"fromY",ghast.getY(),"workY",workY));
         }
         recordLocal("route_planned",Map.of("layer",layer,"remaining",current.size(),"stops",route,"distance",planned.distance(),"radius",radius,"mountY",workY,
             "secondsWithoutCraft",remainingSeconds(),"plannedRefills",refillStops));
-        var heightTarget=GhastFlight.heightTarget(ghast.position(),workY);
         if(heightTarget!=null){
             enteringLayer=true;printer.pause();flight.target(heightTarget);
             recordLocal("layer_entry_started",Map.of("layer",layer,"fromY",ghast.getY(),"workY",workY));
@@ -2006,7 +2111,8 @@ public final class GhastBuilder {
 
     private void nextStop(){nextStop(null);}
     private void nextStop(Vec3 turnPoint) {
-        if(!continuous)printer.pause();prune();
+        if(!effectiveContinuous())printer.pause();prune();
+        revisitBlockedDepartures();
         if(liveTarget!=null){
             if(retryTarget!=null && current.containsKey(liveTarget) && !phase().equals("print")){
                 var wanted=current.get(liveTarget);
@@ -2018,7 +2124,7 @@ public final class GhastBuilder {
         }else finishPass();
         if(current.isEmpty()){printer.pause();flight.coast();transition("choose","本层核对完成");return;}
         if(awaitingConfirmation()){printer.pause();flight.coast();transition("confirm","本批已放置，等待服务端确认");return;}
-        if(planMissed(false))return;
+        if(effectiveContinuous() && planMissed(false))return;
         if(retryingLayer||finishingLayer){
             if(retryTarget!=null && current.containsKey(retryTarget)){
                 var wanted=current.get(retryTarget);
@@ -2036,8 +2142,8 @@ public final class GhastBuilder {
                     }
                     repairTarget=retryTarget;retryTarget=null;repairSearch=null;transition("fly","重新进入待补方块的交互范围");return;
                 }
-                if(continuousFailures++==0 && MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(retryTarget))<Math.pow(MC.player.blockInteractionRange()-.25,2)){
-                    lastProgress=ticks;transition("print","缓存工位已可交互，进行本轮补放确认");printer.print();return;
+                if(!retryPrinted && MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(retryTarget))<Math.pow(MC.player.blockInteractionRange()-.25,2)){
+                    retryPrinted=true;lastProgress=ticks;transition("print","缓存工位已可交互，进行本轮补放确认");printer.print();return;
                 }
                 deferPlacement(retryTarget,retryingLayer?"上一层补放路线完成后仍未确认":"同层换位施工后仍未获确认，延后一层补试");
             }
@@ -2093,20 +2199,20 @@ public final class GhastBuilder {
             boolean direct=standClear && flight.clearPath(ghast,ghast.position(),dest);
             if(standClear && !direct && flight.pathLoaded()){
                 var bend=flight.corner(ghast,dest);
-                if(bend!=null){flight.route(List.of(bend,dest));transition(continuous?"cruise":"fly","绕过当前工位前的障碍");if(continuous)printer.print();return;}
+                if(bend!=null){flight.route(List.of(bend,dest));transition(effectiveContinuous()?"cruise":"fly","绕过当前工位前的障碍");if(effectiveContinuous())printer.print();return;}
             }
             if(!direct) {
-                if(workRoute!=null && !flight.pathLoaded()){stop--;activeLeg=-1;throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,"等待路线区块加载");}
+                if(workRoute!=null && !flight.pathLoaded()){stop--;activeLeg=-1;waitingRouteChunk=true;waitForChunk("route","等待路线区块加载");return;}
                 finishPass();
-                recordLocal("route_point_blocked",Map.of("layer",layer,"stop",stop,"goal",dest.toString(),"reason","保留目标，继续尝试其他本层工位"));
+                faultEvent(LOCAL_RECOVER,"route_point_blocked",Map.of("layer",layer,"stop",stop,"goal",dest.toString(),"reason","保留目标，继续尝试其他本层工位"));
                 continue;
             }
-            if(continuous){flight.followPass(turnPoint!=null && leg==nextLeg?turnPoint:ghast.position(),dest);transition("cruise","沿本层路线连续打印 · "+stop+"/"+route.size());printer.print();}
+            if(effectiveContinuous()){flight.followPass(turnPoint!=null && leg==nextLeg?turnPoint:ghast.position(),dest);transition("cruise","沿本层路线连续打印 · "+stop+"/"+route.size());printer.print();}
             else {flight.target(dest);transition("fly","前往 Y"+layer+" 工位 "+stop+"/"+route.size());}
             return;
         }
         printer.pause();flight.release();
-        boolean predicted=continuous && current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
+        boolean predicted=effectiveContinuous() && current.entrySet().stream().allMatch(e->plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())));
         if(!predicted && current.entrySet().stream().anyMatch(e->placeable(e.getKey(),e.getValue())
                 && !replacements.contains(e.getKey()) && !plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && !hasWorkMaterial(e,loose))){
             routeRefill=true;transition("choose","本层仍有缺料目标，先核对补料再继续铺放");return;
@@ -2131,6 +2237,34 @@ public final class GhastBuilder {
     private String blockedDepartureReason(){
         return "当前乐魂起点没有可执行的出口，已保留 Y"+layer+" 本批 "+current.size()+" 格。请移至旁边开阔处后继续";
     }
+    private void parkBlockedDeparture(BlockPos target){
+        var origin=mount().position();var previous=blockedStarts.put(target,origin);
+        if(retryingLayer)faultEvent(CELL_DEFER,"retry_start_blocked",Map.of("target",target.toShortString(),"origin",origin.toString(),"secondOrigin",previous!=null));
+        var wanted=current.remove(target);
+        deferred.unverified(target,wanted.toString(),"当前起点无安全出口，目标可达性待核实");
+        if(hasSelectedBatch())printer.refreshProjection(target);
+        faultEvent(CELL_DEFER,"repair_departure_deferred",Map.of("target",target.toShortString(),"layer",layer,"remaining",current.size()));
+        repairTarget=retryTarget=null;repairSearch=null;liftingDeparture=false;
+        nextStop();
+    }
+    private void revisitBlockedDepartures(){
+        if(blockedStarts.isEmpty())return;
+        var origin=mount().position();var held=new LinkedHashMap<BlockPos,BlockState>();
+        for(var pos:List.copyOf(blockedStarts.keySet())){
+            if(current.containsKey(pos) || !deferred.failed(pos))continue;
+            var row=targets.get(pos.getY());var wanted=row==null?null:row.get(pos);
+            if(wanted==null){blockedStarts.remove(pos);continue;}
+            if(sameBlockedStart(pos,origin) && MC.level.hasChunkAt(pos) && !plan.matchesAt(pos,wanted,MC.level.getBlockState(pos)))held.put(pos,wanted);
+            else{
+                current.put(pos,wanted);deferred.keepOnLayer(pos,wanted.toString());blockedStarts.remove(pos);
+                faultEvent(LOCAL_RECOVER,"repair_departure_recheck",Map.of("position",pos.toShortString(),"origin",origin.toString()));
+            }
+        }
+        if(current.isEmpty() && !held.isEmpty()){
+            held.forEach((pos,wanted)->{current.put(pos,wanted);deferred.keepOnLayer(pos,wanted.toString());});
+            throw new IllegalStateException(blockedDepartureReason());
+        }
+    }
     private boolean retryDeparture(BlockPos target,Vec3 goal){
         var from=mount().position();
         // Keep the block scheduled when its approach fails.
@@ -2140,7 +2274,7 @@ public final class GhastBuilder {
         }
         if(goal==null || rejectedHeadings.size()>=3 || rejectedExit(from,goal))return false;
         rejectedHeadings.add(goal.subtract(from).normalize());
-        recordLocal("repair_exit_blocked",Map.of("position",target.toShortString(),"origin",from.toString(),"goal",goal.toString(),"attempt",rejectedHeadings.size()));
+        faultEvent(LOCAL_RECOVER,"repair_exit_blocked",Map.of("position",target.toShortString(),"origin",from.toString(),"goal",goal.toString(),"attempt",rejectedHeadings.size()));
         repairTarget=target;retryTarget=null;repairSearch=null;printer.pause();flight.coast();
         transition("fly","当前出口受阻，从其他方向前往同一个待放位置");return true;
     }
@@ -2149,6 +2283,7 @@ public final class GhastBuilder {
         var ghast=mount();var lift=ghast.position().add(0,.75,0);
         if(Math.abs(lift.y+driverOffset().y-target.getY()-.5)>=MC.player.blockInteractionRange()-.4 || !flight.clearEntry(ghast,lift))return false;
         liftedDepartureTarget=repairTarget=target;liftingDeparture=true;repairSearch=null;retryTarget=null;
+        faultEvent(LOCAL_RECOVER,"repair_exit_lift",Map.of("target",target.toShortString(),"fromY",ghast.getY(),"toY",lift.y));
         printer.pause();flight.target(lift);transition("fly","从原地安全抬高后，继续补放同一个位置");return true;
     }
     private double legHeight(int leg){
@@ -2174,7 +2309,7 @@ public final class GhastBuilder {
             return true;
         }
         flight.coast();
-        if(!MC.level.hasChunkAt(repairTarget)){status="等待补放位置区块加载";if(age>200)throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,status);return true;}
+        if(!MC.level.hasChunkAt(repairTarget)){waitForChunk("repair_cell","等待补放位置区块加载");return true;}
         var target=Vec3.atCenterOf(repairTarget);var eyeOffset=MC.player.getEyePosition().subtract(ghast.position());
         if(repairSearch==null && Math.abs(ghast.getY()-workY)<=.2)workY=ghast.getY();
         double reach=MC.player.blockInteractionRange()-.4,vertical=workY+eyeOffset.y-target.y;
@@ -2212,10 +2347,13 @@ public final class GhastBuilder {
             "outcome",repairSearch.outcome().name(),"ticks",repairSearch.ticks(),"visited",repairSearch.visited(),
             "candidates",repairSearch.candidates(),"interactionMode",rangeOnly?"range_printer":"native_click","stands",repairSearch.stands(),"unloaded",repairUnloaded,"afterLayerRetry",retryingLayer));
         if(repairSearch.result().isEmpty()&&repairUnloaded){
-            repairSearch=null;status="等待补放区域区块加载";if(age>200)throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,status);return true;
+            repairSearch=null;waitForChunk("repair_area","等待补放区域区块加载");return true;
         }
         if(repairSearch.outcome()==GhastHorizontalRoute.Outcome.SCENE_CHANGED){
-            repairSearch=null;status="目标附近发生变化，重新核对可放位置";if(age>200)throw new IllegalStateException("目标附近持续变化，请现场稳定后继续");return true;
+            repairSearch=null;status="目标附近发生变化，重新核对可放位置";
+            if(age>200){var repaired=repairTarget;repairTarget=null;deferPlacement(repaired,"目标附近持续变化，延后复查");nextStop();}
+            else faultEvent(LOCAL_RECOVER,"repair_scene_retry",Map.of("position",repairTarget.toShortString(),"ticks",age));
+            return true;
         }
         String reason=switch(repairSearch.outcome()){
             case NO_VIEW->rangeOnly?"当前高度与距离内没有快速打印交互落点":"当前高度与距离内没有可见交互落点";
@@ -2229,34 +2367,25 @@ public final class GhastBuilder {
         boolean blocked=repairSearch.outcome()==GhastHorizontalRoute.Outcome.START_BLOCKED;
         var points=repairSearch.result();var repaired=repairTarget;repairTarget=null;repairSearch=null;
         if(points.isEmpty()){
-            if(blocked && !retryingLayer && finishingLayer || (blocked || budget || noPath)
+            if(blocked || (budget || noPath)
                     && blockedDeparture!=null && ghast.position().distanceToSqr(blockedDeparture)<.75*.75){
-                deferred.keepOnLayer(repaired,current.get(repaired).toString());
                 if(liftDeparture(repaired))return true;
-                throw new IllegalStateException(blockedDepartureReason());
+                parkBlockedDeparture(repaired);return true;
             }
             if(liveTarget!=null){nextStop();return true;}
-            if(blocked&&retryingLayer){
-                var origin=ghast.position();var previous=blockedStarts.putIfAbsent(repaired,origin);
-                recordLocal("retry_start_blocked",Map.of("target",repaired.toShortString(),"origin",origin.toString(),"secondOrigin",previous!=null));
-                if(previous!=null){
-                    deferred.unverified(repaired,current.get(repaired).toString(),"从两个不同起点均未找到安全出口，目标可达性待核实");
-                    current.remove(repaired);blockedStarts.remove(repaired);
-                }
-                nextStop();return true;
-            }
-            if(budget&&retryingLayer){deferred.unverified(repaired,current.get(repaired).toString(),reason);current.remove(repaired);nextStop();return true;}
+            if(budget&&retryingLayer){deferred.unverified(repaired,current.get(repaired).toString(),reason);current.remove(repaired);
+                faultEvent(CELL_DEFER,"repair_unverified",Map.of("target",repaired.toShortString(),"reason",reason));nextStop();return true;}
             deferPlacement(repaired,reason);nextStop();return true;
         }
         var first=points.getFirst();
         if(!flight.clearPath(ghast,ghast.position(),first) && !flight.clearEntry(ghast,first)){
-            if(!flight.pathLoaded())throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,"等待补放路线起点区块加载");
-            if(!retryDeparture(repaired,first) && !liftDeparture(repaired))throw new IllegalStateException(blockedDepartureReason());
+            if(!flight.pathLoaded()){repairTarget=repaired;waitForChunk("repair_start","等待补放路线起点区块加载");return true;}
+            if(!retryDeparture(repaired,first) && !liftDeparture(repaired))parkBlockedDeparture(repaired);
             return true;
         }
-        flight.route(points);retryTarget=repaired;continuousFailures=0;lastProgress=ticks;
+        flight.route(points);retryTarget=repaired;retryPrinted=false;lastProgress=ticks;
         recordLocal("horizontal_retry_route",Map.of("position",repaired.toShortString(),"height",workY,"points",points.stream().map(Vec3::toString).toList(),"afterLayerRetry",retryingLayer));
-        transition("cruise",retryingLayer?"固定高度补放上一层缓存":"沿本层水平路线处理剩余正常铺放");printer.print();return true;
+        transition(effectiveContinuous()?"cruise":"fly",retryingLayer?"固定高度补放上一层缓存":"沿本层水平路线处理剩余正常铺放");if(effectiveContinuous())printer.print();return true;
     }
     private void settle(String next,String reason) {
         cruiseGoal=flight.goal();cruiseRemainder=flight.remainingWaypoints();resumeCruise=true;afterSettle=next;
@@ -2362,7 +2491,7 @@ public final class GhastBuilder {
         var previousGoal=flight.goal();
         var tail=flight.remainingWaypoints();
         if(raiseForPlacement(equipment)){
-            if(repairTarget==null && previousGoal!=null){cruiseGoal=new Vec3(previousGoal.x,workY,previousGoal.z);cruiseRemainder=tail;resumeCruise=true;}
+            if(clearanceRaises>0 && repairTarget==null && previousGoal!=null){cruiseGoal=new Vec3(previousGoal.x,workY,previousGoal.z);cruiseRemainder=tail;resumeCruise=true;}
             return;
         }
         var goal=flight.goal();var eyeOffset=eye.subtract(mount().position());
@@ -2393,10 +2522,11 @@ public final class GhastBuilder {
                 .map(e->Vec3.atCenterOf(e.getKey())).toList(),reach));
         if(moving.isEmpty())localVisibleSince=0;else if(localVisibleSince==0)localVisibleSince=ticks;
         if(!moving.isEmpty() && ticks-Math.max(lastProgress,localVisibleSince)>40) {
-            if(++continuousFailures>3) {
-                for(var e:moving)deferPlacement(e.getKey(),"当前范围多次放置未确认");
-                printer.pause();flight.coast();transition("choose","跳过暂未确认的方块，继续施工");return;
+            if(++continuousFailures>=3) {
+                degradeCruise("continuous_failures");printer.pause();flight.coast();
+                transition("choose","连续放置未获确认，改用定点工位");return;
             }
+            faultEvent(LOCAL_RECOVER,"cruise_print_retry",Map.of("layer",layer,"attempt",continuousFailures));
             settle("print","放置未获确认，停稳重试");return;
         }
         var from=new LayerRoute.Point(eye.x,eye.z);var end=new LayerRoute.Point(eyeAtGoal.x,eyeAtGoal.z);
@@ -2581,22 +2711,27 @@ public final class GhastBuilder {
         if(blocked.isEmpty())return false;
         printer.pause();flight.release();
         if(!equipment.driver()){transition("arm","回到驾驶位，让开待放方块");return true;}
-        if(++clearanceRaises>2)throw new IllegalStateException("两次抬高后身体仍挡住待放方块，已停止打印");
+        if(++clearanceRaises>2){
+            for(var pos:blocked)deferPlacement(pos,"坐骑与骑手空间持续遮挡该位置");
+            clearanceRaises=0;
+            faultEvent(CELL_DEFER,"placement_clearance_deferred",Map.of("layer",layer,"positions",blocked.stream().map(BlockPos::toShortString).toList()));
+            nextStop();return true;
+        }
         double raised=Math.max(workY,ghast.getY()+.65);
-        if(radiusAt(raised)<=.1 && continuous && liveTarget==null){
+        if(radiusAt(raised)<=.1 && effectiveContinuous() && liveTarget==null){
             liveTarget=repairTarget=blocked.getFirst();retryTarget=null;repairSearch=null;repeatLeg=activeLeg>=0;
             workY=ghast.getY();transition("fly","改从侧面放置，保留可交互高度");return true;
         }
         if(!flight.clearPath(ghast,ghast.position(),new Vec3(ghast.getX(),raised,ghast.getZ())))
             throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"局部抬高时骑手或坐骑的上方净空不足");
         workY=raised;
-        recordLocal("placement_clearance_raise",Map.of("layer",layer,"stop",stop,"attempt",clearanceRaises,"mountY",ghast.getY(),
+        faultEvent(LOCAL_RECOVER,"placement_clearance_raise",Map.of("layer",layer,"stop",stop,"attempt",clearanceRaises,"mountY",ghast.getY(),
             "targetY",workY,"blocked",blocked.stream().map(BlockPos::toShortString).toList()));
         flight.target(new Vec3(ghast.getX(),workY,ghast.getZ()));transition("fly","先抬高乐魂，让开待放方块");return true;
     }
     private void moveAfterPrint(GhastEquipment equipment) {
         printer.pause();
-        if(equipment.driver() && continuous && resumeCruise && cruiseGoal!=null)resumeCruise("特殊放置完成，继续沿路打印");
+        if(equipment.driver() && effectiveContinuous() && resumeCruise && cruiseGoal!=null)resumeCruise("特殊放置完成，继续沿路打印");
         else if(equipment.driver())nextStop();
         else transition("arm","本工位完成，回驾驶位移动");
     }

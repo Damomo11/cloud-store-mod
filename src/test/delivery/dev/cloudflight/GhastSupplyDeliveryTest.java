@@ -53,6 +53,13 @@ public final class GhastSupplyDeliveryTest {
             && GhastBuilder.events.contains("original_pickup_reconciled"),"historic receipt did not settle against an empty current bag");
         var noProof=GhastSupply.recover(saved);noProof.tick();
         check(noProof.pending() && !noProof.ready(),"a sent message credited an unobserved pickup");
+        var window=get(noProof,"deliveryWindow");long settled=System.currentTimeMillis()-31000;
+        set(window,"idleAt",settled);set(window,"changeAt",settled);set(window,"noticeAt",settled);set(noProof,"next",0L);
+        noProof.tick();
+        for(int attempt=0;attempt<2;attempt++)try{noProof.tick();throw new AssertionError("ff1395df silently cleared or retried a 0/863 receipt");}
+        catch(IllegalStateException failure){check(failure.getMessage().contains("已收 0/863") && GhastRecovery.level(failure,noProof.pending())==BuildFaultLevel.FATAL_PAUSE
+            && noProof.pending() && !noProof.ready() && original.equals(noProof.checkpoint().get("requestId").getAsString()) && cloud.posts==0,"ff1395df original lost or resubmitted: "+failure);}
+        System.out.println("FF1395DF_REDLINE_OK sent=863 actual=0 originalRetained=true resubmissions=0");
         var partialProof=proof.deepCopy();partialProof.addProperty("trackedRequest",true);var delivered=expected.deepCopy();
         delivered.addProperty("minecraft:dirt",172);partialProof.add("serverDelivered",delivered);
         var conflicting=GhastSupply.recover(partialProof);conflicting.tick();
@@ -170,6 +177,11 @@ public final class GhastSupplyDeliveryTest {
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
+        GhastInventory.have=Map.of(Items.STONE,566L);var withoutAck=GhastSupply.recover(captured);withoutAck.tick();
+        var shortWindow=get(withoutAck,"deliveryWindow");long quiet=System.currentTimeMillis()-31000;
+        set(shortWindow,"idleAt",quiet);set(shortWindow,"changeAt",quiet);set(withoutAck,"next",0L);withoutAck.tick();
+        try{withoutAck.tick();throw new AssertionError("unacknowledged 566/629 closed automatically");}
+        catch(IllegalStateException mismatch){check(mismatch.getMessage().contains("566/629") && withoutAck.pending() && !withoutAck.ready() && cloud.posts==0,"566/629 mismatch lost original");}
         GhastInventory.have=Map.of(Items.STONE,566L);var legacy629=GhastSupply.recover(captured);legacy629.confirmLegacyPartial("");legacy629.tick();
         check((long)get(legacy629,"receivedCount")==566&&legacy629.pending(),"captured 566/629 original lost its actual receipt or skipped fresh review");
         window=get(legacy629,"deliveryWindow");set(window,"idleAt",System.currentTimeMillis()-6000);set(window,"changeAt",System.currentTimeMillis()-6000);set(legacy629,"next",0L);legacy629.tick();

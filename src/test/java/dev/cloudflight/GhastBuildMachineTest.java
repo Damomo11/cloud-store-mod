@@ -2,6 +2,8 @@ package dev.cloudflight;
 
 import dev.cloudflight.building.GhastBuildMachine;
 import dev.cloudflight.building.GhastBuildMachine.State;
+import dev.cloudflight.building.BuildFaultLevel;
+import dev.cloudflight.building.GhastRecovery;
 import java.time.Instant;
 import java.util.*;
 
@@ -23,6 +25,13 @@ public final class GhastBuildMachineTest {
         var blockedStop=new GhastBuildMachine();
         for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.FLY))move(blockedStop,state,false);
         for(int i=0;i<4;i++)move(blockedStop,State.FLY,false);
+        for(var edge:List.of(State.BACK,State.SETTLE)){
+            var flight=new GhastBuildMachine();
+            for(var step:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.FLY))move(flight,step,false);
+            try{move(flight,edge,true);throw new AssertionError("unresolved original crossed FLY → "+edge);}
+            catch(IllegalStateException failure){check(flight.state()==State.FLY && GhastRecovery.level(failure,true)==BuildFaultLevel.FATAL_PAUSE,"pending edge did not fail closed");}
+            move(flight,edge,false);check(flight.state()==edge,"safe convergence edge rejected: "+edge);
+        }
         check(!blockedStop.canMove(State.CRUISE,true)&&!blockedStop.canMove(State.CONFIRM,true),"skipping a blocked stop bypassed an unresolved order");
         move(blockedStop,State.CRUISE,false);check(blockedStop.prints(true,false),"four blocked local stops prevented continuing the remaining route");
         move(blockedStop,State.FLY,false);move(blockedStop,State.CONFIRM,false);
@@ -59,7 +68,7 @@ public final class GhastBuildMachineTest {
         }
         var retryRefill=new GhastBuildMachine();
         for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.ARM,State.FLY,State.FLY))move(retryRefill,state,false);
-        check(!retryRefill.canMove(State.BACK,false),"retry refill weakened the movement-to-back safety boundary");
+        check(retryRefill.canMove(State.BACK,false) && !retryRefill.canMove(State.BACK,true) && !retryRefill.canMove(State.SUPPLY,false),"retry refill bypassed the stationary back or original-order gate");
         for(var state:List.of(State.CHOOSE,State.BACK,State.SUPPLY))move(retryRefill,state,false);
         check(!retryRefill.canMove(State.ARM,true),"retry refill resumed before original receipt reconciliation");
         for(var state:List.of(State.ARM,State.FLY,State.CRUISE,State.CONFIRM,State.CHOOSE))move(retryRefill,state,false);

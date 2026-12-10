@@ -21,11 +21,15 @@ public record GhastEquipment(UUID mount, boolean driver, boolean onBack, boolean
         }
         boolean onBack = ghast != null && !player.isPassenger() && onTop(player, ghast.getBoundingBox());
         ItemStack armor = player.getItemBySlot(EquipmentSlot.CHEST);
-        ItemStack gear = ghast == null ? ItemStack.EMPTY : ghast.getItemBySlot(EquipmentSlot.BODY);
-        boolean harness = gear.is(ItemTags.HARNESSES) && level(gear,"tsl:serenity") >= 1 && level(gear,"tsl:juvenile_form") >= 3;
+        boolean harness = ghast != null && harness(ghast);
         boolean chest = (armor.is(ItemTags.CHEST_ARMOR) || armor.is(Items.ELYTRA)) && level(armor,"nova_structures:outreach") >= 4;
         String pose = driver ? "驾驶位" : onBack ? "站在乐魂背顶" : player.isPassenger() ? "其他乘客位" : "未坐上乐魂驾驶位";
         return new GhastEquipment(ghast == null ? null : ghast.getUUID(), driver, onBack, harness, chest, pose);
+    }
+
+    static boolean harness(HappyGhast ghast){
+        var gear=ghast.getItemBySlot(EquipmentSlot.BODY);
+        return gear.is(ItemTags.HARNESSES) && level(gear,"tsl:serenity")>=1 && level(gear,"tsl:juvenile_form")>=3;
     }
 
     private static boolean onTop(LocalPlayer player, AABB box) {

@@ -18,6 +18,11 @@ public final class GhastFlight {
     public double cornerRoom=5;
     public boolean stopAtGoal;
     public boolean arrived;
+    public static IllegalStateException blocked(){return new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"fixture collision");}
+    public boolean clear=true,loaded=true;
+    public int mounts;
+    public void mount(HappyGhast mount){mounts++;}
+    public void fixedCamera(boolean value){}
     public void release(){}
     public void coast(){}
     public void route(List<Vec3> values){points=List.copyOf(values);}
@@ -30,9 +35,9 @@ public final class GhastFlight {
     public static boolean workAtGoal(Vec3 goal,Vec3 offset,List<Vec3> work,double reach){
         return goal!=null&&work.stream().anyMatch(p->goal.add(offset).distanceToSqr(p)<reach*reach);
     }
-    public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){return true;}
+    public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){return clear;}
     double turnRoom(HappyGhast mount,Vec3 bend,Vec3 onward,double limit){return Math.min(limit,cornerRoom);}
-    public boolean clearEntry(HappyGhast mount,Vec3 to){return true;}
+    public boolean clearEntry(HappyGhast mount,Vec3 to){return clear;}
     public net.minecraft.world.phys.AABB riderSpace(HappyGhast mount){return net.minecraft.client.Minecraft.getInstance().player.getBoundingBox();}
-    public boolean pathLoaded(){return true;}
+    public boolean pathLoaded(){return loaded;}
 }

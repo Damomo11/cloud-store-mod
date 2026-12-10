@@ -15,6 +15,7 @@ public final class GhastBuildMachine {
         }
     }
     private static final Map<State,Set<State>> EDGES=new EnumMap<>(State.class);
+    private static final Set<State> ORIGINAL_ORDER=Set.of(State.SCAN,State.PROJECTION,State.BACK,State.SUPPLY,State.PAUSED);
     static {
         edges(State.IDLE,State.SCAN,State.BACK);
         edges(State.SCAN,State.BACK,State.COMPLETE);
@@ -42,10 +43,12 @@ public final class GhastBuildMachine {
     private long sequence,enteredNanos=System.nanoTime();
     private String enteredAt=Instant.now().toString();
     public State state(){return state;}
+    boolean holdsOriginalOrder(){return ORIGINAL_ORDER.contains(state);}
     public boolean canMove(State next,boolean pendingOrder){
         if(state==State.IDLE && next==State.BACK)return pendingOrder;
+        if(state==State.FLY && (next==State.BACK || next==State.SETTLE))return !pendingOrder;
         if(next==State.PAUSED)return true; // Stopping must always release inputs, including failed startup.
-        if(pendingOrder&&!Set.of(State.SCAN,State.PROJECTION,State.BACK,State.SUPPLY).contains(next))return false;
+        if(pendingOrder&&!ORIGINAL_ORDER.contains(next))return false;
         return EDGES.get(state).contains(next)
             || next==State.PROJECTION&&!Set.of(State.IDLE,State.PAUSED,State.COMPLETE).contains(state);
     }
