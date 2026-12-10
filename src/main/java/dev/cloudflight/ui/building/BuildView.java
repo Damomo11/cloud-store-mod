@@ -197,9 +197,9 @@ public final class BuildView implements HubView {
         }
         if(p.unresolvedOrder()){
             boolean can=blockers.isEmpty();
-            return new HeroPlan("先核对未结清的原取货单",can?"回到原乐魂背顶后点击核对实收，核对完成前不会发新单":"请先解决："+blockers.getFirst(),"系统已锁定原单，不会重复取货",
+            return new HeroPlan("先核对未结清的原取货单",can?"在绑定乐魂上核对本次到账，收齐后继续施工":"请先解决："+blockers.getFirst(),"系统已锁定原单，不会重复取货",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,can?"核对原单并继续":"查看未满足条件",HubButton.Variant.PRIMARY,true,next.hint(),
-                ()->{if(can)shell.openModal(new BuildDeliveryModal(p.id()));else selectTab(TAB_CONDITIONS);},"工程详情",()->shell.openModal(new BuildInfoModal(p.id(),BuildInfoModal.Mode.DETAILS)));
+                ()->{if(can)resumeOriginal(p.id());else selectTab(TAB_CONDITIONS);},"原单明细",()->shell.openModal(new BuildDeliveryModal(p.id())));
         }
         if(p.buildingState()==BuildProjectData.BuildingState.COMPLETE){
             if(p.remaining()>0 && next.action()!=BuildWorkflow.Action.REPAIR)return new HeroPlan("施工流程结束 · 遗留 "+p.remaining()+" 处",p.status(),"遗留位置已记录，不再自动回头；可查看记录或只读复核现场",
@@ -232,7 +232,7 @@ public final class BuildView implements HubView {
             if(missingCount>0)return new HeroPlan("缺料警告 · 可先施工",missingCount+" 种材料存在缺口；先使用当前可用材料","施工时按路线合成和补货，实际用料不足且无法补齐时自动暂停",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"查看缺料",()->{shell.state().buildingOnlyMissing=true;selectTab(TAB_MATERIALS);});
-            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面",BuildInput.backgroundLabel()+" 环视 · "+BuildInput.observeLabel()+" 出窍 · Esc 暂停",
+            return new HeroPlan("一切就绪，可以立即开工","开工后会自动关闭面板并切回游戏画面",BuildInput.backgroundLabel()+" 环视 · "+BuildInput.observeLabel()+" 出窍 · B 本批后暂停 · Esc 暂停",
                 HubTheme.SUCCESS,HubTheme.SUCCESS_BG,HubTheme.SUCCESS,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"",null);
         }
@@ -255,6 +255,12 @@ public final class BuildView implements HubView {
             ()->runCheck(false),"",null);
     }
 
+    private void resumeOriginal(String id){
+        try{
+            if(BuildProjects.pendingSupply(id)==null)throw new IllegalStateException("原取货单已经结清，请刷新工程状态");
+            BuildProjects.resume(id);message="";messageError=false;
+        }catch(Exception e){failure(e);}
+    }
     private void tryStart(){
         try{BuildProjects.resumeSelected();message="";messageError=false;}
         catch(Exception e){failure(e);}
@@ -659,6 +665,7 @@ public final class BuildView implements HubView {
             var metrics=BuildProjects.data().metrics(p.id());
             long total=BuildProjects.metric(checked,"totalTargets");
             long remaining=p.journals().isEmpty()?BuildProjects.metric(checked,"remaining"):p.remaining();
+            if(p.unresolvedOrder() && p.confirmed()==0 && remaining==0)total=0;
             var stock=materials();
             long need=stock.stream().mapToLong(BuildMaterialPlan.Material::required).sum();
             long missingSum=stock.stream().mapToLong(BuildMaterialPlan.Material::missing).sum();
@@ -753,7 +760,7 @@ public final class BuildView implements HubView {
     @Override public String statusText(){
         if(!message.isEmpty())return message;
         if(querying())return BuildProjects.checking().status();
-        return "运行时鼠标自由 · Esc 暂停 · "+BuildInput.backgroundLabel()+" 切换锁定 · "+BuildInput.resumeLabel()+" 恢复";
+        return "B 本批后暂停 · Esc 暂停 · "+BuildInput.backgroundLabel()+" 切换锁定 · "+BuildInput.resumeLabel()+" 恢复";
     }
 
     @Override public boolean statusError(){return !message.isEmpty()&&messageError;}

@@ -618,7 +618,7 @@ public final class BuildProjects {
             || unresolved!=p.unresolvedOrder() || phase.equals("paused") || phase.equals("complete");
         long remaining=state.get("remainingBlocks") instanceof Number n?n.longValue():p.remaining();
         long confirmed=phase.equals("complete")&&state.get("totalTargets") instanceof Number total&&total.longValue()>=remaining
-            ?total.longValue()-remaining:((Number)state.get("confirmed")).longValue();
+            ?total.longValue()-remaining:state.get("confirmed") instanceof Number n?n.longValue():p.confirmed();
         data().update(p.id(),phase,String.valueOf(state.get("status")),confirmed,remaining,
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
         FlightClient.instance().records().track(data().get(p.id()),false);

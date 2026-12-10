@@ -78,7 +78,10 @@ public final class BuildUiFlowTest {
   BuildProjects.pending=JsonParser.parseString("{\"requestId\":\"fixture-original\",\"trackedRequest\":false,\"expected\":{\"minecraft:oak_fence\":63,\"minecraft:stone\":566},\"verifiedDelta\":{\"minecraft:stone\":566}}").getAsJsonObject();
   var project=BuildProjects.selected();BuildProjects.job=null;BuildProjects.store.update(project.id(),"paused","原单待核对",0,629,101,true,"","");
   int starts=BuildProjects.starts;var shell=new HubShellScreen();new BuildView().init(shell,0,0,560,300);
-  button(shell,"核对原单并继续").action.run();check(shell.modal instanceof BuildDeliveryModal&&BuildProjects.starts==starts,"pending order bypassed its review details");
+  var resumeOriginal=button(shell,"核对原单并继续");
+  resumeOriginal.action.run();check(shell.modal==null && BuildProjects.starts==starts+1 && BuildProjects.partialConfirmations==0,"primary action did not resume the original receipt directly");
+  starts=BuildProjects.starts;
+  button(shell,"原单明细").action.run();check(shell.modal instanceof BuildDeliveryModal && BuildProjects.starts==starts,"opening original details restarted the order");
   check(BuildMaterialsModal.craftBlocker(project.id(),"").contains("原取货单"),"read-only material preview allowed crafting before original withdrawal reconciliation");
   var modal=(BuildDeliveryModal)shell.modal;shell.buttons.clear();
   modal.init(shell,0,0,520,300);layout(shell,520,300);
@@ -87,7 +90,7 @@ public final class BuildUiFlowTest {
   button(shell,"确认原任务已结束并核对").action.run();check(BuildProjects.starts==starts+1&&BuildProjects.partialConfirmations==1,"explicit partial-review confirmation did not resume reconciliation");
   BuildProjects.pending.addProperty("trackedRequest",true);shell.buttons.clear();modal.init(shell,0,0,520,300);
   check(shell.buttons.stream().noneMatch(b->b.label.startsWith("确认原任务")),"tracked delivery exposed manual receipt bypass");
-  BuildProjects.pending=null;int after=BuildProjects.starts;button(shell,"重新查询原单").action.run();check(BuildProjects.starts==after,"stale original-order modal started a new construction task");
+  BuildProjects.pending=null;int after=BuildProjects.starts;resumeOriginal.action.run();check(BuildProjects.starts==after,"a stale primary button opened a new run");button(shell,"重新查询原单").action.run();check(BuildProjects.starts==after,"stale original-order modal started a new construction task");
  }
  static void cameraSafety(){var mc=net.minecraft.client.Minecraft.getInstance();var player=mc.player;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"body camera blocked automation");var foreign=new Object();mc.camera=foreign;check(dev.cloudflight.compat.AutomationCameraGuard.detached(),"foreign camera not detected");try{dev.cloudflight.compat.AutomationCameraGuard.requireBody();throw new AssertionError("foreign camera permitted automation");}catch(IllegalStateException expected){}check(mc.camera==foreign,"guard modified another mod's camera");mc.player=null;check(!dev.cloudflight.compat.AutomationCameraGuard.detached(),"disconnected camera treated as active");mc.player=player;mc.camera=player;}
  static void stateAndDeleteUi()throws Exception{

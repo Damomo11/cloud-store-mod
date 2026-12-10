@@ -90,6 +90,19 @@ public final class BuildProjectDataTest {
         lifecycle.shelve(life.id());check(lifecycle.get(life.id()).unresolvedOrder(),"shelving erased unresolved delivery");try{lifecycle.delete(life.id());throw new AssertionError("shelving bypassed original-order deletion lock");}catch(IllegalStateException expected){}
         lifecycle.interrupted(life.id(),stopped);lifecycle.update(life.id(),"paused","迟到取货回执",13,33,80,true,"","");check(lifecycle.get(life.id()).phase().equals("shelved")&&lifecycle.get(life.id()).confirmed()==13&&lifecycle.get(life.id()).unresolvedOrder()&&lifecycle.interruption(life.id()).equals(stopped),"late receipt overwrote explicit shelving or lost progress/order/interruption");
         lifecycle.update(life.id(),"complete","完工",46,0,80,false,"","");lifecycle.save();check(new BuildProjectData(root.resolve("lifecycle.json")).get(life.id()).buildingState()==BuildProjectData.BuildingState.COMPLETE,"completion state lost on restart");try{lifecycle.shelve(life.id());throw new AssertionError("completed project could be shelved");}catch(IllegalStateException expected){}
+        var migrated=create(data,"原单恢复计数",SCOPE);
+        var orderRoot=root.resolve("build-runs").resolve(SCOPE).resolve("projects").resolve(migrated.id());
+        var cp=new JsonObject();cp.addProperty("projectId",migrated.id());cp.addProperty("projection",migrated.fingerprint());
+        cp.addProperty("mount","");cp.addProperty("unresolvedOrder",true);var supply=new JsonObject();supply.addProperty("requestId","esc-original");cp.add("supply",supply);
+        for(int i=0;i<3;i++){
+            var dir=Files.createDirectories(orderRoot.resolve("run-"+i));
+            cp.addProperty("confirmed",i==0?1351:0);cp.addProperty("remainingBlocks",i==0?42141:0);Files.writeString(dir.resolve("checkpoint.json"),cp.toString());
+            data.update(migrated.id(),"paused","原单待核对",0,0,144,true,"",dir.toString());
+        }
+        data.save();var realCounts=new BuildProjectData(file).get(migrated.id());
+        check(realCounts.remaining()==42141 && realCounts.confirmed()==1351 && realCounts.unresolvedOrder(),"two interrupted recoveries overwrote the last real scan");
+        supply.addProperty("requestId","different-order");Files.writeString(orderRoot.resolve("run-2/checkpoint.json"),cp.toString());
+        check(new BuildProjectData(file).get(migrated.id()).remaining()==0,"counts were imported from a different order");
         String previousPhase=binding.get(bindProject.id()).phase();try{binding.shelve(bindProject.id());throw new AssertionError("shelving save unexpectedly succeeded");}catch(java.io.IOException expected){}check(binding.get(bindProject.id()).phase().equals(previousPhase),"failed shelving save did not roll back state");
         System.out.println("Passed building identity, scope isolation, restart recovery, journal history, corrupt-file preservation and failed-write rollback checks");
     }

@@ -118,6 +118,8 @@ public final class GhastBuilderControlTest {
         mixedBatchShortage();
         routeBatches();
         waypointSpeed();
+        nearbyWorkSpeed();
+        clusteredRepair();
         cornerSpeed();
         waypointPreview();
         materialProgress();
@@ -545,13 +547,25 @@ public final class GhastBuilderControlTest {
             GhastInventory.have=Map.of(Items.DIRT,10L); // Units consumed at five wrong positions on the captured Y144 run.
             call(run,"cruise",gear);
             check(state(run)==State.CRUISE && get(run,"refillTarget")==null,"an ordinary missing item interrupted a funded pass");
-            check(current(run).size()==10 && current(run).values().stream().allMatch(s->s.is(Blocks.DIRT)),"unpaid ordinary targets stayed in the current projection");
+            check(current(run).size()==15,"one hotbar swap split the batch");
+            set(run,"ticks",14);GhastInventory.have=Map.of(Items.DIRT,10L,Items.QUARTZ_BRICKS,2L);
+            call(run,"cruise",gear);
+            set(run,"ticks",27);GhastInventory.have=Map.of(Items.DIRT,10L);call(run,"cruise",gear);
+            check(current(run).size()==12,"stable missing stock and a second short swap were treated alike");
+            set(run,"ticks",44);call(run,"cruise",gear);
+            check(current(run).size()==10 && current(run).values().stream().allMatch(s->s.is(Blocks.DIRT)),"stable ordinary shortages stayed in the current projection");
             for(var p:List.copyOf(current(run).keySet()))acknowledged(run,p);
             GhastInventory.empty=20;GhastInventory.have=Map.of(Items.BONE_BLOCK,1L);
             call(run,"transition","choose","dirt pass finished");call(run,"choose");
-            var need=Map.of(Items.CHISELED_QUARTZ_BLOCK,2L,Items.QUARTZ_BRICKS,2L,Items.BONE_BLOCK,1L,Items.STONE,1L);
-            check(state(run)==State.BACK && get(run,"supplyWindow").equals(need) && current(run).size()==6,"the next load did not combine all five gaps with new work");
-            System.out.println("MIXED_BATCH_SHORTAGE_OK five ordinary gaps deferred, funded dirt finished, gaps combined with the next pickup");
+            check(state(run)==State.ARM && current(run).keySet().equals(Set.of(sent)),"a funded gap was sent to the next order");
+            acknowledged(run,sent);GhastInventory.have=Map.of();call(run,"transition","choose","returned material placed");call(run,"choose");
+            check(state(run)==State.CHOOSE,"a single inventory sample opened the next order");
+            set(run,"ticks",56);set(run,"pauseAfterBatch",true);call(run,"choose");
+            check(state(run)==State.CHOOSE && current(run).isEmpty() && ((Map<?,?>)get(run,"nextBatch")).size()==5,"batch-end pause promoted queued work or opened a pickup");
+            set(run,"pauseAfterBatch",false);call(run,"choose");
+            var need=Map.of(Items.CHISELED_QUARTZ_BLOCK,2L,Items.QUARTZ_BRICKS,2L,Items.STONE,1L);
+            check(state(run)==State.BACK && get(run,"supplyWindow").equals(need) && current(run).size()==5,"stable shortages did not join the next pickup");
+            System.out.println("MIXED_BATCH_SHORTAGE_OK hotbar swaps, late stock and funded cells finished before next order");
         }finally{blocks.clear();stock(Items.STONE);GhastInventory.empty=27;move(new Vec3(0,241.8,0));}
     }
     static void routeBatches()throws Exception{
@@ -647,6 +661,49 @@ public final class GhastBuilderControlTest {
                 check(flight.speedLimit==.34,"an in-flight click braked twice for the same coordinate");
             }
         }finally{set(mount,"deltaMovement",Vec3.ZERO);move(new Vec3(0,241.8,0));}
+    }
+    static void nearbyWorkSpeed()throws Exception{
+        blocks.clear();stock(Items.STONE,Items.DIRT,Items.QUARTZ_BRICKS);move(new Vec3(0,241.3,.5));
+        var types=List.of(Blocks.STONE,Blocks.DIRT,Blocks.QUARTZ_BRICKS);
+        double[] speeds=new double[4];int k=0;
+        try{
+            for(int scenario=0;scenario<4;scenario++){
+                var cells=new LinkedHashMap<BlockPos,BlockState>();var far=new BlockPos(40,240,0);
+                cells.put(far,Blocks.STONE.defaultBlockState());
+                int n=scenario==0?0:scenario==1?3:9;
+                for(int i=0;i<n;i++)cells.put(new BlockPos((scenario==3?-4:2)+i/3,240,i%3-1),types.get(i%3).defaultBlockState());
+                set(mount,"deltaMovement",new Vec3(.24,0,0));
+                var run=run(cells,false,State.CRUISE);set(run,"workY",241.3);
+                var f=(GhastFlight)get(run,"flight");f.route(List.of(new Vec3(30,241.3,.5)));call(run,"cruise",gear);speeds[k++]=f.speedLimit;
+                if(scenario==3){
+                    double initial=f.speedLimit;
+                    for(int t=1;t<=4;t++){set(run,"ticks",t);call(run,"cruise",gear);}
+                    check(f.speedLimit<=initial,"delayed placement confirmation increased the rear backlog speed");
+                    for(var p:List.copyOf(current(run).keySet()))if(!p.equals(far))acknowledged(run,p);
+                    set(run,"ticks",5);call(run,"cruise",gear);check(f.speedLimit==.34,"cleared local work did not release cruise speed");
+                }
+            }
+            check(speeds[0]==.34 && speeds[1]==.34 && speeds[2]>speeds[3] && speeds[3]<.34,"directional speed budgets "+Arrays.toString(speeds));
+            System.out.println("LOCAL_PLACEMENT_PACE_OK empty/sparse/front/rear "+Arrays.toString(speeds)+" cleared=0.34");
+        }finally{set(mount,"deltaMovement",Vec3.ZERO);blocks.clear();stock(Items.STONE);}
+    }
+    @SuppressWarnings("unchecked")
+    static void clusteredRepair()throws Exception{
+        blocks.clear();stock(Items.STONE);move(new Vec3(-6,241.3,.5));var cells=new LinkedHashMap<BlockPos,BlockState>();
+        var stone=Blocks.STONE.defaultBlockState();for(int x=0;x<=26;x++)cells.put(new BlockPos(x,240,0),stone);
+        var a=new BlockPos(2,240,0);var b=new BlockPos(3,240,0);var last=new BlockPos(26,240,0);
+        var r=run(cells,false,State.ARM);set(r,"routeRound",0);call(r,"windowDemand");call(r,"beginRoute");
+        var f=(GhastFlight)get(r,"flight");var original=f.goal();
+        for(var p:cells.keySet())if(!Set.of(a,b,last).contains(p))acknowledged(r,p);
+        call(r,"prune");move(new Vec3(13,241.3,.5));set(r,"ticks",5);call(r,"cruise",gear);
+        check(state(r)==State.FLY,"adjacent missed windows waited for a later sweep");call(r,"prepareRepairRoute");
+        var anchor=(BlockPos)get(r,"liveTarget");var second=anchor.equals(a)?b:a;var stand=f.goal();
+        move(stand);check(client.player.getEyePosition().distanceTo(Vec3.atCenterOf(second))<client.player.blockInteractionRange()-.35,"same detour did not cover both gaps");
+        acknowledged(r,anchor);set(r,"ticks",10);call(r,"cruise",gear);
+        check(second.equals(get(r,"liveTarget")) && stand.equals(f.goal()),"confirming one gap triggered another flight for its neighbor");
+        acknowledged(r,second);set(r,"ticks",15);call(r,"cruise",gear);
+        check(original.equals(f.goal()) && current(r).keySet().equals(Set.of(last)),"grouped repair did not rejoin the original leg");
+        System.out.println("CLUSTERED_REPAIR_OK two passed cells, one range-edge detour");
     }
     @SuppressWarnings("unchecked")
     static void cornerSpeed()throws Exception{

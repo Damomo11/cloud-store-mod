@@ -97,6 +97,7 @@ public final class BuildProjectData {
             if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
             if(loaded.autoResume.size()>256 || loaded.autoResume.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))throw new IOException("自动续建设置无效");
             state=loaded;
+            state.projects.replaceAll((id,p)->recoverPendingCounts(p));
             if(!state.finalCountsAudited){
                 state.projects.replaceAll((id,p)->p.recoverCompletedCount(state.checks.get(id)));
                 state.finalCountsAudited=true;
@@ -104,6 +105,30 @@ public final class BuildProjectData {
             // A saved worker phase describes the last run, never an automatically resumed controller.
             state.projects.replaceAll((id,p)->p.buildingState()==BuildingState.BUILDING?p.withPhase("paused","上次施工已中断 · "+p.status(),p.updatedAt()):p);
         } catch(IOException | RuntimeException error) {warning="建筑工程记录无法读取，原文件已保留："+error.getMessage();}
+    }
+    // Older clients wrote an empty scan over the last verified counts when restarting a pending order.
+    private Project recoverPendingCounts(Project p){
+        if(!p.unresolvedOrder() || p.remaining()!=0 || p.confirmed()!=0)return p;
+        var root=file.toAbsolutePath().getParent().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());
+        String request="";
+        for(var name:p.journals().reversed()){
+            var dir=Path.of(name).normalize();
+            if(!root.equals(dir.getParent()))continue;
+            try{
+                var path=dir.resolve("checkpoint.json");
+                if(!Files.isRegularFile(path) || Files.size(path)>4*1024*1024)continue;
+                var state=com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+                if(!p.id().equals(HubCloudApi.text(state,"projectId","")) || !p.fingerprint().equals(HubCloudApi.text(state,"projection",""))
+                        || !p.mount().equals(HubCloudApi.text(state,"mount","")) || !HubCloudApi.flag(state,"unresolvedOrder"))break;
+                var order=state.getAsJsonObject("supply");String id=HubCloudApi.text(order,"requestId","");
+                if(id.isEmpty() || !request.isEmpty() && !request.equals(id))break;
+                request=id;
+                long remaining=HubCloudApi.number(state,"remainingBlocks",0),confirmed=HubCloudApi.number(state,"confirmed",0);
+                if(remaining>0 || confirmed>0)return new Project(p.id(),p.name(),p.scope(),p.dimension(),p.fingerprint(),p.placement(),
+                    p.sourceSha256(),p.mount(),p.journals(),p.phase(),p.status(),confirmed,remaining,p.layer(),true,p.createdAt(),p.updatedAt());
+            }catch(IOException|RuntimeException unavailable){continue;}
+        }
+        return p;
     }
     public String warning(){return warning;}
     public boolean autoResume(String scope){

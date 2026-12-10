@@ -105,6 +105,10 @@ public final class BuildInput {
     }
     public static boolean key(int action,KeyEvent event){
         if(action==InputConstants.PRESS&&event.key()==InputConstants.KEY_ESCAPE&&BuildAutoResume.cancelWaiting())return true;
+        if(event.key()==InputConstants.KEY_B && locked()){
+            if(action==InputConstants.PRESS)GhastBuilder.togglePauseAfterBatch();
+            return true;
+        }
         if(action==InputConstants.PRESS && backgroundKey!=null && backgroundKey.matches(event) && locked()){toggleBackground();return true;}
         if(observerInput(InputConstants.getKey(event),action))return true;
         if(!locked()) {
@@ -144,7 +148,7 @@ public final class BuildInput {
         if(BuildAutoResume.waiting())content.add(BuildAutoResume.status());
         else if(GhastBuilder.logDirectory()!=null && project.journals().contains(GhastBuilder.logDirectory().toString()))content.addAll(GhastBuilder.progress());
         else content.add("当前 · "+project.status());
-        if(locked())content.add(hint+" · Esc 暂停");
+        if(locked())content.add(hint+(GhastBuilder.pauseAfterBatch()?" · B 取消批末暂停":" · B 本批后暂停")+" · Esc 暂停");
         int longest=content.stream().mapToInt(mc.font::width).max().orElse(0);
         int w=Math.min(g.guiWidth()-16,Math.min(310,longest+12));if(w<70)return;
         var lines=mc.font.split(net.minecraft.network.chat.Component.literal(String.join("\n",content)),w-12);

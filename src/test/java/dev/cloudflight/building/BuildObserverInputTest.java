@@ -36,11 +36,17 @@ public final class BuildObserverInputTest {
         // Leave KeyboardHandler.minecraft unset: escaping our HEAD interception would enter vanilla or the other mod.
         var keyPress=KeyboardHandler.class.getDeclaredMethod("keyPress",long.class,int.class,KeyEvent.class);keyPress.setAccessible(true);
         var key=new KeyMapping("test.observer",MinecraftCompat.keyboard(),InputConstants.KEY_C,KeyMapping.Category.MISC);
-        var c=new KeyEvent(InputConstants.KEY_C,0,0);
+        var c=new KeyEvent(InputConstants.KEY_C,0,0);var b=new KeyEvent(InputConstants.KEY_B,0,0);
+        var worker=field(GhastBuilder.class,"instance");var oldWorker=worker.get(null);
         var running=field(GhastBuilder.class,"running");var binding=field(BuildInput.class,"observeKey");
         Object oldBinding=binding.get(null);boolean oldRunning=running.getBoolean(null);
         try{
             singleton.set(null,mc);running.setBoolean(null,true);binding.set(null,key);field(BuildInput.class,"owner").set(null,player);
+            worker.set(null,memory.allocateInstance(GhastBuilder.class));
+            keyPress.invoke(keyboard,0L,InputConstants.PRESS,b);check(GhastBuilder.pauseAfterBatch(),"B did not arm batch-end pause");
+            keyPress.invoke(keyboard,0L,2,b);keyPress.invoke(keyboard,0L,InputConstants.RELEASE,b);
+            check(GhastBuilder.pauseAfterBatch(),"B repeat or release cancelled pause");
+            keyPress.invoke(keyboard,0L,InputConstants.PRESS,b);check(!GhastBuilder.pauseAfterBatch(),"second B did not cancel");
             BuildCamera.begin(0,0);
             keyPress.invoke(keyboard,0L,InputConstants.PRESS,c);check(BuildCamera.detached(),"C did not detach");
             keyPress.invoke(keyboard,0L,2,c);check(BuildCamera.detached(),"key repeat toggled twice");
@@ -56,6 +62,7 @@ public final class BuildObserverInputTest {
             check(diagonal.y==0&&diagonal.x>0&&diagonal.z>0&&Math.abs(diagonal.length()-.65)<.0001,"camera movement or diagonal speed");
             keyPress.invoke(keyboard,0L,InputConstants.PRESS,c);check(!BuildCamera.detached(),"second C did not return to the body");
             running.setBoolean(null,false);keyPress.invoke(keyboard,0L,InputConstants.RELEASE,c);
+            check(!BuildInput.key(InputConstants.PRESS,b),"B was captured outside construction");
             check(!BuildInput.key(InputConstants.PRESS,c),"C outside construction remained captured");
             running.setBoolean(null,true);key.setKey(MinecraftCompat.keyboard().getOrCreate(InputConstants.KEY_H));
             check(!BuildInput.observerInput(InputConstants.getKey(c),InputConstants.PRESS),"old binding toggled the camera");
@@ -63,7 +70,7 @@ public final class BuildObserverInputTest {
             check(BuildCamera.detached(),"rebound key did not detach");keyPress.invoke(keyboard,0L,InputConstants.RELEASE,h);
         }finally{
             BuildCamera.reset();field(BuildInput.class,"owner").set(null,null);field(BuildInput.class,"background").setBoolean(null,true);
-            binding.set(null,oldBinding);running.setBoolean(null,oldRunning);singleton.set(null,previous);
+            worker.set(null,oldWorker);binding.set(null,oldBinding);running.setBoolean(null,oldRunning);singleton.set(null,previous);
         }
         System.out.println("Passed transformed exclusive C press/repeat/release, key rebinding, visual-only look and return to body");
     }

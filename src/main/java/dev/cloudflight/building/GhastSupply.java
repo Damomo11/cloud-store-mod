@@ -171,7 +171,7 @@ public final class GhastSupply {
     }
     void resumeOriginal(){
         if(!submitted)return;
-        reviewStarted=System.currentTimeMillis();
+        originalOnly=true;reviewStarted=System.currentTimeMillis();
         error="";retryUntil=0;retryReason=retryLabel="";queryRetries=0;next=0;deliveryWindow.reset();
         if((statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)){
             fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";

@@ -20,6 +20,27 @@ public final class GhastSupplyDeliveryTest {
         var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=GhastInventory.boxed=Map.of();GhastBuilder.events.clear();
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
     }
+    static void cathedralOriginal()throws Exception{
+        var saved=start().checkpoint();var original=UUID.randomUUID().toString();
+        saved.addProperty("requestId",original);saved.addProperty("looseOnly",true);saved.addProperty("deliveryKind","SENT");
+        var counts=Map.ofEntries(Map.entry("minecraft:quartz_bricks",548),Map.entry("minecraft:polished_blackstone_bricks",75),Map.entry("minecraft:red_concrete",12),
+            Map.entry("minecraft:dirt",173),Map.entry("minecraft:redstone_lamp",4),Map.entry("minecraft:blue_concrete",3),Map.entry("minecraft:cyan_concrete",3),
+            Map.entry("minecraft:polished_andesite",5),Map.entry("minecraft:purple_concrete",12),Map.entry("minecraft:chiseled_quartz_block",5),
+            Map.entry("minecraft:chiseled_polished_blackstone",6),Map.entry("minecraft:smooth_stone",6),Map.entry("minecraft:orange_concrete",1),
+            Map.entry("minecraft:spruce_log",5),Map.entry("minecraft:spruce_planks",4),Map.entry("minecraft:bone_block",1));
+        var held=Map.of("minecraft:quartz_bricks",28,"minecraft:red_concrete",8,"minecraft:polished_blackstone_bricks",5,"minecraft:dirt",1);
+        var expected=new com.google.gson.JsonObject();var baseline=new com.google.gson.JsonObject();var arrived=new LinkedHashMap<Item,Long>();
+        counts.forEach((id,n)->{
+            var item=net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id));
+            expected.addProperty(id,n);int prior=held.getOrDefault(id,0);
+            if(prior>0)baseline.addProperty(id,prior);arrived.put(item,(long)n+prior);
+        });
+        saved.add("expected",expected);saved.add("baseline",baseline);saved.add("receiptBaseline",baseline.deepCopy());
+        var recovered=GhastSupply.recover(saved);GhastInventory.have=arrived;recovered.tick();
+        check(recovered.pending() && (long)get(recovered,"receivedCount")==863 && original.equals(get(recovered,"requestId")),"original withdrawal did not see the 863 delivered units");
+        stableFull(recovered);check(recovered.ready() && !recovered.pending() && FlightClient.instance().cloud.posts==0,"full original receipt reopened a withdrawal");
+        System.out.println("CATHEDRAL_ESC_RECEIPT_OK 16 materials, 863 received, original identity, zero new orders");
+    }
     static void stableFull(GhastSupply s)throws Exception{set(get(s,"deliveryWindow"),"fullAt",System.currentTimeMillis()-1100);set(s,"next",System.currentTimeMillis()+15000);s.tick();}
     static com.google.gson.JsonObject stockQuote(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock){
         var requests=new com.google.gson.JsonArray();var allocated=new com.google.gson.JsonArray();var rows=new com.google.gson.JsonArray();
@@ -126,6 +147,7 @@ public final class GhastSupplyDeliveryTest {
         try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
+        cathedralOriginal();
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
