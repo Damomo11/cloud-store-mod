@@ -65,7 +65,8 @@ final class BuildPlacementExecutor {
             var actual=mc.level.getBlockState(pos);
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks,run.mapArt()?3:1)){
-                run.motion.rejectAirProtocol(pos,wanted);return;
+                if(run.cells.shouldRejectAirProtocol()){run.motion.rejectAirProtocol(pos,wanted);return;}
+                run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;

@@ -39,18 +39,24 @@ public final class BuildCellLedgerTest {
         check(cells.reversal(first,air,20)==2 && cells.reversal(first,air,1221)==1,"rollback window must survive confirmation but expire");
         cells=new BuildCellLedger();cells.loadTargets(Map.of(64,Map.of(first,stone,second,stone)));cells.advanceLayer(64);
         var wrong=Blocks.COBBLESTONE.defaultBlockState();cells.recordIntent(first,13,null,true);
-        check(!cells.learnRejectedProtocol(first,stone,air,false,2) && cells.learnRejectedProtocol(first,stone,wrong,false,2),"early air snapshot masked a later V3 wrong-block receipt");
+        check(!cells.observeProtocolReceipt(first,stone,air,false,2) && cells.observeProtocolReceipt(first,stone,wrong,false,2),"early air snapshot masked a later V3 wrong-block receipt");
         cells.recordIntent(second,14,null,true);
-        check(!cells.learnRejectedProtocol(second,stone,wrong,true,2),"accepted equivalent state trained a rejection");
+        check(!cells.observeProtocolReceipt(second,stone,wrong,true,2),"accepted equivalent state trained a rejection");
         cells.recordIntent(second,15,null,false);
-        check(!cells.learnRejectedProtocol(second,stone,wrong,false,2),"non-V3 action trained a rejection");
-        for(int attempt=1;attempt<=BuildCellLedger.MAX_SILENT_V3;attempt++){
-            int sent=100*attempt;cells.recordIntent(second,sent,null,true);
-            cells.receive(second,stone,air,false);
-            check(!cells.learnSilentProtocol(second,stone,air,sent+1,1) && cells.awaitingProtocol(second,sent+1),"early air trained twice or skipped receipt grace");
-            check(cells.learnSilentProtocol(second,stone,air,sent+BuildCellLedger.RECEIPT_WINDOW,1)==(attempt==BuildCellLedger.MAX_SILENT_V3),"wrong silent rejection threshold");
+        check(!cells.observeProtocolReceipt(second,stone,wrong,false,2),"non-V3 action trained a rejection");
+        int sent=15;
+        for(var state:List.of(stone,wrong,Blocks.DIRT.defaultBlockState())){
+            cells.restoreMissing(second,state);cells.reopenCell(second,state,true);
+            for(int attempt=1;attempt<=BuildCellLedger.MAX_SILENT_V3;attempt++){
+                sent+=BuildCellLedger.RECEIPT_WINDOW;cells.recordIntent(second,sent,null,true);
+                cells.receive(second,state,air,false);
+                check(!cells.learnSilentProtocol(second,state,air,sent+1,1) && cells.awaitingProtocol(second,sent+1),"early air trained twice or skipped receipt grace");
+                check(cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW,1)==(attempt==BuildCellLedger.MAX_SILENT_V3),"wrong silent rejection threshold");
+            }
+            check(!cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW,1) && cells.nativePlacementStates.contains(state),"silent evidence reused or not learned");
+            check(!cells.shouldRejectAirProtocol(),"reopened states at one position counted as distinct silent cells");
+            cells.confirmCell(second);
         }
-        check(!cells.learnSilentProtocol(second,stone,air,500,1) && cells.nativePlacementStates.contains(stone),"silent evidence reused or not learned");
         for(int cycle=0;cycle<BuildCellLedger.MAX_SHORTAGE_RETRIES;cycle++){
             check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED,"shortage budget spent too early");
             check(cells.queueShortage(first)==BuildCellLedger.Shortage.ABSENT,"queued twice");

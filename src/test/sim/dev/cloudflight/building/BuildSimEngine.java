@@ -41,6 +41,7 @@ public final class BuildSimEngine {
     double loss;
     boolean drifted,stockLost,dismounted;
     boolean v3Supported=true,interceptScreens;
+    final Set<BlockPos> silentV3Cells=new HashSet<>();
     int silentRejects,openedScreens;
     int mining,buckets,candles,walls;
     final Map<BlockPos,BlockState> wall=new HashMap<>();
@@ -240,7 +241,7 @@ public final class BuildSimEngine {
             readingServer=true;rider.setYRot(serverYaw);rider.setXRot(serverPitch);
             var clicked=hit.getBlockPos();var support=serverState(clicked);
             if(interceptScreen(clicked))return null;
-            if(!v3Supported && clicked.equals(pos) && support.isAir()){silentRejects++;return null;}
+            if((!v3Supported || silentV3Cells.contains(pos)) && clicked.equals(pos) && support.isAir()){silentRejects++;return null;}
             var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,stack,hit));
             if(ctx==null || !ctx.canPlace() || !pos.equals(ctx.getClickedPos()))return null;
             var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);

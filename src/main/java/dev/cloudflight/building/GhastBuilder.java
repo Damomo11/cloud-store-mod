@@ -672,7 +672,7 @@ public final class GhastBuilder {
         var layer=run.plan.targets().get(p.getY());
         boolean matches=run.plan.matchesAt(p,expected,state);
         var receipt=run.cells.receive(p,expected,state,matches);
-        if(run.cells.learnRejectedProtocol(p,expected,state,matches,1))
+        if(run.cells.observeProtocolReceipt(p,expected,state,matches,1))
             record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",expected.toString(),
                 "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
         if(receipt.expected()){

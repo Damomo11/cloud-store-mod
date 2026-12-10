@@ -1,6 +1,7 @@
 package dev.cloudflight.building;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -20,6 +21,8 @@ import static dev.cloudflight.building.SimClient.*;
 final class SimRouteRegressionTest {
     static void run(int limit)throws Throwable{
         unsupportedProtocol(limit);
+        locallySilentProtocol(limit);
+        interruptedProtocol(limit);
         interactiveSupports(limit);
         blockedRetry(limit);
         doubleChests(limit);
@@ -33,6 +36,26 @@ final class SimRouteRegressionTest {
         blocks.put(first.below(),stone);sim.execute();
         check(sim.silentRejects==BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==2 && sim.count("printer_protocol_silent")==1
             && sim.count("cruise_degraded_to_stationary")==1 && !sim.run.motion.continuous && sim.delivered==2,"silent V3 did not fall back across layers: "+sim.journal.events);
+    }
+    private static void locallySilentProtocol(int limit)throws Throwable{
+        var sim=new BuildSimEngine("v3_silent_cell",1,limit);sim.minDelay=1;sim.maxDelay=4;
+        var first=new BlockPos(0,64,0);var special=first.above();var stone=Blocks.STONE.defaultBlockState();
+        blocks.put(first.below(),stone);blueprint.put(first,stone);blueprint.put(special,Blocks.OAK_LOG.defaultBlockState());blueprint.put(special.above(),stone);
+        sim.silentV3Cells.add(special);sim.execute();
+        check(sim.silentRejects==BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==1 && sim.count("printer_protocol_silent_cell")==1
+            && sim.run.motion.continuous && sim.count("cruise_degraded_to_stationary")==0,"one silent cell disabled V3 for the build: "+sim.journal.events);
+    }
+    private static void interruptedProtocol(int limit)throws Throwable{
+        var sim=new BuildSimEngine("v3_silent_streak",1,limit);var first=new BlockPos(0,64,0);
+        var layers=List.of(Blocks.STONE,Blocks.OAK_LOG,Blocks.DIRT,Blocks.STONE,Blocks.COBBLESTONE,Blocks.ANDESITE,Blocks.GRANITE,Blocks.STONE);
+        blocks.put(first.below(),Blocks.STONE.defaultBlockState());
+        for(int layer=0;layer<layers.size();layer++){
+            var pos=first.above(layer);var block=layers.get(layer);blueprint.put(pos,block.defaultBlockState());
+            if(block!=Blocks.STONE)sim.silentV3Cells.add(pos);
+        }
+        sim.execute();
+        check(sim.silentRejects==5*BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==6 && sim.count("printer_protocol_silent_cell")==4
+            && !sim.run.motion.continuous && sim.count("cruise_degraded_to_stationary")==1,"expected V3 success to reset two silent cells, then global fallback on the third: "+sim.journal.events);
     }
     private static void interactiveSupports(int limit)throws Throwable{
         var sim=new BuildSimEngine("interactive_supports",1,limit);sim.interceptScreens=true;sim.run.motion.continuous=false;

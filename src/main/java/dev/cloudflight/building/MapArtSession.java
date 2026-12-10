@@ -97,7 +97,7 @@ final class MapArtSession {
         if(pos.equals(airProbe)){provenAir=matches;airProbeRejected=!matches;airProbe=null;}
         if(run.cells.current.containsKey(pos)){
             run.cells.echoed.put(pos.immutable(),state);
-            run.cells.learnRejectedProtocol(pos,expected,state,matches,3);
+            run.cells.observeProtocolReceipt(pos,expected,state,matches,3);
         }
         return true;
     }
