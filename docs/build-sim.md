@@ -16,6 +16,8 @@ python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic -
 
 ## 测量什么
 
+- `supply_regressions` 中的 `tracked_retry` 使用 `withdrawRequestVersion=1`。首个请求超时并迟到，生产客户端从 `/api/action/withdraw/status` 查到 `not_found` 后重新报价、用原 ID 重试，随后轮询 `running` 和 `delivered`。两次提交只扣一次账、发一次货；终态回执与背包实收必须一致。
+- `environment` 重现 0704 云杉门上半格的回执先于换批到达，以及最终扫描期间的迟到回执和回滚；独立核对服务端匹配格与遗留格，只有客户端预测而没有回执的格必须保留。
 - `supply_regressions` 用独立的原版服务端菜单执行延迟点击。合并每击等待对应槽位和光标的服务端回包；任何一项缺失超过 80 tick、第二击取消、全量刷新、外来拾取、换窗或换代都必须停手，不用争议空位报价和下单。菜单槽 9、35、36、44 的用例同时核对组件和权威总量。
 - `route_regressions` 的容器点击对照会真的打开模拟界面；施工应选安全支撑，或只延后该格。`v3_silent` 在模拟服关闭 V3 且不发方块回执，检查连续三次无进展后能用定点原生放置完成后续楼层。
 - 一个 tick 推进 50 ms 游戏时间。倍率是 `ticks × 50 ms / 实测闭环耗时`。计时从施工开始，同一工程须实际运行至少 10,001 个活动 tick 并完成所有目标。

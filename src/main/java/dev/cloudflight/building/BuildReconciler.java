@@ -133,8 +133,12 @@ final class BuildReconciler {
         session.printer.layer(session.layer);
         session.stock.back(session.reconciling?"supply":"preflight");
     }
+    private void loadScannedTargets(){
+        session.plan.reconcileReceipts(session.cells.echoed,session.cells.pendingEvidence);
+        session.cells.loadTargets(session.plan.targets());
+    }
     void selectScannedWork(){
-        session.cells.loadTargets(session.plan.targets());session.routeRound=0;
+        loadScannedTargets();session.routeRound=0;
         session.totalTargets=session.plan.totalTargets();
         if(!session.cells.targets.isEmpty() && !session.reconciling && !session.cells.deferred.retrying() && !session.explicitRepair){
             int previous=session.resumeLayer;
@@ -172,7 +176,7 @@ final class BuildReconciler {
         if(session.plan.unknown()>0 || session.plan.unknownCost()>0)throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+session.plan.omissions());
         BuildProjects.recordMaterials(session.plan);
         if(BuildProjects.data().firstStart(BuildProjects.selected().id()))BuildProjects.requireCapacity(session.plan);
-        session.cells.loadTargets(session.plan.targets());
+        loadScannedTargets();
         session.totalTargets=session.plan.totalTargets();
         session.seedNativeRepairs();
         session.reconcileDeferred();boolean materialOperation=session.stock.supply!=null;
@@ -300,9 +304,10 @@ final class BuildReconciler {
         if(session.age==1)session.rescan();session.plan.tick();session.status="核对施工结果与遗留清单 · "+session.plan.progress();
         if(!session.plan.done())return;
         if(session.plan.unknown()>0)throw new IllegalStateException("最终核对仍有未加载区域，保留现场等待核对");
-        session.cells.loadTargets(session.plan.targets());session.reconcileDeferred();
+        loadScannedTargets();session.reconcileDeferred();
         session.cells.targets.values().forEach(row->row.forEach((pos,state)->{if(!session.cells.deferred.excluded(pos))session.cells.deferred.defer(pos,state.toString(),"最终核对仍未确认，保留记录不自动返工",true);}));
         session.cells.deferred.finishTop();session.totalTargets=session.plan.totalTargets();
-        session.recordLocal("final_audit",Map.of("remaining",session.cells.targets.values().stream().mapToLong(Map::size).sum(),"retained",session.cells.deferred.failures()));session.complete();
+        long remaining=session.cells.targets.values().stream().mapToLong(Map::size).sum();session.confirmed=session.totalTargets-remaining;
+        session.recordLocal("final_audit",Map.of("confirmed",session.confirmed,"remaining",remaining,"retained",session.cells.deferred.failures()));session.complete();
     }
 }

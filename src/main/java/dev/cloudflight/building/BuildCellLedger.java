@@ -86,7 +86,7 @@ final class BuildCellLedger {
         replacements.add(pos.immutable());localTried.remove(pos);if(current.containsKey(pos))missed.add(pos.immutable());
     }
     private void clearExecution(BlockPos pos){
-        echoed.remove(pos);intentTick.remove(pos);protocolIntents.remove(pos);adjustmentBefore.remove(pos);
+        intentTick.remove(pos);protocolIntents.remove(pos);adjustmentBefore.remove(pos);
         workMaterials.remove(pos);missed.remove(pos);localTried.remove(pos);missingSince.remove(pos);batchShortages.remove(pos);
     }
     private void forgetCell(BlockPos pos){
@@ -94,7 +94,7 @@ final class BuildCellLedger {
     }
     boolean confirmCell(BlockPos pos){
         var row=targets.get(pos.getY());boolean outstanding=row!=null && row.remove(pos)!=null;
-        current.remove(pos);nextBatch.remove(pos);forgetCell(pos);pendingEvidence.remove(pos);
+        current.remove(pos);nextBatch.remove(pos);forgetCell(pos);echoed.remove(pos);pendingEvidence.remove(pos);
         replacements.remove(pos);materialShortages.remove(pos);deferredPlacement.remove(pos);deferred.resolved(pos);
         return outstanding;
     }

@@ -1,6 +1,8 @@
 package dev.cloudflight.building;
 
 import com.google.gson.*;
+import dev.cloudflight.HubCloudApi;
+import dev.cloudflight.HubWarehouse;
 import fi.dy.masa.litematica.selection.Box;
 import java.nio.file.Path;
 import java.util.*;
@@ -28,11 +30,14 @@ public final class BuildSimEngine {
     final SimInventory inventory;
     int quotes;
     final Set<BlockPos> inFlight=new HashSet<>();
-    final List<String> orders=new ArrayList<>();
+    private record Withdrawal(String target,JsonArray lines,JsonObject status){}
+    final Map<String,Withdrawal> orders=new LinkedHashMap<>();
+    final List<JsonObject> statusReads=new ArrayList<>();
+    int withdrawPosts,debited;
     final NavigableMap<Long,List<Runnable>> events=new TreeMap<>();
     private long lastPacketAt;
     final GhastBuildMachine machine;
-    int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,ordersBeforeFault=-1;
+    int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,postsBeforeFault=-1;
     double loss;
     boolean drifted,stockLost,dismounted;
     boolean v3Supported=true,interceptScreens;
@@ -89,10 +94,21 @@ public final class BuildSimEngine {
         check(amount==0,"delivery exceeded inventory capacity");
     }
     int slot(Item item){var inv=rider.getInventory();for(int slot=0;slot<36;slot++)if(inv.getItem(slot).is(item))return slot;return -1;}
-    public void request(String path,JsonObject body,Consumer<JsonObject> callback){
-        var reply=new JsonObject();
+    public void request(String path,JsonObject body,Consumer<JsonObject> callback,Consumer<String> failure){
+        if(path.equals("/api/action/withdraw")){
+            withdrawPosts++;
+            if(scenario.equals("tracked_retry") && withdrawPosts==1){
+                var delayed=body.deepCopy();later(200,()->withdraw(delayed));
+                later(1,()->failure.accept("withdraw response timed out"));return;
+            }
+        }
+        try{var reply=cloudReply(path,body);later(1,()->callback.accept(reply));}
+        catch(IllegalArgumentException rejected){later(1,()->failure.accept(rejected.getMessage()));}
+    }
+    JsonObject cloudReply(String path,JsonObject body){
+        var reply=new JsonObject();reply.addProperty("ok",true);
         switch(path){
-            case "/api/me" -> reply.add("active",JsonNull.INSTANCE);
+            case "/api/me" -> {}
             case "/api/action/withdraw/plan" -> {
                 check(!run.stock.inventory.merging(),"quote during inventory dispute");quotes++;
                 var requested=new JsonArray();var rows=new JsonArray();
@@ -103,20 +119,58 @@ public final class BuildSimEngine {
                 }
                 reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
                 reply.add("shortages",new JsonArray());reply.add("shortage",new JsonArray());
+                reply.addProperty("withdrawRequestVersion",1);
             }
             case "/api/action/withdraw" -> {
                 check(!run.stock.inventory.merging(),"order during inventory dispute");
-                check(GhastBuilder.pendingOrder(),"submit without original intent");String order=GhastBuilder.pendingSupply().get("requestId").getAsString();
-                check(!orders.contains(order),"duplicate original order");orders.add(order);
-                later(4,()->{for(var value:body.getAsJsonArray("items")){
-                    var item=value.getAsJsonObject();check(item.get("looseOnly").getAsBoolean(),"non-loose order");
-                    String id=item.get("itemKey").getAsString().split("\\|")[0];int quantity=item.get("amount").getAsInt();
-                    add(BuiltInRegistries.ITEM.getValue(Identifier.parse(id)),quantity);delivered+=quantity;
-                }});
+                reply.addProperty("message",withdraw(body));
+            }
+            case "/api/action/withdraw/status" -> {
+                String id=requestId(body);var order=orders.get(id);var status=new JsonObject();
+                if(order==null){status.addProperty("requestId",id);status.addProperty("status","not_found");}
+                else status=order.status().deepCopy();
+                statusReads.add(status);reply.add("withdrawal",status);
             }
             default -> throw new AssertionError("unexpected cloud route "+path);
         }
-        later(1,()->callback.accept(reply));
+        JsonElement activeTask=JsonNull.INSTANCE;
+        for(var order:orders.values())if(order.status().get("status").getAsString().equals("running")){
+            var task=new JsonObject();task.addProperty("targetUsername",order.target());task.addProperty("botName","SimBot");task.addProperty("type","withdraw");activeTask=task;break;
+        }
+        reply.add("ownActive",activeTask);if(!path.equals("/api/action/withdraw/status"))reply.add("active",activeTask);
+        return reply;
+    }
+    private static String requestId(JsonObject body){
+        if(!HubWarehouse.OWNER.equals(HubCloudApi.text(body,"ownerUuid",HubWarehouse.OWNER)))throw new IllegalArgumentException("无权访问此仓库");
+        var id=body==null?null:body.get("requestId");
+        if(id==null || !id.isJsonPrimitive() || !id.getAsJsonPrimitive().isString() || !id.getAsString().matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))throw new IllegalArgumentException("取货请求编号无效");
+        return id.getAsString();
+    }
+    private static void orderState(JsonObject status,String state){
+        status.addProperty("status",state);status.addProperty("updatedAt",java.time.Instant.ofEpochMilli(BuildTime.now()).toString());
+    }
+    private String withdraw(JsonObject body){
+        String id=requestId(body),target=body.get("targetUsername").getAsString().strip();var lines=new JsonArray();
+        for(var value:body.getAsJsonArray("items")){
+            var item=value.getAsJsonObject();check(item.get("looseOnly").getAsBoolean(),"non-loose order");
+            String key=item.get("itemKey").getAsString();int amount=item.get("amount").getAsInt();check(amount>0,"invalid withdrawal amount");
+            var line=new JsonObject();line.addProperty("itemKey",key);line.addProperty("itemId",key.split("\\|")[0]);line.addProperty("amount",amount);lines.add(line);
+        }
+        var existing=orders.get(id);
+        if(existing!=null){
+            if(!existing.target().equalsIgnoreCase(target) || !existing.lines().equals(lines))throw new IllegalArgumentException("同一取货请求编号对应的内容不一致");
+            return "已找到原取货单，继续核对原单。";
+        }
+        var status=new JsonObject();status.addProperty("requestId",id);status.add("receipt",new JsonObject());orderState(status,"queued");
+        orders.put(id,new Withdrawal(target,lines,status));
+        later(1,()->{orderState(status,"running");for(var line:lines)debited+=line.getAsJsonObject().get("amount").getAsInt();});
+        later(scenario.equals("tracked_retry")?340:4,()->{
+            for(var value:lines){var line=value.getAsJsonObject();int quantity=line.get("amount").getAsInt();
+                add(BuiltInRegistries.ITEM.getValue(Identifier.parse(line.get("itemId").getAsString())),quantity);delivered+=quantity;}
+            var receipt=new JsonObject();receipt.addProperty("outcome","delivered");receipt.add("delivered",lines);
+            status.add("receipt",receipt);orderState(status,"delivered");
+        });
+        return "取货任务已提交";
     }
     void snapshot(int x,int z){
         if(!World.hasChunk(x,z))return;
@@ -220,7 +274,7 @@ public final class BuildSimEngine {
             if(scenario.equals("escaped_order")){set(run.stock,"supply",original(863));injected=time;}
         }
         if(scenario.equals("zero_863") && GhastBuilder.pendingSupply().has("fatal") && !GhastBuilder.pendingSupply().get("fatal").getAsString().isEmpty() && injected<0)injected=time;
-        if(injected==time)ordersBeforeFault=orders.size();
+        if(injected==time)postsBeforeFault=withdrawPosts;
         run.tick();activeTicks++;if(!GhastBuilder.active())return;
         drain();physics();
         if(storm() && !drifted && machine.state()==GhastBuildMachine.State.SUPPLY && GhastBuilder.pendingOrder()){
@@ -283,8 +337,8 @@ public final class BuildSimEngine {
         long remaining=run.cells.deferred.failures();
         if(red){
             check(time==injected && count("paused")==1 && journal.lastFault.contains("FATAL_PAUSE"),"not L3 on first tick with redline evidence: "+injected+" "+journal.lastFault);
-            check(ordersBeforeFault==orders.size(),"redline submitted a new order");
-            if(!scenario.equals("wounded"))check(GhastBuilder.pendingOrder() && GhastBuilder.pendingSupply().get("requestId").getAsString().equals(original) && !orders.contains(original),"lost or reissued original");
+            check(postsBeforeFault==withdrawPosts,"redline submitted a new order");
+            if(!scenario.equals("wounded"))check(GhastBuilder.pendingOrder() && GhastBuilder.pendingSupply().get("requestId").getAsString().equals(original) && !orders.containsKey(original),"lost or reissued original");
             if(scenario.equals("zero_863"))check(orders.isEmpty() && run.status.contains("0/863"),"empty pickup was not verified");
         }else{
             check(confirmed+remaining==blueprint.size() && count("paused")==0,"ledger/world disagree");
@@ -294,7 +348,7 @@ public final class BuildSimEngine {
             if(scenario.equals("executor_interactions"))check(buckets>0 && mining>=2 && candles>=2,"missing interactions: buckets="+buckets+" mining="+mining+" candles="+candles);
             if(scenario.equals("fault_storm"))check(drops>0 && lostEchoes>0 && rollbacks>0 && chunkReloads>0 && obstacles>0 && drifted && count("supply_anchor_drifted")>0,"missing storm fault");
             if(scenario.equals("supply_refill"))check(stockLost && orders.size()>1 && count("shortage_next_batch")>0,"no real shortage/refill");
-            if(scenario.equals("partial_629"))check(count("partial_delivery_closed")==1 && !orders.contains(original)
+            if(scenario.equals("partial_629"))check(count("partial_delivery_closed")==1 && !orders.containsKey(original)
                 && Map.of("minecraft:stone",566L).equals(journal.partial.get("actual")) && Map.of("minecraft:stone",63L).equals(journal.partial.get("missing")),"partial original was not settled: "+journal.partial);
         }
         System.out.printf(Locale.ROOT,"%-16s %,6d ticks %6.1fs %8.2f ms %,8.0fx targets=%d confirmed=%d retained=%d refills=%d degraded=%d %s PASS%n",scenario.equals("fuzz")?"fuzz/"+seed:scenario,time,time/20.,elapsed/1e6,time*50e6/elapsed,blueprint.size(),confirmed,remaining,orders.size(),count("cruise_degraded_to_stationary"),machine.state());

@@ -44,8 +44,12 @@ public final class GhastBuilder {
     boolean mapArt(){return mapSession.active();}
     void rescan(){
         var previous=mapSession.beforeScan(journal);
-        cells.echoed.clear();motion.resetWorkRoute();
-        plan=new GhastProjectionPlan(BuildProjects.selected(),previous);plan.requireEcho(cells.pendingEvidence);
+        var next=new GhastProjectionPlan(BuildProjects.selected(),previous);cells.pendingEvidence.forEach(next::requireEcho);
+        for(var entry:cells.deferred.entries())if(cells.deferred.failed(entry.pos())){
+            var pos=entry.pos();var wanted=cells.targets.getOrDefault(pos.getY(),Map.of()).get(pos);
+            if(wanted==null || !hasMatchingEcho(pos,wanted))next.requireEcho(pos);
+        }
+        cells.echoed.clear();motion.resetWorkRoute();plan=next;
         GhastPacketTrace.generation();
     }
     final GhastFlight flight=new GhastFlight();
@@ -645,7 +649,9 @@ public final class GhastBuilder {
     }
     public static void chunkSnapshot(int x,int z){
         var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
-        if(!run.mapSession.chunk(x,z))for(var pos:run.plan.chunkTargets(x,z))blockEcho(pos,MC.level.getBlockState(pos));
+        if(run.mapSession.chunk(x,z))return;
+        for(var pos:run.plan.chunkTargets(x,z))blockEcho(pos,MC.level.getBlockState(pos));
+        if(!run.plan.done())for(var pos:run.plan.requiredEchoes(x,z))blockEcho(pos,MC.level.getBlockState(pos));
     }
     public static void inventoryReceipt(Object packet){
         if(running && instance!=null)instance.stock.inventory.mergeReceipt(packet);
@@ -654,6 +660,10 @@ public final class GhastBuilder {
         if(!running || instance==null)return;
         var run=instance;
         if(run.mapSession.echo(p,state))return;
+        if(!run.plan.done()){
+            if(run.plan.contains(p))run.cells.echoed.put(p.immutable(),state);
+            return;
+        }
         var expected=run.plan.wantedAt(p);
         if(expected==null){
             if(run.cells.pendingEvidence.remove(p))run.cells.echoed.put(p.immutable(),state);
@@ -842,11 +852,15 @@ public final class GhastBuilder {
         return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,support,side.getOpposite(),reach)!=null
             || GhastPlacement.lanternSideHit(MC.player,eye,pos,wanted,reach)!=null;
     }
+    private boolean hasMatchingEcho(BlockPos pos,BlockState wanted){
+        var echo=cells.echoed.get(pos);
+        return echo!=null && MC.level.hasChunkAt(pos) && plan.matchesAt(pos,wanted,echo) && plan.matchesAt(pos,wanted,MC.level.getBlockState(pos));
+    }
     void prune() {
         var completed=new ArrayList<BlockPos>();
-        for(var ack:cells.echoed.entrySet()){
-            var p=ack.getKey();var wanted=cells.current.get(p);
-            if(wanted!=null && MC.level.hasChunkAt(p) && plan.matchesAt(p,wanted,ack.getValue()) && plan.matchesAt(p,wanted,MC.level.getBlockState(p)))completed.add(p);
+        for(var pos:cells.echoed.keySet()){
+            var wanted=cells.current.get(pos);
+            if(wanted!=null && hasMatchingEcho(pos,wanted))completed.add(pos);
         }
         var placedItems=new LinkedHashMap<String,Long>();
         for(var p:completed)if(cells.placeAttempts.containsKey(p))placedItems.merge(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(targetAt(p).getBlock()).toString(),1L,Long::sum);

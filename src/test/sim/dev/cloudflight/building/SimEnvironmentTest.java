@@ -1,5 +1,6 @@
 package dev.cloudflight.building;
 
+import fi.dy.masa.litematica.selection.Box;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -13,9 +14,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LecternBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import static dev.cloudflight.building.BuildSimEngine.check;
@@ -27,11 +30,40 @@ final class SimEnvironmentTest {
             && Items.WATER_BUCKET.getDefaultInstance().getMaxStackSize()==1,"vanilla item components missing");
         checkVanillaPlacement();
         checkImportedTargets();
+        checkDeferredReceipts();
         checkServerReach();
         checkStairStand();
         checkRidingLatency(0);
         checkRidingLatency(5);
         System.out.println("Environment: vanilla tags/components and placement, strict schematic, packet reach and riding latency PASS");
+    }
+
+    private static void checkDeferredReceipts()throws Exception{
+        var sim=new BuildSimEngine("deferred_receipts",1,0);var run=sim.run;var cells=run.cells;
+        var upper=new BlockPos(0,66,0);var late=upper.east();var predicted=late.east();var reverted=predicted.east();
+        var door=Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER);
+        var stone=Blocks.STONE.defaultBlockState();blueprint.put(upper,door);var indirect=reverted.east();blueprint.put(indirect,door);
+        for(var pos:List.of(late,predicted,reverted))blueprint.put(pos,stone);
+        var snapshotted=upper.east(4200);blueprint.put(snapshotted,stone);
+        bounds=List.of(new Box(upper,snapshotted,"multi-tick audit"));
+        sim.start();while(!run.plan.done())run.plan.tick();cells.loadTargets(run.plan.targets());
+        sim.echo(upper,door);cells.advanceLayer(66);cells.fund(List.of(late,predicted,reverted,upper),0,3);cells.beginNextBatch();run.prune();
+        check(!cells.current.containsKey(upper) && run.confirmed==1,"funding another batch discarded the server's upper-door receipt");
+        for(var pos:List.of(late,predicted,reverted,snapshotted)){
+            cells.recordIntent(pos,0,null,false);cells.deferCell(pos,stone,"awaiting block receipt",true);blocks.put(pos,stone);
+        }
+        cells.deferUnchanged(indirect,door,"dependent half",true);blocks.put(indirect,door);
+        for(var phase:List.of("back","preflight","choose","verify"))run.transition(phase,"audit fixture");
+        run.age=1;run.reconciler.verify();
+        check(!run.plan.done() && run.plan.targets().get(66).containsKey(reverted),"receipt must land after sampling but before scan completion");
+        sim.echo(late,stone);sim.echo(reverted,stone);sim.echo(reverted,Blocks.AIR.defaultBlockState());
+        sim.server.put(snapshotted,stone);sim.snapshot(snapshotted.getX()>>4,snapshotted.getZ()>>4);
+        while(!run.plan.done()){run.age++;run.reconciler.verify();}
+        long matches=blueprint.entrySet().stream().filter(entry->run.plan.matchesAt(entry.getKey(),entry.getValue(),sim.serverState(entry.getKey()))).count();
+        check(sim.machine.state()==GhastBuildMachine.State.COMPLETE && matches==3 && run.confirmed==matches && matches+cells.deferred.failures()==blueprint.size()
+            && !cells.deferred.recorded(late) && cells.deferred.failed(reverted) && cells.deferred.failed(indirect)
+            && cells.deferred.failed(predicted) && cells.pendingEvidence.contains(predicted),
+            "final audit lost a receipt, trusted a prediction or ignored rollback: "+cells.deferred.entries());
     }
 
     private static void checkVanillaPlacement()throws Exception{

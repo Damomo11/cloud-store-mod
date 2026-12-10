@@ -1,5 +1,7 @@
 package dev.cloudflight.building;
 
+import com.google.gson.*;
+import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -21,6 +23,7 @@ final class SimSupplyRegressionTest {
         blueprint.put(pos,state);blocks.put(pos.below(),Blocks.STONE.defaultBlockState());
     }
     static void run(int limit)throws Throwable{
+        trackedWithdrawal(limit);
         compositePlacements(limit);
         var variants=new BuildSimEngine("first_click_forms",1,limit);
         target(ORIGIN,Blocks.DEAD_BRAIN_CORAL_WALL_FAN.defaultBlockState().setValue(BaseCoralWallFanBlock.FACING,Direction.WEST).setValue(BlockStateProperties.WATERLOGGED,false));
@@ -82,6 +85,32 @@ final class SimSupplyRegressionTest {
         var ignition=new BuildSimEngine("existing_candle_cake",1,limit);
         target(cake,lit);blocks.put(cake,lit.setValue(BlockStateProperties.LIT,false));
         ignition.execute();check(ignition.candles==1 && ignition.delivered==1,"existing candle cake needs only ignition");
+    }
+    private static void trackedWithdrawal(int limit)throws Throwable{
+        var sim=new BuildSimEngine("tracked_retry",1,limit);
+        target(ORIGIN,Blocks.STONE.defaultBlockState());target(ORIGIN.east(),Blocks.STONE.defaultBlockState());
+        sim.execute();
+        check(sim.withdrawPosts==2 && sim.orders.size()==1 && sim.debited==2 && sim.delivered==2
+            && sim.count("withdraw_intent")==1 && sim.count("delivery_verified")==1,"original replay charged or delivered twice");
+        String id=sim.orders.keySet().iterator().next();
+        check(sim.statusReads.stream().allMatch(row->row.get("requestId").getAsString().equals(id))
+            && sim.statusReads.stream().map(row->row.get("status").getAsString()).distinct().toList().equals(List.of("not_found","running","delivered")),"client did not poll original: "+sim.statusReads);
+        var receipt=sim.statusReads.getLast().getAsJsonObject("receipt");var lines=receipt.getAsJsonArray("delivered");var line=lines.get(0).getAsJsonObject();
+        check(receipt.get("outcome").getAsString().equals("delivered") && lines.size()==1 && line.get("amount").getAsInt()==2
+            && line.get("itemId").getAsString().equals("minecraft:stone") && line.get("itemKey").getAsString().equals("minecraft:stone|"+"a".repeat(40)),"wrong original receipt: "+receipt);
+
+        String withdraw="/api/action/withdraw";var body=new JsonObject();body.addProperty("targetUsername","Builder");
+        var item=line.deepCopy();item.remove("itemId");item.addProperty("looseOnly",true);var items=new JsonArray();items.add(item);body.add("items",items);
+        for(String route:List.of(withdraw,withdraw+"/status")){
+            for(String invalid:new String[]{null," ","00000000-0000-0000-0000-000000000000"}){
+                if(invalid==null)body.remove("requestId");else body.addProperty("requestId",invalid);
+                try{sim.cloudReply(route,body);throw new AssertionError("accepted invalid wire ID: "+invalid);}catch(IllegalArgumentException rejected){check(rejected.getMessage().contains("编号无效"),"wrong rejection");}
+            }
+        }
+        body.addProperty("requestId",id);sim.cloudReply(withdraw,body);
+        item.addProperty("amount",3);
+        try{sim.cloudReply(withdraw,body);throw new AssertionError("accepted changed order contents");}catch(IllegalArgumentException rejected){check(rejected.getMessage().contains("内容不一致"),"wrong conflict");}
+        time+=400;sim.drain();check(sim.debited==2 && sim.delivered==2 && sim.cloudReply(withdraw+"/status",body).getAsJsonObject("withdrawal").get("receipt").equals(receipt),"retry changed a settled order");
     }
     private static void inventoryMerge()throws Exception{
         var sim=new BuildSimEngine("inventory_merge",1,0);var inventory=rider.getInventory();

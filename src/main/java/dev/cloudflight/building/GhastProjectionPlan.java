@@ -40,17 +40,32 @@ public final class GhastProjectionPlan {
         var shape=state.getCollisionShape(world,p);
         return shape.isEmpty()?0:shape.max(net.minecraft.core.Direction.Axis.Y);
     }
-    private Set<BlockPos> pending=Set.of();
-    void requireEcho(Set<BlockPos> positions){pending=positions;}
+    private final Map<Long,Set<BlockPos>> requiredEchoes=new HashMap<>();
+    void requireEcho(BlockPos pos){requiredEchoes.computeIfAbsent(chunkKey(pos.getX()>>4,pos.getZ()>>4),key->new HashSet<>()).add(pos);}
+    Set<BlockPos> requiredEchoes(int chunkX,int chunkZ){return requiredEchoes.getOrDefault(chunkKey(chunkX,chunkZ),Set.of());}
     static long chunkKey(int x,int z){return ((long)x<<32)^(z&0xffffffffL);}
     List<BlockPos> chunkTargets(int x,int z){return sourceChunks.getOrDefault(chunkKey(x,z),List.of());}
+    boolean contains(BlockPos pos){return boxes.stream().anyMatch(box->box.contains(pos));}
     BlockState wantedAt(BlockPos p){
         var row=targets.get(p.getY());var planned=row==null?null:row.get(p);
         if(planned!=null || map!=null)return planned;
-        if(!done||boxes.stream().noneMatch(b->b.contains(p)))return null;
+        if(!done||!contains(p))return null;
         var state=projected.getBlockState(p);return state.isAir()?null:state;
     }
     void markNeeded(BlockPos p,BlockState state){targets.computeIfAbsent(p.getY(),k->new LinkedHashMap<>()).put(p.immutable(),state);}
+    void reconcileReceipts(Map<BlockPos,BlockState> receipts,Set<BlockPos> pendingEvidence){
+        for(var receipt:receipts.entrySet()){
+            var pos=receipt.getKey();var wanted=wantedAt(pos);if(wanted==null)continue;
+            var actual=world.hasChunkAt(pos)?world.getBlockState(pos):null;
+            if(actual!=null && matchesAt(pos,wanted,receipt.getValue()) && matchesAt(pos,wanted,actual)){
+                pendingEvidence.remove(pos);var row=targets.get(pos.getY());
+                if(row!=null && row.remove(pos)!=null && row.isEmpty())targets.remove(pos.getY());
+            }else{
+                markNeeded(pos,wanted);
+                if(actual==receipt.getValue())pendingEvidence.remove(pos);else pendingEvidence.add(pos);
+            }
+        }
+    }
     private final Set<BlockPos> obstructed=new HashSet<>();
     private final GhastTargetWorld targetWorld;
     private final fi.dy.masa.litematica.world.WorldSchematic projected;
@@ -181,7 +196,7 @@ public final class GhastProjectionPlan {
             if (!cells.hasNext()) {
                 if (++boxIndex == boxes.size()) {
                     if (!otherBounds().equals(others)) throw new IllegalStateException("其他投影发生变化，请重新核算");
-                    finish();
+                    finish();requiredEchoes.clear();
                     done = true;
                     break;
                 }
@@ -210,7 +225,7 @@ public final class GhastProjectionPlan {
             tallByLayer.computeIfAbsent(p.getY(),k->new LinkedHashSet<>()).add(p.immutable());
         boolean matched=matchesAt(p,wanted,actual);
         if(matched || wanted.is(actual.getBlock()))highestPlaced=Math.max(highestPlaced,p.getY());
-        if (matched){if(pending.contains(p))addTarget(p);return;}
+        if (matched){if(requiredEchoes(p.getX()>>4,p.getZ()>>4).contains(p))addTarget(p);return;}
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
             var above=p.above(); var cover=world.getBlockState(above);
             if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
