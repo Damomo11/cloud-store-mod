@@ -1,12 +1,17 @@
 package dev.cloudflight.building;
 
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.Vec3;
 import static dev.cloudflight.building.BuildSimEngine.check;
@@ -16,7 +21,29 @@ final class SimRouteRegressionTest {
     static void run(int limit)throws Throwable{
         blockedRetry(limit);
         doubleChests(limit);
+        protectedSite(limit);
         eave(63,false,limit);eave(69,false,limit);eave(63,true,limit);
+    }
+    private static void protectedSite(int limit)throws Throwable{
+        var sim=new BuildSimEngine("protected_site",1,limit);
+        var chestPos=new BlockPos(0,64,0);var barrelPos=chestPos.east();var boxPos=chestPos.east(2);
+        var stale=chestPos.east(3);var rotated=chestPos.east(4);var frameBase=chestPos.east(5);var free=chestPos.east(6);
+        var chest=Blocks.CHEST.defaultBlockState();var box=Blocks.SHULKER_BOX.defaultBlockState();var stone=Blocks.STONE.defaultBlockState();
+        var existing=Map.of(chestPos,chest,barrelPos,Blocks.BARREL.defaultBlockState(),boxPos,box,stale,Blocks.DIRT.defaultBlockState(),rotated,chest,frameBase,Blocks.OAK_PLANKS.defaultBlockState());
+        existing.forEach((pos,state)->{blueprint.put(pos,stone);blocks.put(pos,state);});blueprint.put(free,stone);
+        blueprint.put(rotated,chest.setValue(ChestBlock.FACING,chest.getValue(ChestBlock.FACING).getOpposite()));
+        blueprint.keySet().forEach(pos->blocks.put(pos.below(),stone));
+        var storedChest=new ChestBlockEntity(chestPos,chest);storedChest.setItem(2,new ItemStack(Items.DIAMOND,19));blockEntities.put(chestPos,storedChest);
+        var storedBox=new ShulkerBoxBlockEntity(boxPos,box);storedBox.setItem(7,new ItemStack(Items.EMERALD,53));blockEntities.put(boxPos,storedBox);
+        blockEntities.put(stale,new ChestBlockEntity(stale,chest));
+        frames.add(new ItemFrame(mc.level,frameBase.above(),Direction.UP));
+        sim.execute(existing.keySet());
+        check(sim.mining==0 && sim.miningStarts==0 && sim.miningContinues==0 && sim.serverState(free)==stone,"protected site mined or stopped other construction");
+        existing.forEach((pos,state)->check(sim.serverState(pos)==state && blocks.get(pos)==state,"protected block changed: "+pos));
+        check(blockEntities.get(chestPos)==storedChest && storedChest.getItem(2).is(Items.DIAMOND) && storedChest.getItem(2).getCount()==19
+            && blockEntities.get(boxPos)==storedBox && storedBox.getItem(7).is(Items.EMERALD) && storedBox.getItem(7).getCount()==53,"stored contents changed");
+        check("CELL_DEFER".equals(sim.journal.lastDeferred.get("faultLevel")) && sim.run.cells.deferred.entries().stream().allMatch(entry->
+            entry.reason().contains(entry.pos().equals(frameBase)?"展示框":"容器或方块实体") && entry.reason().contains("人工确认")),"missing property-protection ledger: "+sim.run.cells.deferred.entries());
     }
     private static void blockedRetry(int limit)throws Throwable{
         var sim=new BuildSimEngine("blocked_retry",1,limit);var stone=Blocks.STONE.defaultBlockState();

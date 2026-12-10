@@ -129,5 +129,9 @@ public final class HubCloudApi {
     public static JsonArray array(JsonObject value, String key) {
         return value != null && value.has(key) && value.get(key).isJsonArray() ? value.getAsJsonArray(key) : new JsonArray();
     }
+    public static JsonArray requiredArray(JsonObject value,String key){
+        if(value==null || !value.has(key) || !value.get(key).isJsonArray())throw new IllegalStateException("云仓报价缺少有效的 "+key+" 数组；尚未提交取货");
+        return value.getAsJsonArray(key);
+    }
     static String query(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
 }

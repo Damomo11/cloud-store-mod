@@ -511,7 +511,7 @@ public final class GhastBuilder {
     }
     boolean placeable(BlockPos p,BlockState wanted) {
         return MC.level.hasChunkAt(p) && !plan.obstructed(p) && !cells.deferredPlacement.contains(p)
-            && plan.manualPlacementReason(wanted,MC.level.getBlockState(p))==null && GhastProjectionPlan.canWork(MC.level,p,wanted);
+            && plan.manualPlacementReason(p,wanted,MC.level.getBlockState(p))==null && GhastProjectionPlan.canWork(MC.level,p,wanted);
     }
     public static boolean checkingNativePlacement(BlockPos p){
         var run=instance;

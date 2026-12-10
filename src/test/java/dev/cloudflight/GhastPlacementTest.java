@@ -56,6 +56,10 @@ public final class GhastPlacementTest {
             method.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest",entry.getValue()[0],signature,false);
             method.visitInsn(Opcodes.ARETURN);method.visitMaxs(1,2);method.visitEnd();
         }
+        var blockEntity=writer.visitMethod(Opcodes.ACC_PUBLIC,"getBlockEntity","(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;",null,null);
+        blockEntity.visitCode();blockEntity.visitInsn(Opcodes.ACONST_NULL);blockEntity.visitInsn(Opcodes.ARETURN);blockEntity.visitMaxs(1,2);blockEntity.visitEnd();
+        var entities=writer.visitMethod(Opcodes.ACC_PUBLIC,"getEntitiesOfClass","(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;",null,null);
+        entities.visitCode();entities.visitMethodInsn(Opcodes.INVOKESTATIC,"java/util/Collections","emptyList","()Ljava/util/List;",false);entities.visitInsn(Opcodes.ARETURN);entities.visitMaxs(1,4);entities.visitEnd();
         var loaded=writer.visitMethod(Opcodes.ACC_PUBLIC,"hasChunkAt","(Lnet/minecraft/core/BlockPos;)Z",null,null);
         loaded.visitCode();loaded.visitVarInsn(Opcodes.ALOAD,1);loaded.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","loadedAt","(Lnet/minecraft/core/BlockPos;)Z",false);loaded.visitInsn(Opcodes.IRETURN);loaded.visitMaxs(1,2);loaded.visitEnd();
         var clear=writer.visitMethod(Opcodes.ACC_PUBLIC,"isUnobstructed","(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Z",null,null);

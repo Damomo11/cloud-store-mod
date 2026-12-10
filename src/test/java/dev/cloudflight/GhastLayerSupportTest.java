@@ -26,6 +26,7 @@ public final class GhastLayerSupportTest {
         Map<BlockPos,BlockState> actual=new HashMap<>();
         var world=(LevelReader)Proxy.newProxyInstance(LevelReader.class.getClassLoader(),new Class<?>[]{LevelReader.class},(proxy,method,values)->{
             if(method.getName().equals("getBlockState"))return actual.getOrDefault(values[0],Blocks.AIR.defaultBlockState());
+            if(method.getName().equals("getBlockEntity"))return null;
             throw new UnsupportedOperationException(method.getName());
         });
         var lantern=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);

@@ -243,7 +243,7 @@ final class BuildReconciler {
             if(!MC.level.hasChunkAt(pos) || session.freshIntent(pos))continue;
             var actual=MC.level.getBlockState(pos);
             if(session.plan.matchesAt(pos,wanted,actual))continue;
-            var manual=session.plan.manualPlacementReason(wanted,actual);
+            var manual=session.plan.manualPlacementReason(pos,wanted,actual);
             if(manual!=null)session.deferUnchanged(pos,manual);
             else if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.CONTEXT)
                 session.deferUnchanged(pos,"需方块实体数据、邻接条件或人工设置 · "+GhastBlockInteraction.outstanding(wanted,actual));

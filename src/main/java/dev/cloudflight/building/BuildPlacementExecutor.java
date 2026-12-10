@@ -41,10 +41,17 @@ final class BuildPlacementExecutor {
         if(!GhastBuilder.active() || !run.printer.enabled || !GhastBuilder.permits()){stopMining();return;}
         var player=mc.player;var eye=player.getEyePosition();double reach=player.blockInteractionRange()-.15;
         if(breaking!=null){
-            var hit=GhastMiningGuard.safe(breaking)?GhastPlacement.visibleHit(mc.level,player,eye,breaking,null,reach):null;
-            if(hit!=null){
-                if(run.ticks-miningSince<400){mc.gameMode.continueDestroyBlock(breaking,hit.getDirection());return;}
-                run.deferUnchanged(breaking,"受控挖掘未收到方块更新");
+            var actual=mc.level.hasChunkAt(breaking)?mc.level.getBlockState(breaking):null;
+            var protection=actual==null?null:GhastMiningGuard.protectionAt(mc.level,breaking,actual);
+            if(protection!=null){
+                var wanted=run.cells.current.get(breaking);
+                if(wanted!=null && !run.plan.matchesAt(breaking,wanted,actual))run.deferUnchanged(breaking,protection);
+            }else if(actual!=null && GhastMiningGuard.safe(breaking)){
+                var hit=GhastPlacement.visibleHit(mc.level,player,eye,breaking,null,reach);
+                if(hit!=null){
+                    if(run.ticks-miningSince<400){mc.gameMode.continueDestroyBlock(breaking,hit.getDirection());return;}
+                    run.deferUnchanged(breaking,"受控挖掘未收到方块更新");
+                }
             }
             stopMining();
         }
@@ -58,7 +65,7 @@ final class BuildPlacementExecutor {
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
-            var manual=run.plan.manualPlacementReason(wanted,actual);
+            var manual=run.plan.manualPlacementReason(pos,wanted,actual);
             if(manual!=null){run.deferUnchanged(pos,manual);continue;}
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;

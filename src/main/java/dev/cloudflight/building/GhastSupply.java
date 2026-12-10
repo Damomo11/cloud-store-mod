@@ -246,7 +246,6 @@ public final class GhastSupply {
                     }
                 }
                 if(quotedStock) {
-                    if(!r.has("requests")||!r.get("requests").isJsonArray())throw new GhastRecovery.QueryUnavailable("云仓库存预览缺少请求明细");
                     GhastBuilder.record("stock_quote",Map.of("plan",r));
                     r=GhastStock.snapshot(r,cloud,looseOnly);
                 }
@@ -335,11 +334,8 @@ public final class GhastSupply {
             case "allocate" -> allocate();
             case "quote" -> request("/api/action/withdraw/plan",body(),r -> {
                 GhastBuilder.record("withdraw_quote",Map.of("batch",serial,"order",order,"plan",r));
-                if(looseOnly)GhastStock.snapshot(r,cloud,true);
-                if(emptyBoxTarget>0&&(!HubCloudApi.array(r,"shortages").isEmpty()||!HubCloudApi.array(r,"shortage").isEmpty())){
-                    ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;
-                }
-                if(!HubCloudApi.array(r,"shortages").isEmpty() || !HubCloudApi.array(r,"shortage").isEmpty()){
+                if(!GhastStock.coversOrder(r,cloud,order)){
+                    if(emptyBoxTarget>0){ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;}
                     recheckStock("取货预览时库存已变化，本批计划领取 "+ids(expected));return;
                 }
                 trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;stage="submit";
@@ -385,7 +381,10 @@ public final class GhastSupply {
             switch(state){
                 case "not_started","not_found" -> {
                     if(fullPickupAt>0||receivedCount!=0||!taskIdle(r)||replayCount>0)throw new IllegalStateException("仓库查无原单且实收或任务状态仍需核对");
-                    replayCount++;GhastBuilder.persistIntent();submitOriginal();
+                    request("/api/action/withdraw/plan",body(),quote->{
+                        if(!GhastStock.coversOrder(quote,cloud,order) || fullPickupAt>0 || receivedCount!=0)throw new IllegalStateException("原单报价或实收已变化，保留原单，尚未重新提交取货");
+                        replayCount++;GhastBuilder.persistIntent();submitOriginal();
+                    });
                 }
                 case "queued","running" -> {
                     if(now-Math.max(reviewStarted,started)>300000){statusNeedsReview=true;throw new IllegalStateException("原取货单超过五分钟仍未结清 · "+requestId);}
@@ -650,8 +649,9 @@ public final class GhastSupply {
     }
     private static Item item(String id){return BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id));}
     private static boolean plain(JsonObject row) {
-        if(!HubCloudApi.array(row,"shulkerContents").isEmpty())return false;
         String id=HubCloudApi.text(row,"itemId","minecraft:air"),key=HubCloudApi.text(row,"itemKey","");
+        if(id.endsWith("shulker_box"))return GhastEmptyBoxes.ordinaryDelivery(row);
+        if(!HubCloudApi.array(row,"shulkerContents").isEmpty())return false;
         var type=item(id);
         var view=new HubWarehouse.Item(key,id,"","",0,0,row);
         return ItemStack.isSameItemSameComponents(new ItemStack(type),WarehouseItemInfo.get(view).icon());

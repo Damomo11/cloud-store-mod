@@ -73,12 +73,12 @@ public final class GhastDeferredWork {
         return result;
     }
     public void finishRetry(){
-        for(var e:List.copyOf(entries.values()))if(e.state().equals("retrying"))defer(e.pos(),e.wanted(),"上一层完成后补放仍未确认",true);
+        for(var entry:List.copyOf(entries.values()))if(entry.state().equals("retrying"))defer(entry.pos(),entry.wanted(),entry.reason()+" · 上一层完成后补放仍未确认",true);
         retryHeight=Double.NaN;
     }
     public void unverified(BlockPos p,String wanted,String reason){put(new Entry(p.immutable(),wanted,reason,"unverified"));}
     public void finishTop(){
-        for(var e:List.copyOf(entries.values()))if(!failed(e.pos()))defer(e.pos(),e.wanted(),"已到施工顶层，保留未放置记录",true);
+        for(var entry:List.copyOf(entries.values()))if(!failed(entry.pos()))defer(entry.pos(),entry.wanted(),entry.reason()+" · 已到施工顶层，保留未放置记录",true);
     }
     JsonObject header(){
         var json=new JsonObject();json.addProperty("version",2);json.addProperty("completedThrough",completedThrough);

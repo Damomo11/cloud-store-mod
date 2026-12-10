@@ -213,7 +213,7 @@ final class BuildSupplyCoordinator {
     boolean reviewSupplyTargets(Map<Item,Long> have){
         session.prune();
         for(var entry:List.copyOf(session.cells.current.entrySet()))if(!session.freshIntent(entry.getKey()) && inspectWork(entry,have)==GhastBuilder.Work.BLOCKED){
-            var pos=entry.getKey();var manual=session.plan.manualPlacementReason(entry.getValue(),MC.level.getBlockState(pos));
+            var pos=entry.getKey();var manual=session.plan.manualPlacementReason(pos,entry.getValue(),MC.level.getBlockState(pos));
             if(manual!=null)session.deferUnchanged(pos,manual);else session.deferPlacement(pos,"补料前现场复核：当前不满足放置条件");
         }
         boolean funded=hasLayerMaterial(have);
@@ -295,7 +295,7 @@ final class BuildSupplyCoordinator {
     void accumulate(BlockPos p,BlockState state,Map<Item,Long> loose,Map<Item,Long> result,Map<Item,Long> auxiliary){
         if(GhastPlacement.secondary(state))return;
         var actual=MC.level.getBlockState(p);
-        if(session.plan.manualPlacementReason(state,actual)!=null)return;
+        if(session.plan.manualPlacementReason(p,state,actual)!=null)return;
         var adjustment=GhastBuildTools.adjustmentItem(state,actual);
         if(adjustment==null && GhastBlockInteraction.difference(state,actual)==GhastBlockInteraction.Kind.USE)return;
         var costs=GhastWorkMaterials.remaining(session.plan.placementCosts(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));

@@ -227,19 +227,19 @@ public final class GhastProjectionPlan {
         }
         missing++;
         addTarget(p);
-        if(GhastPlacement.secondary(wanted))return;
+        if(GhastPlacement.secondary(wanted) || manualPlacementReason(p,wanted,actual)!=null)return;
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
             countMaterial(p,material,topUp?1L:material.getCount());
         }
-        if(!known && manualPlacementReason(wanted,actual)==null)unknownCost++;
+        if(!known)unknownCost++;
     }
 
     private void addTarget(BlockPos p) {
         targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
         var wanted=projected.getBlockState(p);var actual=world.getBlockState(p);
-        if(manualPlacementReason(wanted,actual)==null)GhastBuildTools.consumables(wanted,actual,(item,n)->{
+        if(manualPlacementReason(p,wanted,actual)==null)GhastBuildTools.consumables(wanted,actual,(item,n)->{
             buildItems.add(item);
             long included=actual.is(wanted.getBlock())?0:costs.getOrDefault(wanted,List.of()).stream().filter(stack->stack.is(item)).mapToLong(ItemStack::getCount).sum();
             if(n>included)countMaterial(p,new ItemStack(item),n-included);
@@ -321,14 +321,14 @@ public final class GhastProjectionPlan {
     }
     /** Missing-block support rules must not prevent the printer from removing a wrong block. */
     public static boolean requiresRepair(BlockState wanted,BlockState actual) {
-        return !actual.isAir() && !actual.canBeReplaced() && !matches(wanted,actual)
+        return !actual.hasBlockEntity() && !actual.isAir() && !actual.canBeReplaced() && !matches(wanted,actual)
             && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD;
     }
     public static boolean canWork(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
         // Beds and doors create their second half from the primary placement; it cannot consume another item.
         boolean secondary=GhastPlacement.secondary(wanted);
         var actual=world.getBlockState(pos);
-        if(secondary && actual.is(wanted.getBlock()))return false;
+        if(secondary && actual.is(wanted.getBlock()) || repairProtection(world,pos,wanted,actual)!=null)return false;
         return requiresRepair(wanted,actual) || !secondary && hasSupport(world,pos,wanted);
     }
     public int highestPlaced(){return highestPlaced;}
@@ -375,7 +375,11 @@ public final class GhastProjectionPlan {
             return places.test(primary)?List.of(primary):List.of();
         });
     }
-    String manualPlacementReason(BlockState wanted,BlockState actual){
+    private static String repairProtection(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted,BlockState actual){
+        return GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD?GhastMiningGuard.protectionAt(world,pos,actual):null;
+    }
+    String manualPlacementReason(BlockPos pos,BlockState wanted,BlockState actual){
+        var protection=repairProtection(world,pos,wanted,actual);if(protection!=null)return protection;
         return placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
             ?"需组合方块、生成条件或人工放置":null;
     }

@@ -72,12 +72,12 @@ public final class GhastSupplyDeliveryTest {
         var requests=new com.google.gson.JsonArray();var allocated=new com.google.gson.JsonArray();var rows=new com.google.gson.JsonArray();
         for(var e:demand.entrySet()){
             String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(e.getKey()).toString();long need=Math.max(0,e.getValue()-held.getOrDefault(e.getKey(),0L));
-            if(need>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("amount",need);requests.add(row);}
+            if(need>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("amount",need);requests.add(row);}
             long amount=Math.min(need,stock.getOrDefault(e.getKey(),0L));
             if(amount>0){var row=new com.google.gson.JsonObject();row.addProperty("itemId",id);row.addProperty("amount",amount);allocated.add(row);
                 var physical=row.deepCopy();physical.addProperty("itemKey",id+"|"+"a".repeat(40));physical.addProperty("available",amount);physical.addProperty("nbtJson","null");physical.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(physical);}
         }
-        var quote=new com.google.gson.JsonObject();quote.add("allocated",allocated);quote.add("requests",requests);quote.add("allocations",rows);return quote;
+        var quote=new com.google.gson.JsonObject();quote.add("allocated",allocated);quote.add("requests",requests);quote.add("allocations",rows);quote.add("shortages",new com.google.gson.JsonArray());quote.add("shortage",new com.google.gson.JsonArray());return quote;
     }
     static GhastSupply stockCheck(Map<Item,Long> demand,Map<Item,Long> held,Map<Item,Long> stock,boolean preflight,Map<Item,Long> essential)throws Exception{
         GhastInventory.have=held;GhastInventory.boxed=Map.of();GhastInventory.empty=27;GhastInventory.room=Map.of();
@@ -125,7 +125,9 @@ public final class GhastSupplyDeliveryTest {
     }
     static void shulkerMaterials(){
         var cloud=FlightClient.instance().cloud;var quote=new com.google.gson.JsonObject();var allocations=new com.google.gson.JsonArray();
-        var row=new com.google.gson.JsonObject();row.addProperty("itemId","minecraft:red_shulker_box");row.addProperty("itemKey","box");row.addProperty("amount",1);
+        var row=new com.google.gson.JsonObject();row.addProperty("itemId","minecraft:red_shulker_box");row.addProperty("itemKey","minecraft:red_shulker_box|"+"a".repeat(40));row.addProperty("amount",1);
+        row.addProperty("metaJson","{\"components\":null,\"metadata\":null}");row.addProperty("nbtJson","null");
+        var requests=new com.google.gson.JsonArray();requests.add(row.deepCopy());quote.add("requests",requests);quote.add("shortages",new com.google.gson.JsonArray());quote.add("shortage",new com.google.gson.JsonArray());
         allocations.add(row);quote.add("allocations",allocations);
         for(String requested:List.of("", "minecraft:red_shulker_box")){
             if(!requested.isEmpty())row.addProperty("requestItemId",requested);
@@ -161,10 +163,11 @@ public final class GhastSupplyDeliveryTest {
         check(get(race,"fatal").equals("")&&get(race,"error").equals("")&&race.stage().equals("craftStock"),"late task-state response was transformed into a stock quote after a craft receipt changed the stage");
         cloud.deferMe=false;cloud.pendingCraft="";cloud.craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");
         // 26.3 loads item components from datapacks; this offline fixture needs only vanilla stack limits.
-        for(var item:List.of(Items.STONE,Items.LANTERN,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX)){
+        var redBox=net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_shulker_box"));
+        for(var item:List.of(Items.STONE,Items.LANTERN,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX,redBox,Items.BLACKSTONE)){
             var holder=item.builtInRegistryHolder();try{
                 var bound=holder.getClass().getMethod("areComponentsBound");
-                if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX?1:64).build());
+                if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX || item==redBox?1:64).build());
             }catch(NoSuchMethodException olderRuntime){}
         }
         var delayed=start();delayed.message("[XMCBot01 ➥ Fixture] 椰汁橙 取货完成：1种物品，共64个。");delayed.tick();check(delayed.pending()&&!delayed.ready(),"completion message acknowledged items before pickup");
@@ -260,7 +263,7 @@ public final class GhastSupplyDeliveryTest {
         check(GhastStock.request(Map.of(Items.STONE,128L),cloud).getAsJsonArray("items").isEmpty(),"legacy boxed inventory policy changed");
         var quote=new com.google.gson.JsonObject();var allocations=new com.google.gson.JsonArray();quote.add("allocations",allocations);
         var row=new com.google.gson.JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("requestItemId","minecraft:stone");row.addProperty("itemKey","minecraft:stone|"+"d".repeat(40));row.addProperty("amount",74);row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");allocations.add(row);
-        var requests=new com.google.gson.JsonArray();var quoted=new com.google.gson.JsonObject();quoted.addProperty("itemId","minecraft:stone");quoted.addProperty("amount",74);requests.add(quoted);quote.add("requests",requests);
+        var requests=new com.google.gson.JsonArray();var quoted=new com.google.gson.JsonObject();quoted.addProperty("itemId","minecraft:stone");quoted.add("itemKey",row.get("itemKey"));quoted.addProperty("amount",74);requests.add(quoted);quote.add("requests",requests);quote.add("shortage",new com.google.gson.JsonArray());quote.add("shortages",new com.google.gson.JsonArray());
         var boxedQuote=quote.deepCopy();boxedQuote.getAsJsonArray("allocations").get(0).getAsJsonObject().addProperty("itemId","minecraft:shulker_box");
         try{GhastStock.snapshot(boxedQuote,cloud,true);throw new AssertionError("direct stock accepted whole-box delivery");}catch(IllegalStateException expected){check(expected.getMessage().contains("尚未提交取货"),"whole-box refusal lost actionable explanation");}
         cloud.offlineQuote=quote;cloud.directMode=true;cloud.mutations=0;
@@ -331,6 +334,7 @@ public final class GhastSupplyDeliveryTest {
         var restocked=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(Items.STONE,64L),false,Map.of(Items.STONE,64L));restocked.tick();restocked.tick();
         check(restocked.stage().equals("quote"),"restocking could not prepare the same unfinished route again");
         retryQueries();shortageToPickup();
+        GhastQuoteSafetyTest.run(java.nio.file.Path.of(args[0]));
         System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, bounded restock and query recovery, and original-order recovery");
     }
 }

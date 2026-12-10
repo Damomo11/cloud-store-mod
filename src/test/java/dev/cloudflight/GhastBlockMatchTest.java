@@ -30,9 +30,9 @@ public final class GhastBlockMatchTest {
         registryCoverage();
         var single=Blocks.CHEST.defaultBlockState();var left=single.setValue(ChestBlock.TYPE,ChestType.LEFT);
         if(GhastProjectionPlan.matches(left,single)||GhastProjectionPlan.requiresRepair(left,single)
-                || !GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.FACING,single.getValue(ChestBlock.FACING).getOpposite()))
-                || !GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.TYPE,ChestType.RIGHT)))
-            throw new AssertionError("partial double chest was confirmed, mined, or confused with a wrong orientation");
+                || GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.FACING,single.getValue(ChestBlock.FACING).getOpposite()))
+                || GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.TYPE,ChestType.RIGHT)))
+            throw new AssertionError("partial, misoriented or mismatched double chest was confirmed or marked for mining");
         var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
         for(var facing:Direction.Plane.HORIZONTAL)
             if(!GhastPrinter.requiresLook(bed.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING,facing)))

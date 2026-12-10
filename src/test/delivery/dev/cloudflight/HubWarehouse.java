@@ -15,13 +15,25 @@ public final class HubWarehouse {
         crafts++;pendingCraft=item;
     }
     public void endCraftWait(){pendingCraft="";}
-    public Item itemByKey(String key){return null;}
+    public Item cached;
+    public JsonObject offlineRequote;
+    public Item itemByKey(String key){return cached!=null && cached.key().equals(key)?cached:null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
         if(route.equals("/api/me")&&meFailures>0){meFailures--;failure.accept("temporary fixture connection failure");return;}
         if(route.startsWith("/api/inventory?")&&offlineInventory!=null){success.accept(offlineInventory.deepCopy());return;}
+        if(route.equals("/api/action/withdraw/plan") && offlineRequote!=null && body.getAsJsonArray("items").get(0).getAsJsonObject().has("itemKey")){success.accept(offlineRequote.deepCopy());return;}
         if(route.equals("/api/action/withdraw/plan")&&offlineQuote!=null){success.accept(offlineQuote.deepCopy());return;}
-        if(route.equals("/api/action/withdraw/plan")&&offlineInventory!=null){var r=new JsonObject();var shortage=new JsonArray();if(quoteShortage)shortage.add(new JsonObject());r.add("shortages",shortage);success.accept(r);return;}
+        if(route.equals("/api/action/withdraw/plan")&&offlineInventory!=null){
+            var quote=new JsonObject();var shortage=new JsonArray();var requested=new JsonArray();var allocations=new JsonArray();
+            for(var line:body.getAsJsonArray("items"))for(var candidate:offlineInventory.getAsJsonArray("items")){
+                var request=line.getAsJsonObject();var allocation=candidate.getAsJsonObject().deepCopy();
+                if(!allocation.get("itemKey").equals(request.get("itemKey")))continue;
+                allocation.add("amount",request.get("amount"));requested.add(allocation.deepCopy());
+                if(quoteShortage)shortage.add(allocation);else allocations.add(allocation);
+            }
+            quote.add("requests",requested);quote.add("allocations",allocations);quote.add("shortages",shortage);quote.add("shortage",shortage.deepCopy());success.accept(quote);return;
+        }
         if(route.equals("/api/action/withdraw/status")){
             var r=new JsonObject();var original=new JsonObject();original.add("requestId",body.get("requestId"));original.addProperty("status",trackedStatus);
             var receipt=new JsonObject();var rows=new JsonArray();if(delivered>0){var row=new JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("amount",delivered);rows.add(row);}

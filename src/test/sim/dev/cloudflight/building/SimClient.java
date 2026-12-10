@@ -21,11 +21,13 @@ import net.minecraft.world.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.player.*;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LightChunk;
@@ -45,6 +47,8 @@ public final class SimClient {
     public static SchematicPlacementManager manager;
     static SchematicPlacement placement;
     static final Map<BlockPos,BlockState> blocks=new HashMap<>(),blueprint=new LinkedHashMap<>();
+    static final Map<BlockPos,BlockEntity> blockEntities=new HashMap<>();
+    static final List<ItemFrame> frames=new ArrayList<>();
     static final Set<Long> unloaded=new HashSet<>();
     static List<Box> bounds;
     static long time;
@@ -87,6 +91,7 @@ public final class SimClient {
         public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}
         public static RegistryAccess registryAccess(){return registries;}
         public static BlockState getBlockState(BlockPos pos){return readingServer?BuildSimEngine.active.serverState(pos):blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static BlockEntity getBlockEntity(BlockPos pos){return blockEntities.get(pos);}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static BlockGetter getChunkForCollisions(int x,int z){return hasChunk(x,z)?mc.level:null;}
         public static boolean hasChunk(int x,int z){return !unloaded.contains(GhastProjectionPlan.chunkKey(x,z));}
@@ -98,8 +103,9 @@ public final class SimClient {
         public static WorldBorder getWorldBorder(){return border;}
         public static List<VoxelShape> getEntityCollisions(Entity entity,AABB area){return List.of();}
         public static List<Entity> getEntities(Entity entity,AABB area,Predicate<?> filter){return List.of();}
-        public static List<HappyGhast> getEntitiesOfClass(Class<?> type,AABB area,Predicate<HappyGhast> filter){
-            return type.isInstance(ghast)&&area.intersects(ghast.getBoundingBox())&&filter.test(ghast)?List.of(ghast):List.of();
+        public static <T extends Entity> List<T> getEntitiesOfClass(Class<T> type,AABB area,Predicate<? super T> filter){
+            if(type==ItemFrame.class)return frames.stream().filter(frame->area.intersects(frame.getBoundingBox())).map(type::cast).filter(filter).toList();
+            return type.isInstance(ghast)&&area.intersects(ghast.getBoundingBox())&&filter.test(type.cast(ghast))?List.of(type.cast(ghast)):List.of();
         }
     }
     public static final class Source {
@@ -176,10 +182,11 @@ public final class SimClient {
             });return InteractionResult.SUCCESS;
         }
         public static boolean startDestroyBlock(BlockPos pos,Direction side){
+            BuildSimEngine.active.miningStarts++;
             if(!GhastMiningGuard.safe(pos))throw new AssertionError("unprotected mining");
             var sim=BuildSimEngine.active;sim.send(()->{if(sim.canInteract(pos)){sim.mining++;sim.echo(pos,Blocks.AIR.defaultBlockState());}});return true;
         }
-        public static boolean continueDestroyBlock(BlockPos pos,Direction side){return true;}
+        public static boolean continueDestroyBlock(BlockPos pos,Direction side){BuildSimEngine.active.miningContinues++;return true;}
         public static void stopDestroyBlock(){}
         public static void handleContainerInput(int menu,int slot,int button,net.minecraft.world.inventory.ContainerInput input,Player player){
             var window=player.inventoryMenu;var inv=player.getInventory();
@@ -232,6 +239,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        blockEntities.clear();frames.clear();
         for(var level:List.of(mc.level,projection))level.getRandom().setSeed(0L);
         readingServer=false;serverInput=Input.EMPTY;serverYaw=serverPitch=sentYaw=sentPitch=0;
         var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));

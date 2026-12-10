@@ -23,6 +23,7 @@ public final class BuildSimEngine {
     final String scenario;
     final Random random;
     final int limit,seed;
+    int miningStarts,miningContinues;
     final Map<BlockPos,BlockState> server=new HashMap<>();
     final Set<BlockPos> inFlight=new HashSet<>();
     final List<String> orders=new ArrayList<>();
@@ -91,10 +92,11 @@ public final class BuildSimEngine {
                 var requested=new JsonArray();var rows=new JsonArray();
                 for(var value:body.getAsJsonArray("items")){
                     var item=value.getAsJsonObject();String id=item.has("item")?item.get("item").getAsString():item.get("itemKey").getAsString().split("\\|")[0];
-                    var row=new JsonObject();row.addProperty("itemId",id);row.add("amount",item.get("amount"));requested.add(row.deepCopy());
+                    var row=new JsonObject();row.addProperty("itemId",id);row.add("amount",item.get("amount"));if(item.has("itemKey"))row.add("itemKey",item.get("itemKey"));requested.add(row.deepCopy());
                     row.addProperty("requestItemId",id);row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
                 }
                 reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
+                reply.add("shortages",new JsonArray());reply.add("shortage",new JsonArray());
             }
             case "/api/action/withdraw" -> {
                 check(GhastBuilder.pendingOrder(),"submit without original intent");String order=GhastBuilder.pendingSupply().get("requestId").getAsString();

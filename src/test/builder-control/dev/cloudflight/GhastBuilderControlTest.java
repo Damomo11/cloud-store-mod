@@ -258,7 +258,9 @@ public final class GhastBuilderControlTest {
         blocks.put(p,bedFoot.setValue(BedBlock.FACING,Direction.WEST));stock(Items.STONE);
         var repairBed=run(Map.of(p,bedFoot,head,bedHead),false,State.CHOOSE);
         ((Map<?,?>)get(repairBed,"workMaterials")).remove(p);
-        check((boolean)call(repairBed,"hasLayerMaterial",GhastInventory.have),"wrong bed foot required an extra bed before removal");
+        boolean repairable=!blocks.get(p).hasBlockEntity();
+        check(GhastProjectionPlan.canWork(client.level,p,bedFoot)==repairable && (boolean)call(repairBed,"hasLayerMaterial",GhastInventory.have)==repairable,
+            "wrong bed foot must remain manual when it is a block entity, and need no spare bed for ordinary repair otherwise");
         acknowledged(repairBed,p);blocks.put(head,bedHead);call(repairBed,"prune");
         check(current(repairBed).size()==1&&current(repairBed).containsKey(head),"predicted bed head bypassed server confirmation");
         echoes(repairBed).put(head,bedHead);call(repairBed,"prune");
