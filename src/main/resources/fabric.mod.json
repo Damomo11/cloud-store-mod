@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "flight_console",
-  "version": "0.10.85",
+  "version": "0.10.86",
   "name": "TSL Hub",
   "authors": [
     "Muyu"

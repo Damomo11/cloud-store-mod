@@ -22,6 +22,7 @@ public final class GhastFlight {
     public void coast(){}
     public void route(List<Vec3> values){points=List.copyOf(values);}
     public Vec3 goal(){return points.isEmpty()?null:points.getFirst();}
+    public boolean move(HappyGhast mount){return arrived;}
     Vec3 activeWaypoint(){return goal();}
     public boolean glide(HappyGhast mount,double speed){return glide(mount,speed,false);}
     public boolean glide(HappyGhast mount,double speed,boolean stop){speedLimit=speed;stopAtGoal=stop;return arrived;}

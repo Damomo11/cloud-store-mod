@@ -15,6 +15,7 @@ public final class GhastFlightTest {
         return new Vec3(localX*Math.cos(angle)-localZ*Math.sin(angle),0,localZ*Math.cos(angle)+localX*Math.sin(angle)).scale(.0310907);
     }
     public static void main(String[] args)throws Exception {
+        dev.cloudflight.building.GhastDescentTest.run();
         var mount=new AABB(-.7,0,-.7,.7,1.4,.7);
         var driver=new AABB(.218,.8,-.009,.818,2.6,.591);
         var headSpace=GhastFlight.riderSpace(driver,mount);
@@ -197,17 +198,20 @@ public final class GhastFlightTest {
             longest=Math.max(longest,arrival);widestTransfer=Math.max(widestTransfer,widest);
         }
         System.out.println("Passed captured74m native transfers with actual cruise policy: maxTicks="+longest+", maxCrossTrack="+widestTransfer+", delayed input1-3ticks");
-        var stalled=GhastFlight.class.getDeclaredMethod("stalled",Vec3.class);stalled.setAccessible(true);
+        var stalled=GhastFlight.class.getDeclaredMethod("stalled",double.class);stalled.setAccessible(true);
         var oscillating=new GhastFlight();boolean detected=false;
         for(int tick=0;tick<122;tick++){
             var pos=new Vec3(-78966.6285+Math.sin(tick)*.01,238.918683,-37775.9293+Math.cos(tick)*.01);
-            detected|=(boolean)stalled.invoke(oscillating,pos);
+            detected|=(boolean)stalled.invoke(oscillating,pos.distanceTo(new Vec3(-78966.6285,238,-37775.9293)));
         }
         check(detected,"captured Y237 oscillation bypassed recovery until the60-second waypoint timeout");
         var traveling=new GhastFlight();
-        for(int tick=0;tick<1000;tick++)check(!(boolean)stalled.invoke(traveling,new Vec3(tick*.005,238.8,0)),"slow continuous travel was mistaken for a stalled waypoint");
+        for(int tick=0;tick<1000;tick++)check(!(boolean)stalled.invoke(traveling,6-tick*.005),"slow continuous travel was mistaken for a stalled waypoint");
         var waypoint=GhastFlight.class.getDeclaredMethod("waypoint",Vec3.class);waypoint.setAccessible(true);waypoint.invoke(oscillating,Vec3.ZERO);
-        check(!(boolean)stalled.invoke(oscillating,Vec3.ZERO),"new waypoint inherited the previous stagnation counter");
+        check(!(boolean)stalled.invoke(oscillating,1.),"new waypoint inherited the previous stagnation counter");
+        var rocking=new GhastFlight();detected=false;
+        for(int tick=0;tick<125;tick++)detected|=(boolean)stalled.invoke(rocking,Math.hypot(.475,.35*Math.sin(tick*.07)));
+        check(detected,"wide lateral rocking reset the timer despite no progress toward the Y148 working height");
         System.out.println("Passed swept waypoint, coasting, fixed-camera WASD and measured-inertia continuous cornering checks");
     }
 }

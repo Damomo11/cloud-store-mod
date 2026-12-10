@@ -4,7 +4,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.BlockPos;
 import java.util.EnumMap;
 import java.util.Map;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.*;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -50,6 +54,53 @@ public final class GhastPlacement {
         var side=support(wanted);if(side==null)return null;
         var neighbor=pos.relative(side);var actual=world.getBlockState(neighbor);
         return !actual.canBeReplaced() && !actual.getShape(world,neighbor).isEmpty()?side:null;
+    }
+    /** Trace to the actual outline. The centre of a closed bottom trapdoor is empty air. */
+    public static BlockHitResult visibleHit(BlockGetter world,LocalPlayer player,Vec3 eye,BlockPos pos,Direction face,double reach){
+        for(var local:world.getBlockState(pos).getShape(world,pos).toAabbs()){
+            var box=local.move(pos);var center=box.getCenter();
+            if(face==null){
+                var hit=trace(world,player,eye,center,pos,null,reach);
+                if(hit!=null)return hit;
+                continue;
+            }
+            var normal=new Vec3(face.getStepX(),face.getStepY(),face.getStepZ());
+            var surface=center.add(normal.multiply(box.getXsize(),box.getYsize(),box.getZsize()).scale(.5));
+            if(eye.subtract(surface).dot(normal)<=0)continue;
+            // The mouth of a recess can expose only the edge of a neighbour's face.
+            var inside=surface.subtract(normal.scale(.001));
+            for(double offset:new double[]{0,-.42,.42}){
+                var aim=inside.add(face.getAxis()==Direction.Axis.Z?box.getXsize()*offset:0,0,
+                    face.getAxis()==Direction.Axis.X?box.getZsize()*offset:0);
+                var hit=trace(world,player,eye,aim,pos,face,reach);
+                if(hit!=null)return hit;
+                if(face.getAxis().isVertical())break;
+            }
+        }
+        return null;
+    }
+    private static BlockHitResult trace(BlockGetter world,LocalPlayer player,Vec3 eye,Vec3 aim,BlockPos pos,Direction face,double reach){
+        var hit=world.clip(new ClipContext(eye,aim,ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,player));
+        return hit.getType()==HitResult.Type.BLOCK && hit.getBlockPos().equals(pos) && (face==null || hit.getDirection()==face)
+            && hit.getLocation().distanceToSqr(eye)<=reach*reach?hit:null;
+    }
+    /** A click on a real side wall can hang a lantern if vanilla resolves it to the wanted state. */
+    public static BlockHitResult lanternSideHit(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,double reach){
+        var world=player.level();
+        if(!(wanted.getBlock() instanceof LanternBlock lantern) || !wanted.getValue(BlockStateProperties.HANGING)
+                || !world.hasChunkAt(pos) || !world.getBlockState(pos).canBeReplaced() || !wanted.canSurvive(world,pos))return null;
+        var stack=lantern.asItem().getDefaultInstance();
+        for(var side:Direction.Plane.HORIZONTAL){
+            var neighbor=pos.relative(side);
+            if(!world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
+            var hit=visibleHit(world,player,eye,neighbor,side.getOpposite(),reach);
+            if(hit==null)continue;
+            var ctx=new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit);
+            if(!ctx.getClickedPos().equals(pos) || !ctx.canPlace())continue;
+            var placed=lantern.getStateForPlacement(ctx);
+            if(placed!=null && placed.getValue(BlockStateProperties.HANGING))return hit;
+        }
+        return null;
     }
     public static boolean faceOnly(BlockState state){
         return support(state)!=null && (!(state.getBlock() instanceof FaceAttachedHorizontalDirectionalBlock)

@@ -25,7 +25,18 @@ public final class GhastDeferredWork {
     public void completed(int layer){completedThrough=Math.max(completedThrough,layer);}
     public double retryHeight(){return retryHeight;}
     public void retryHeight(double height){retryHeight=height;}
-    public boolean excluded(BlockPos pos){return entries.containsKey(pos);}
+    boolean recorded(BlockPos pos){return entries.containsKey(pos);}
+    public boolean excluded(BlockPos pos){var e=entries.get(pos);return e!=null && !e.state().equals("route_pending");}
+    void keepOnLayer(BlockPos pos,String wanted){put(new Entry(pos.immutable(),wanted,"起点通道受阻，保留原层施工目标","route_pending"));}
+    int resumeRouteLayer(Predicate<Entry> missing){
+        int first=entries.values().stream().filter(e->e.state().equals("route_pending") && missing.test(e))
+            .mapToInt(e->e.pos().getY()).min().orElse(Integer.MAX_VALUE);
+        if(first<=completedThrough){
+            completedThrough=first-1;retryHeight=Double.NaN;
+            for(var e:entries())if(e.state().equals("retrying"))put(new Entry(e.pos(),e.wanted(),e.reason(),"waiting"));
+        }
+        return first;
+    }
     public boolean failed(BlockPos pos){var e=entries.get(pos);return e!=null&&(e.state().equals("failed")||e.state().equals("unverified"));}
     public boolean retrying(){return entries.values().stream().anyMatch(e->e.state().equals("retrying"));}
     public List<Entry> entries(){return List.copyOf(entries.values());}
@@ -95,7 +106,7 @@ public final class GhastDeferredWork {
     }
     void restore(JsonObject row){var pos=new BlockPos(row.get("x").getAsInt(),row.get("y").getAsInt(),row.get("z").getAsInt());
             String state=row.get("state").getAsString(),wanted=row.get("wanted").getAsString(),reason=row.get("reason").getAsString();
-            if(!Set.of("waiting","retrying","failed","unverified").contains(state)||wanted.length()>4096||reason.length()>2048||entries.containsKey(pos))throw new IllegalArgumentException("遗留位置记录无效");
+            if(!Set.of("waiting","retrying","failed","unverified","route_pending").contains(state)||wanted.length()>4096||reason.length()>2048||entries.containsKey(pos))throw new IllegalArgumentException("遗留位置记录无效");
             entries.put(pos,new Entry(pos,wanted,reason,state));
     }
 }

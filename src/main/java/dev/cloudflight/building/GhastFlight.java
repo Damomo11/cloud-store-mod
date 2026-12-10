@@ -11,6 +11,7 @@ import net.minecraft.world.phys.*;
 /** Ordinary riding input with predictive stopping. No position or velocity packets are fabricated. */
 public final class GhastFlight {
     private static final double ARRIVAL_RADIUS=.2;
+    private static final double STEP=.7, BODY_MARGIN=.06, RIDER_MARGIN=.04;
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age, landingCoast;
     private Vec3 goal;
@@ -18,7 +19,7 @@ public final class GhastFlight {
     private Vec3 routeStart,passStart;
     private final Deque<Vec3> routeSteps=new ArrayDeque<>();
     private Vec3 last;
-    private Vec3 progressAnchor;
+    private double bestRemaining=Double.POSITIVE_INFINITY;
     private int still;
     private double clearanceY=Double.NaN;
     private Input lastCommand;
@@ -45,7 +46,7 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=passStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=progressAnchor=null;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=passStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=null;bestRemaining=Double.POSITIVE_INFINITY;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void followPass(Vec3 from,Vec3 to){continueTo(to);passStart=from;}
@@ -92,12 +93,31 @@ public final class GhastFlight {
     }
     /** Leave a tight but physically clear start, then regain normal route clearance at the entry cell. */
     boolean clearEntry(HappyGhast mount,Vec3 to){
-        return sweep(mount,mount.position(),to,0)&&sweep(mount,to,to,.25);
+        var from=mount.position();var delta=to.subtract(from);
+        var probe=from.add(delta.normalize().scale(Math.min(STEP,delta.length())));
+        if(!sweep(mount,from,to,0) || !sweep(mount,probe,probe,BODY_MARGIN,RIDER_MARGIN) || !sweep(mount,to,to,.25))return false;
+        if(!fixedCamera || delta.horizontalDistance()<=.1)return true;
+        // A rider can command eight headings. At a wall the ideal line can clear while the actual first keys steer into it.
+        var steer=routeSteering(from,from,to,mount.getDeltaMovement());
+        var keys=steeringInput(steer,mount.getYRot(),false,false,false);
+        var heading=ridingHeading(keys,mount.getYRot()).normalize();
+        if(heading.lengthSqr()==0)heading=mount.getDeltaMovement().multiply(1,0,1).normalize();
+        var step=from.add(heading.scale(Math.min(STEP,delta.horizontalDistance())));
+        return sweep(mount,from,step,0) && sweep(mount,step,step,BODY_MARGIN,RIDER_MARGIN);
+    }
+    private static Vec3 ridingHeading(Input keys,float yaw){
+        int forward=(keys.forward()?1:0)-(keys.backward()?1:0);
+        double x=((keys.left()?1:0)-(keys.right()?1:0))*(forward==0?1:Math.sqrt(.5));
+        double z=forward<0?-.5:forward,angle=Math.toRadians(yaw);
+        return new Vec3(x*Math.cos(angle)-z*Math.sin(angle),0,z*Math.cos(angle)+x*Math.sin(angle));
     }
     private boolean sweep(HappyGhast mount,Vec3 from,Vec3 to,double margin){
+        return sweep(mount,from,to,margin,margin);
+    }
+    private boolean sweep(HappyGhast mount,Vec3 from,Vec3 to,double bodyMargin,double riderMargin){
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
-        var body=mount.getBoundingBox().move(shift).inflate(margin,0,margin);
-        var rider=riderSpace(mount).move(shift).inflate(margin,0,margin);
+        var body=mount.getBoundingBox().move(shift).inflate(bodyMargin,0,bodyMargin);
+        var rider=riderSpace(mount).move(shift).inflate(riderMargin,0,riderMargin);
         int steps=Math.max(1,(int)Math.ceil(Math.max(Math.abs(delta.x),Math.abs(delta.z)) / 1.5));
         var step=delta.scale(1.0/steps);
         for(int i=0;i<steps;i++){
@@ -177,9 +197,8 @@ public final class GhastFlight {
         var aim=direction.scale(Math.min(wide && !through?4:2,length-along)).subtract(across.scale(4));
         return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
     }
-    private boolean stalled(Vec3 pos){
-        // Small oscillations are not travel progress, even when each individual tick is moving.
-        if(progressAnchor==null || pos.distanceToSqr(progressAnchor)>=.04){progressAnchor=pos;still=0;}
+    private boolean stalled(double remaining){
+        if(remaining<=bestRemaining-ARRIVAL_RADIUS){bestRemaining=remaining;still=0;}
         return ++still>120;
     }
     private boolean move(HappyGhast mount,boolean passGoal,double speedLimit) {
@@ -217,7 +236,9 @@ public final class GhastFlight {
         }
         activeWaypoint=destination;
         Vec3 delta=destination.subtract(pos);
-        boolean stalled=stalled(pos);
+        double remaining=Double.isNaN(clearanceY)?delta.length():Math.abs(pos.y-clearanceY)
+            +Math.hypot(goal.x-pos.x,goal.z-pos.z)+Math.abs(clearanceY-goal.y);
+        boolean stalled=stalled(remaining);
         last=pos;
         if(!through && settled(goal.subtract(pos),velocity)) {
             coast();
@@ -232,14 +253,22 @@ public final class GhastFlight {
         float yaw=(float)Math.toDegrees(Math.atan2(-steer.x,steer.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(steer.y,Math.max(.005,steer.horizontalDistance())));
         Vec3 direction=steer.normalize();
-        var step=direction.scale(Math.min(.7,delta.length()));
+        var step=direction.scale(Math.min(STEP,delta.length()));
         // Braking must not probe past the requested landing plane into its supporting floor.
         step=new Vec3(step.x,Math.clamp(step.y,Math.min(0,delta.y),Math.max(0,delta.y)),step.z);
-        AABB next=mount.getBoundingBox().move(step).inflate(.06,0,.06);
+        AABB next=mount.getBoundingBox().move(step).inflate(BODY_MARGIN,0,BODY_MARGIN);
         if(!mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(next.minX,next.minY,next.minZ),net.minecraft.core.BlockPos.containing(next.maxX,next.maxY,next.maxZ)))
             {release();return false;}
-        var rider=riderSpace(mount);var riderNext=rider.move(step).inflate(.04,0,.04);
+        var rider=riderSpace(mount);var riderNext=rider.move(step).inflate(RIDER_MARGIN,0,RIDER_MARGIN);
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
+            if(routeStart!=null && velocity.lengthSqr()>1e-6){
+                // The steering vector can point back at a wall while braking away from it.
+                var coastEnd=pos.add(velocity.scale(1/(1-.91)));
+                if((steer.dot(velocity)<0 || coastEnd.distanceToSqr(goal)<pos.distanceToSqr(goal))
+                        && sweep(mount,pos,coastEnd,BODY_MARGIN,RIDER_MARGIN)){
+                    coast();return false;
+                }
+            }
             release();
             // Clear a blocked horizontal passage by moving above the nearby roof, then re-approach.
             if(routeStart==null && Math.abs(delta.x)+Math.abs(delta.z)>.8 && age<1000) {
@@ -249,6 +278,7 @@ public final class GhastFlight {
                         && mc.level.noCollision(mount,mount.getBoundingBox().expandTowards(0,.8,0))
                         && mc.level.noCollision(mc.player,rider.expandTowards(0,.8,0))){
                     passStart=null;clearanceY=Math.max(pos.y+1,Double.isNaN(clearanceY)?pos.y+1:clearanceY+.5);
+                    bestRemaining=Double.POSITIVE_INFINITY;
                     activeWaypoint=new Vec3(pos.x,clearanceY,pos.z);
                     GhastBuilder.record("flight_detour",Map.of("goal",goal.toString(),"clearanceY",clearanceY,"position",pos.toString()));
                     return false;
@@ -263,7 +293,9 @@ public final class GhastFlight {
             throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂前方通道被方块遮挡");
         }
         if(fixedCamera) {
-            fixedInput(mount,steer,delta,speedLimit<=0||velocity.horizontalDistance()>speedLimit,!through && delta.lengthSqr()<.25);
+            var control=fixedInput(steer,delta,velocity,mount.getYRot(),mc.player.getXRot(),speedLimit<=0||velocity.horizontalDistance()>speedLimit,!through);
+            mc.player.setXRot(control.pitch());
+            command(control.keys(),false);
             return false;
         }
         if(steer.horizontalDistance()>.05)mc.player.setYRot(BuildCamera.approachYaw(mc.player.getYRot(),yaw,.05f));
@@ -275,15 +307,26 @@ public final class GhastFlight {
         return false;
     }
     public static boolean descentReady(Vec3 delta,Vec3 velocity) {
-        return delta.horizontalDistance()<.3 && velocity.horizontalDistance()<.08;
+        return delta.horizontalDistance()<.3 && velocity.horizontalDistance()<.08
+            && delta.subtract(velocity.scale(10)).horizontalDistance()<ARRIVAL_RADIUS;
     }
-    private void fixedInput(HappyGhast mount,Vec3 steer,Vec3 delta,boolean slow,boolean landing) {
-        double vertical=delta.y-mount.getDeltaMovement().y*10;
-        boolean down=vertical<-.15 && descentReady(delta,mount.getDeltaMovement()),jump=vertical>.15;
-        float pitch=BuildCamera.approachPitch(mc.player.getXRot(),down?89:0,.05f);
-        mc.player.setXRot(pitch);
-        if(down && pitch<70 || !down && Math.abs(pitch)>20){coast();return;}
-        command(landingInput(steeringInput(steer,mount.getYRot(),jump,down,slow),landing),false);
+    record RidingInput(float pitch,Input keys){}
+    RidingInput fixedInput(Vec3 steer,Vec3 delta,Vec3 velocity,float yaw,float pitch,boolean slow,boolean stopping) {
+        double vertical=delta.y-velocity.y*10;
+        // Near a stop two small axis errors can still lie outside the spherical arrival tolerance.
+        double verticalTolerance=stopping && Math.abs(velocity.y)<.003 && delta.horizontalDistance()<ARRIVAL_RADIUS
+            && !settled(delta,velocity)?.12:.15;
+        boolean aimDown=delta.y<-verticalTolerance && descentReady(delta,velocity);
+        boolean down=aimDown && vertical<-verticalTolerance,jump=vertical>verticalTolerance;
+        pitch=BuildCamera.approachPitch(pitch,aimDown?90:0,.05f);
+        if(aimDown && pitch<85 || !aimDown && Math.abs(pitch)>20)return new RidingInput(pitch,Input.EMPTY);
+        // Once the mount will coast inside the column, looking down and moving forward is the vertical control.
+        // A simultaneous strafe can throw it out of the column before the descent reaches riding physics.
+        boolean nearColumn=stopping && delta.horizontalDistance()<.5 && delta.y<-verticalTolerance;
+        if(nearColumn && !aimDown)steer=steering(delta.multiply(1,0,1),velocity.multiply(1,0,1),false);
+        var keys=steeringInput(aimDown?Vec3.ZERO:steer,yaw,jump,down,slow);
+        boolean parking=stopping && delta.lengthSqr()<.25 || nearColumn && (!aimDown || delta.y>=-1.5);
+        return new RidingInput(pitch,landingInput(keys,parking));
     }
     /** Let a short correction reach riding physics before issuing another near a full-stop waypoint. */
     private Input landingInput(Input requested,boolean landing) {

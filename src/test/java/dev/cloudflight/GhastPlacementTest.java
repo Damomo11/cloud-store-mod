@@ -28,6 +28,11 @@ public final class GhastPlacementTest {
     private static final Map<BlockPos,BlockState> cells=new HashMap<>();
     private static boolean chunksLoaded=true;
     public static boolean loadedAt(BlockPos pos){return chunksLoaded;}
+    private static BlockHitResult clickedSurface;
+    public static net.minecraft.world.InteractionResult surfaceClick(LocalPlayer player,InteractionHand hand,BlockHitResult hit){
+        check(hand==InteractionHand.MAIN_HAND && player.getMainHandItem().isEmpty(),"surface interaction used a held building item");
+        clickedSurface=hit;return net.minecraft.world.InteractionResult.SUCCESS;
+    }
     private static final BlockPos target=new BlockPos(-78903,222,-37798);
     public static BlockState stateAt(BlockPos pos){return cells.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
     public static FluidState fluidAt(BlockPos pos){return stateAt(pos).getFluidState();}
@@ -76,11 +81,12 @@ public final class GhastPlacementTest {
         var type=guide==null?DefaultGuide.class:Class.forName("me.aleksilassila.litematica.printer.guide.guides."+guide).asSubclass(Guide.class);
         return type.getConstructor(SchematicBlockContext.class).newInstance(ctx).buildAction(BlockMatchResult.MISSING).action();
     }
-    private static void nativePreview(ClientLevel world,LocalPlayer player)throws Exception{
+    private static void preparePlayer(ClientLevel world,LocalPlayer player)throws Exception{
         var mc=(net.minecraft.client.Minecraft)memory().allocateInstance(net.minecraft.client.Minecraft.class);
         field(mc,net.minecraft.client.Minecraft.class,"gameDirectory",new java.io.File(System.getProperty("user.dir")));
         field(null,net.minecraft.client.Minecraft.class,"instance",mc);mc.level=world;mc.player=player;
-        var equipment=new net.minecraft.world.entity.EntityEquipment();
+        var createEquipment=net.minecraft.world.entity.player.Player.class.getDeclaredMethod("createEquipment");createEquipment.setAccessible(true);
+        var equipment=(net.minecraft.world.entity.EntityEquipment)createEquipment.invoke(player);
         field(player,net.minecraft.world.entity.LivingEntity.class,"equipment",equipment);
         field(player,net.minecraft.world.entity.player.Player.class,"inventory",new net.minecraft.world.entity.player.Inventory(player,equipment));
         field(player,net.minecraft.world.entity.Entity.class,"position",Vec3.atCenterOf(target).add(0,2,0));
@@ -88,9 +94,13 @@ public final class GhastPlacementTest {
         field(player,net.minecraft.world.entity.LivingEntity.class,"attributes",new net.minecraft.world.entity.ai.attributes.AttributeMap(net.minecraft.world.entity.player.Player.createAttributes().build()));
         player.input=new net.minecraft.client.player.ClientInput();
         player.setYRot(73);player.setXRot(13);
-        var logItem=Blocks.OAK_LOG.asItem().builtInRegistryHolder();
-        if(!logItem.areComponentsBound())logItem.bindComponents(net.minecraft.core.component.DataComponentMap.builder()
-            .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());
+        for(var block:BuiltInRegistries.BLOCK)if(block==Blocks.OAK_LOG || block instanceof LanternBlock){
+            var holder=block.asItem().builtInRegistryHolder();
+            if(!holder.areComponentsBound())holder.bindComponents(net.minecraft.core.component.DataComponentMap.builder()
+                .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());
+        }
+    }
+    private static void nativePreview(ClientLevel world,LocalPlayer player)throws Exception{
         var wanted=Blocks.OAK_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS,Direction.Axis.X);
         cells.clear();cells.put(target.below(),Blocks.STONE.defaultBlockState());cells.put(target.east(),Blocks.STONE.defaultBlockState());
         var good=GhastNativePlacement.select(player,target,wanted,new Action().setSides(Direction.DOWN,Direction.EAST));
@@ -115,6 +125,65 @@ public final class GhastPlacementTest {
             var action=Guides.INSTANCE.buildAction(ctx);
             check(block==Blocks.REPEATER?action.isPresent() && action.get() instanceof me.aleksilassila.litematica.printer.printer.action.ClickAction:action.isEmpty(),"transformed print guide scheduled an inappropriate interaction for "+block);
         }
+    }
+    private static void cathedralSurfaces(ClientLevel world,LocalPlayer player,boolean transformed)throws Exception{
+        player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.3);
+        var center=Vec3.atCenterOf(target);var eye=center.add(-4,3,.3);
+        var trap=Blocks.BIRCH_TRAPDOOR.defaultBlockState().setValue(TrapDoorBlock.HALF,Half.BOTTOM);
+        cells.clear();cells.put(target,trap);
+        var hit=GhastPlacement.visibleHit(world,player,eye,target,null,6.15);
+        check(hit!=null && hit.getLocation().y<target.getY()+.2,"thin closed trapdoor had no real surface for a toggle");
+        var mc=net.minecraft.client.Minecraft.getInstance();
+        var fake=new ClassWriter(0);String mode="net/minecraft/client/multiplayer/MultiPlayerGameMode";
+        fake.visit(Opcodes.V21,Opcodes.ACC_PUBLIC,"dev/cloudflight/SurfaceClickMode",null,mode,null);
+        String desc="(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/phys/BlockHitResult;)Lnet/minecraft/world/InteractionResult;";
+        var click=fake.visitMethod(Opcodes.ACC_PUBLIC,"useItemOn",desc,null,null);click.visitCode();
+        for(int arg=1;arg<=3;arg++)click.visitVarInsn(Opcodes.ALOAD,arg);
+        click.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","surfaceClick",desc,false);
+        click.visitInsn(Opcodes.ARETURN);click.visitMaxs(3,4);click.visitEnd();fake.visitEnd();
+        mc.gameMode=(net.minecraft.client.multiplayer.MultiPlayerGameMode)memory().allocateInstance(MethodHandles.lookup().defineClass(fake.toByteArray()));
+        var use=GhastBuilder.class.getDeclaredMethod("useEmptyHand",net.minecraft.client.Minecraft.class,BlockHitResult.class);use.setAccessible(true);
+        var inventory=player.getInventory();
+        for(int slot=0;slot<9;slot++)inventory.setItem(slot,slot==5?ItemStack.EMPTY:Blocks.OAK_LOG.asItem().getDefaultInstance());
+        inventory.setSelectedSlot(3);clickedSurface=null;
+        check((boolean)use.invoke(null,mc,hit) && clickedSurface==hit && inventory.getSelectedSlot()==5,"idle printer did not use the available empty slot on the visible trapdoor");
+        inventory.setItem(5,Blocks.OAK_LOG.asItem().getDefaultInstance());clickedSurface=null;
+        check(!(boolean)use.invoke(null,mc,hit) && clickedSurface==null,"full hotbar sent an incorrect hand interaction");
+        check(world.clip(new net.minecraft.world.level.ClipContext(eye,center,net.minecraft.world.level.ClipContext.Block.OUTLINE,
+            net.minecraft.world.level.ClipContext.Fluid.NONE,player)).getType()==HitResult.Type.MISS,"fixture did not reproduce the missed centre ray");
+        check(GhastPlacement.visibleHit(world,player,eye,target,null,1)==null,"toggle ignored player reach");
+        cells.put(target.above(),Blocks.STONE.defaultBlockState());cells.put(target.west(),Blocks.STONE.defaultBlockState());
+        check(GhastPlacement.visibleHit(world,player,eye,target,null,6.15)==null,"toggle clicked through the enclosing stone");
+        var lamp=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+        for(var facing:Direction.Plane.HORIZONTAL){
+            cells.clear();cells.put(target.above(),Blocks.STONE_BRICK_STAIRS.defaultBlockState().setValue(StairBlock.FACING,facing));
+            cells.put(target.relative(facing),Blocks.SPRUCE_LOG.defaultBlockState());
+            cells.put(target.relative(facing.getClockWise()),Blocks.STONE_BRICKS.defaultBlockState());
+            cells.put(target.relative(facing.getCounterClockWise()),Blocks.STONE_BRICKS.defaultBlockState());
+            var lateral=facing.getClockWise();
+            hit=null;
+            for(int offset=-6;offset<=6 && hit==null;offset++){
+                eye=center.add(-facing.getStepX()*3.5+lateral.getStepX()*offset*.5,4.32,
+                    -facing.getStepZ()*3.5+lateral.getStepZ()*offset*.5);
+                field(player,net.minecraft.world.entity.Entity.class,"position",eye.subtract(0,player.getEyeHeight(),0));
+                hit=GhastPlacement.lanternSideHit(player,eye,target,lamp,6.15);
+            }
+            check(hit!=null,"no visible vanilla hanging-lantern click at recorded work height, recess="+facing);
+            var ctx=new BlockPlaceContext(player,InteractionHand.MAIN_HAND,Blocks.LANTERN.asItem().getDefaultInstance(),hit);
+            check(ctx.getClickedPos().equals(target)&&Blocks.LANTERN.getStateForPlacement(ctx)==lamp,"side click placed a standing lantern or selected a neighbour");
+            if(transformed){
+                var action=action(world,lamp);var face=hit.getDirection();var side=face.getOpposite();
+                check(action.getValidSide(world,target)==side,"installed printer used a different lantern support from the planner");
+                var packetPoint=Vec3.atCenterOf(hit.getBlockPos()).add(face.getStepX()*.5,0,face.getStepZ()*.5)
+                    .add(action.getSides().get(side).yRot((face.toYRot()+90f)%360f).scale(.5));
+                check(packetPoint.distanceToSqr(hit.getLocation())<1e-8,"EMT support click lost the visible spot on the face");
+            }
+            cells.put(target.relative(facing.getOpposite()),Blocks.STONE_BRICKS.defaultBlockState());
+            check(GhastPlacement.lanternSideHit(player,eye,target,lamp,6.15)==null,"sealed lantern recess was treated as visible");
+            cells.remove(target.above());check(GhastPlacement.lanternSideHit(player,eye,target,lamp,6.15)==null,"lantern ignored absent upper support");
+        }
+        cells.clear();
+        System.out.println("CATHEDRAL_SURFACES_OK thin trapdoor and four ceiling recess orientations, transformed="+transformed);
     }
     private static int doors(ClientLevel world,LocalPlayer player,boolean transformed)throws Exception{
         var hingeMethod=DoorBlock.class.getDeclaredMethod("getHinge",BlockPlaceContext.class);hingeMethod.setAccessible(true);
@@ -171,10 +240,10 @@ public final class GhastPlacementTest {
     }
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
-        // This fixture contains only air/stone, neither has unstable-support tags.
-        // Fabric defers binding built-in tags until resources load, which this headless fixture does not do.
+        // These fixture blocks have no unstable-support tags. Headless Fabric has not loaded the tag data.
         var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
-        for(var block:List.of(Blocks.AIR,Blocks.STONE))bind.invoke(block.builtInRegistryHolder(),Set.of());
+        for(var block:List.of(Blocks.AIR,Blocks.STONE,Blocks.STONE_BRICKS,Blocks.STONE_BRICK_STAIRS,Blocks.SPRUCE_LOG,Blocks.BIRCH_TRAPDOOR))
+            bind.invoke(block.builtInRegistryHolder(),Set.of());
         boolean transformed=Arrays.asList(args).contains("printer");
         var world=world();var player=(LocalPlayer)memory().allocateInstance(LocalPlayer.class);
         Object run=null,previous=null;boolean wasRunning=false;java.lang.reflect.Field instance=null,running=null;
@@ -186,6 +255,7 @@ public final class GhastPlacementTest {
         }
         int cases=0;var priorClient=net.minecraft.client.Minecraft.getInstance();
         try{
+            preparePlayer(world,player);
             if(transformed)nativePreview(world,player);
             System.out.println("VANILLA_DOOR_HINGES_OK "+doors(world,player,transformed));
             for(var block:BuiltInRegistries.BLOCK){
@@ -236,6 +306,7 @@ public final class GhastPlacementTest {
                 var state=ordinary.defaultBlockState();check(!GhastPlacement.faceOnly(state),"directional block lost its normal rotation: "+state);
                 check(GhastPlacement.stationary(state,Blocks.AIR.defaultBlockState(),true),"directional native fallback lost its stop: "+state);
             }
+            cathedralSurfaces(world,player,transformed);
             if(transformed){
                 var air=me.aleksilassila.litematica.printer.config.Configs.Print.PLACE_IN_AIR;
                 boolean previousAir=air.getBooleanValue();
@@ -252,7 +323,7 @@ public final class GhastPlacementTest {
                 cells.clear();cells.put(target.relative(GhastPlacement.support(button)),Blocks.STONE.defaultBlockState());
                 check(action(world,button).getPlayerLook()!=null,"manual upstream printer behavior was changed outside auto-building");
             }
-        }finally{if(transformed){running.setBoolean(null,wasRunning);instance.set(null,previous);field(null,net.minecraft.client.Minecraft.class,"instance",priorClient);}}
+        }finally{if(transformed){running.setBoolean(null,wasRunning);instance.set(null,previous);}field(null,net.minecraft.client.Minecraft.class,"instance",priorClient);}
         System.out.println("Passed "+cases+" real vanilla attachment placements"+(transformed?" with transformed EMT guides":"")+": all installed variants/facings, crowded supports, arbitrary yaw, floor/ceiling alignment and repair guards");
     }
 }

@@ -114,6 +114,8 @@ public final class GhastBuilderControlTest {
     public static void main(String[] args)throws Exception{
         boot();var p=new BlockPos(0,240,0);var stone=Blocks.STONE.defaultBlockState();
         blockedOrigins();
+        cathedralDeparture();
+        restoreCathedralLayer();
         realtimeRoute();
         mixedBatchShortage();
         routeBatches();
@@ -455,6 +457,50 @@ public final class GhastBuilderControlTest {
         check((int)get(resume,"layer")==103&&ledger(resume).entries().isEmpty()&&current(resume).containsKey(future),"failed to advance after the final lantern");
         blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
         System.out.println("LANTERN_RESUME_OK cached=8 carried=2 resumed=6 confirmed=6 nextLayer=103");
+    }
+    static void cathedralDeparture()throws Exception{
+        var origin=new Vec3(-79020.89085264779,150.2320576047552,-37764.55000001192);
+        var rejected=new Vec3(-79023,150.3,-37764.5);
+        var cells=new LinkedHashMap<BlockPos,BlockState>();var stone=Blocks.STONE.defaultBlockState();
+        for(int i=0;i<58;i++)cells.put(new BlockPos(-79024-i%8,149,-37771-i/8),stone);
+        blocks.clear();stock(Items.STONE);move(origin);var r=run(cells,false,State.CRUISE);
+        set(r,"finishingLayer",true);set(r,"workY",150.3);var p=cells.keySet().iterator().next();
+        set(r,"retryTarget",p);var higher=p.above();targets(r).put(150,new LinkedHashMap<>(Map.of(higher,stone)));
+        check((boolean)call(r,"retryDeparture",p,rejected)&&state(r)==State.FLY && p.equals(get(r,"repairTarget"))
+            && current(r).size()==58 && !ledger(r).excluded(p),"first-step collision consumed a distant block or switched floors");
+        check((boolean)call(r,"rejectedExit",origin,rejected) && !(boolean)call(r,"rejectedExit",origin,origin.add(-1,0,1)),
+            "planner reused the bad exit or rejected the other direction");
+        check(!(boolean)call(r,"retryDeparture",p,rejected) && current(r).size()==58 && (int)get(r,"layer")==149,
+            "a second identical failure swept through the batch");
+        set(r,"retryTarget",p);check((boolean)call(r,"liftDeparture",p),"clear short lift unavailable at a blocked exit");
+        var f=(GhastFlight)get(r,"flight");f.arrived=true;move(origin.add(0,.75,0));
+        call(r,"prepareRepairRoute");check(!(boolean)get(r,"liftingDeparture") && p.equals(get(r,"repairTarget")),"short lift lost the original target");
+        int tries=0;while(p.equals(get(r,"repairTarget"))&&tries++<105)call(r,"prepareRepairRoute");
+        check(state(r)==State.CRUISE && p.equals(get(r,"retryTarget")) && current(r).size()==58,"alternate route failed to reach the original target");
+        acknowledged(r,p);call(r,"prune");
+        check(current(r).size()==57&&(int)get(r,"layer")==149&&ledger(r).entries().stream().noneMatch(e->e.pos().equals(p)),"arrival or a single echo consumed the remainder");
+        for(var left:List.copyOf(current(r).keySet()))acknowledged(r,left);
+        call(r,"transition","choose","server confirmed remainder");call(r,"choose");
+        check((int)get(r,"layer")==150 && current(r).containsKey(higher),"upper layer failed to open after actual confirmations");
+        move(new Vec3(0,241.8,0));blocks.clear();
+        System.out.println("Y149_DEPARTURE_OK retained=58 firstConfirmation=1 sameLayerRemaining=57");
+    }
+    static void restoreCathedralLayer()throws Exception{
+        var stone=Blocks.STONE.defaultBlockState();var old=new BlockPos(-79024,149,-37771);
+        var dependent=old.east();var done=old.west();var other=old.below();var upper=old.above();
+        var r=run(new LinkedHashMap<>(Map.of(old,stone,dependent,stone,other,stone,upper,stone)),false,State.CHOOSE);
+        var book=ledger(r);book.completed(149);call(book,"keepOnLayer",old,stone.toString());call(book,"keepOnLayer",dependent,stone.toString());
+        call(book,"keepOnLayer",done,stone.toString());book.defer(other,stone.toString(),"乐魂前方通道被方块遮挡",true);
+        book=GhastDeferredWork.read(book.snapshot());set(r,"deferred",book);
+        set(r,"resumeLayer",150);set(get(r,"plan"),"highestPlaced",150);
+        set(r,"reconciling",true);call(r,"selectScannedWork");
+        check(book.completedThrough()==149&&!book.failed(old),"an unsettled order rewound the live supply operation or lost pending recovery");
+        set(r,"reconciling",false);call(r,"selectScannedWork");call(r,"choose");
+        check((int)get(r,"layer")==149&&current(r).keySet().equals(Set.of(old,dependent))&&book.failed(other)
+            && book.entries().stream().noneMatch(e->e.pos().equals(done)),"old exit failures, already confirmed or unrelated cells were restored incorrectly");
+        acknowledged(r,old);acknowledged(r,dependent);call(r,"transition","choose","confirmed recovered work");call(r,"choose");
+        check((int)get(r,"layer")==150 && current(r).containsKey(upper),"repaired legacy layer did not rejoin current construction");
+        blocks.clear();System.out.println("Y149_RESTORE_OK preserved original order and legacy ledger, resumed active work before Y150");
     }
     static void realtimeRoute()throws Exception{
         blocks.clear();stock(Items.STONE);move(new Vec3(-6,241.3,.5));
