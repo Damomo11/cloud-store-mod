@@ -21,6 +21,7 @@ import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -93,6 +94,8 @@ public final class GhastBuilder {
     private Map<BlockPos,BlockState> current=Map.of();
     // The whole layer remains in targets until server confirmation. Only the funded batch is executable.
     private final Map<BlockPos,BlockState> nextBatch=new LinkedHashMap<>();
+    // null hands the projection back to Litematica. An empty managed projection hides every target between batches.
+    private static final Map<BlockPos,BlockState> WAITING_FOR_BATCH=Map.of();
     private volatile Map<BlockPos,BlockState> visibleBatch;
     private long confirmed,totalTargets=-1;
     private final BuildUsageClock usageClock=new BuildUsageClock();
@@ -317,7 +320,7 @@ public final class GhastBuilder {
             run.printer=new GhastPrinter();
             run.continuous=run.printer.continuous();run.flight.fixedCamera(run.continuous);
             GhastPacketTrace.install();
-            running=true;
+            run.activate();
             if(run.reconciling){
                 if(run.supplyPosition==null)throw new IllegalStateException("原单缺少收货锚点，需要在原乐魂核对");
                 run.layer=run.supplyLayer;run.checkSupplyPosition();run.back("supply",false);
@@ -343,7 +346,7 @@ public final class GhastBuilder {
         resumeLayer=layer;if(workHeightKnown)resumeHeight=workY;
         repairTarget=null;repairSearch=null;
         printer=new GhastPrinter();continuous=printer.continuous();flight.fixedCamera(continuous);continuousFailures=0;placeAttempts.clear();deferredPlacement.clear();
-        printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();running=true;
+        printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();activate();
         String next=supply!=null && supply.pending()?"supply":"scan";
         if(next.equals("supply")){reconciling=true;supply.resumeOriginal();back("supply");}
         else {supply=null;printAfterSupply=false;supplyPosition=null;rescan();transition("scan","恢复前重新核算全局材料与现场");}
@@ -535,12 +538,21 @@ public final class GhastBuilder {
     private BlockState targetAt(BlockPos p) {
         return current.get(p);
     }
+    private static Map<BlockPos,BlockState> projectionBatch(){
+        if(!running)return null;
+        var run=instance;return run==null?null:run.visibleBatch;
+    }
     public static boolean visibleInProjection(BlockPos p){
-        if(!running)return true;
-        var run=instance;var batch=run==null?null:run.visibleBatch;
+        var batch=projectionBatch();
         return batch==null || batch.containsKey(p);
     }
+    /** Null delegates to the printer's original schematic. Air means this batch has no target here. */
+    public static BlockState plannedPrinterTarget(BlockPos p){
+        var batch=projectionBatch();return batch==null?null:batch.getOrDefault(p,Blocks.AIR.defaultBlockState());
+    }
+    private boolean hasSelectedBatch(){return visibleBatch!=null && visibleBatch!=WAITING_FOR_BATCH;}
     private boolean onPass(BlockPos p){
+        if(visibleBatch==WAITING_FOR_BATCH)return false;
         var work=workRoute;int leg=activeLeg;
         if(visibleBatch==null || work==null || leg<0 || !work.sweeping)return true;
         if(liveTarget!=null)return liveTarget.equals(p);
@@ -583,7 +595,7 @@ public final class GhastBuilder {
         var wanted=current.get(p);if(wanted==null)return;
         if(mapArt()){if(p.equals(airProbe)){airProbeRejected=true;airProbe=null;}plan.map.retain(p);current.remove(p);recordLocal("map_target_retained",Map.of("position",p.toShortString(),"reason",reason));return;}
         deferred.defer(p,wanted.toString(),reason,retryingLayer);current.remove(p);
-        if(visibleBatch!=null)printer.refreshProjection(p);
+        if(hasSelectedBatch())printer.refreshProjection(p);
         if(deferredPlacement.add(p.immutable()))recordLocal("placement_deferred",Map.of("position",p.toShortString(),"layer",layer,"reason",reason,"final",retryingLayer));
     }
     private void advanceLayer(int next) {
@@ -598,14 +610,19 @@ public final class GhastBuilder {
         resetBatchRoute(false);
         layerSupplyCycles=0;
     }
-    private void clearBatchView(){
-        if(visibleBatch!=null){visibleBatch=null;printer.refreshProjection();}
+    private void activate(){
+        visibleBatch=mapArt()?null:WAITING_FOR_BATCH;
+        running=true;
+        if(visibleBatch!=null)printer.refreshProjection();
+    }
+    private void showBatch(Map<BlockPos,BlockState> selected){
+        if(visibleBatch!=selected){visibleBatch=selected;printer.refreshProjection();}
     }
     private void closePrinter(){
-        try{clearBatchView();}finally{printer.close();}
+        try{showBatch(null);}finally{printer.close();}
     }
     private void resetBatchRoute(boolean continueSweep){
-        clearBatchView();
+        if(visibleBatch!=null)showBatch(WAITING_FOR_BATCH);
         blockedStarts.clear();
         if(continueSweep){
             route=workRoute.route().stops();stop=Math.max(0,stop-1);
@@ -747,7 +764,7 @@ public final class GhastBuilder {
                 record("confirmed_block_changed",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString(),"activeLayer",run.layer));
             }
         }
-        if(!matches && state.isAir() && run.visibleBatch!=null && run.machine.prints(run.continuous,run.supply!=null)
+        if(!matches && state.isAir() && run.hasSelectedBatch() && run.machine.prints(run.continuous,run.supply!=null)
                 && run.current.containsKey(p) && run.replacements.contains(p)){
             run.intentTick.remove(p);
             if(!run.repairFunded(p,expected))run.queueReplacement(p);
@@ -765,7 +782,7 @@ public final class GhastBuilder {
         return true;
     }
     private void reopenCell(BlockPos p,BlockState wanted){
-        if(visibleBatch!=null && !current.containsKey(p)){
+        if(hasSelectedBatch() && !current.containsKey(p)){
             // Keep this load's stock reserved. A spontaneous repair may use only a genuine spare
             // and only if the existing flight still covers it.
             if(nextBatch.containsKey(p))return;
@@ -773,7 +790,7 @@ public final class GhastBuilder {
             if(!along || !repairFunded(p,wanted)){nextBatch.put(p.immutable(),wanted);return;}
         }
         current.put(p.immutable(),wanted);missed.add(p.immutable());
-        if(visibleBatch!=null)printer.refreshProjection(p);
+        if(hasSelectedBatch())printer.refreshProjection(p);
     }
     private void queueReplacement(BlockPos p){
         var wanted=current.remove(p);if(wanted==null)return;
@@ -1143,7 +1160,7 @@ public final class GhastBuilder {
     private Map<Item,Long> windowDemand(){
         var have=GhastInventory.counts(false);
         if(!mapArt()){
-            if(visibleBatch==null)return selectBatch(have,false);
+            if(!hasSelectedBatch())return selectBatch(have,false);
             currentWindow=remainingDemand(have);
             return currentWindow;
         }
@@ -1175,7 +1192,7 @@ public final class GhastBuilder {
         var cells=new ArrayList<BlockPos>(current.size());
         for(var leg:work.batches)for(var p:leg)if(current.containsKey(p))cells.add(p);
         var repairs=new HashSet<BlockPos>();
-        if(!received && visibleBatch==null)for(var p:replacements){
+        if(!received && !hasSelectedBatch())for(var p:replacements){
             if(current.containsKey(p) && MC.level.hasChunkAt(p) && MC.level.getBlockState(p).isAir())repairs.add(p);
         }
         // Reserve known mined cells on the next load, then fill it with the next ordinary
@@ -1203,9 +1220,9 @@ public final class GhastBuilder {
             var p=cells.get(i);
             if(i>=first && i<batch.end())selected.put(p,current.get(p));else nextBatch.put(p,current.get(p));
         }
-        if(visibleBatch==null || selected.size()!=current.size()){
-            printer.pause();
-            current=selected;visibleBatch=selected;printer.refreshProjection();
+        if(!hasSelectedBatch() || selected.size()!=current.size()){
+            printer.layer(layer);
+            current=selected;showBatch(selected);
         }
         if((first>0 || !repairs.isEmpty()) && selected.size()<cells.size()){
             // A hole or a reserved repair can put this set outside the ordinary prefix.
@@ -1248,7 +1265,7 @@ public final class GhastBuilder {
                     refillTarget=null;supplyWindow=Map.of();printAfterSupply=false;
                     transition("choose","剩余位置当前不可施工，先核对放置条件而非重复补货");return;
                 }
-                if(visibleBatch!=null){
+                if(hasSelectedBatch()){
                     var have=GhastInventory.counts(false);
                     supplyWindow=selectBatch(have,false);
                     if(supplyWindow.entrySet().stream().allMatch(e->have.getOrDefault(e.getKey(),0L)>=e.getValue())){
@@ -1261,8 +1278,8 @@ public final class GhastBuilder {
                 var wanted=current.get(refillTarget);
                 if(wanted==null || inspectWork(Map.entry(refillTarget,wanted),GhastInventory.counts(false))!=Work.NEEDS_MATERIAL){
                     refillTarget=null;
-                    if(visibleBatch==null){supplyWindow=currentWindow=Map.of();transition("arm","当前方块已完成或背包已有材料，回到原工位");return;}
-                }else if(visibleBatch==null)supplyWindow=targetSupply(refillTarget,wanted);
+                    if(!hasSelectedBatch()){supplyWindow=currentWindow=Map.of();transition("arm","当前方块已完成或背包已有材料，回到原工位");return;}
+                }else if(!hasSelectedBatch())supplyWindow=targetSupply(refillTarget,wanted);
             }
             if(supplyWindow.isEmpty())supplyWindow=windowDemand();
             if(supplyWindow.isEmpty()){
@@ -1290,7 +1307,7 @@ public final class GhastBuilder {
         if(!reconciling && withdrawals==0 && hasPlaceableTarget() && !hasLayerMaterial(have) && !hasReplacementWork())
             throw new IllegalStateException("核料结果与当前可施工目标不一致，已停止空补货循环；请重新核对材料与背包空位");
         long missing=supplyWindow.entrySet().stream().mapToLong(e->Math.max(0,e.getValue()-have.getOrDefault(e.getKey(),0L))).sum();
-        if(!reconciling && !mapArt() && visibleBatch!=null && !current.isEmpty()){
+        if(!reconciling && !mapArt() && hasSelectedBatch() && !current.isEmpty()){
             int before=current.size();
             selectBatch(have,true);
             if(current.size()<before){
@@ -1388,7 +1405,7 @@ public final class GhastBuilder {
             var state=current.get(p);
             if(state==null || freshIntent(p) || eye.distanceToSqr(Vec3.atCenterOf(p))>=reach*reach ||
                     inspectWork(Map.entry(p,state),loose)!=Work.NEEDS_MATERIAL)continue;
-            if(visibleBatch!=null && replacements.contains(p)){
+            if(hasSelectedBatch() && replacements.contains(p)){
                 queueReplacement(p);
                 if(current.isEmpty()){printer.pause();flight.coast();transition("choose","返工缺料已并入下一批，核对同层路线");return true;}
                 continue;
@@ -1436,7 +1453,7 @@ public final class GhastBuilder {
             }
         }
         if(!completed.isEmpty()) {
-            if(visibleBatch!=null){
+            if(hasSelectedBatch()){
                 var chunks=new HashSet<Long>();
                 for(var p:completed)if(chunks.add(GhastProjectionPlan.chunkKey(p.getX()>>4,p.getZ()>>4)))printer.refreshProjection(p);
             }
@@ -1789,7 +1806,7 @@ public final class GhastBuilder {
                     printer.pause();flight.coast();transition("confirm","当前目标已放置，等待服务端确认");return;
                 }
                 if(!hasWorkMaterial(Map.entry(retryTarget,wanted),GhastInventory.counts(false))){
-                    if(visibleBatch!=null && replacements.contains(retryTarget)){
+                    if(hasSelectedBatch() && replacements.contains(retryTarget)){
                         queueReplacement(retryTarget);retryTarget=null;printer.pause();flight.coast();
                         transition("choose","待补位置并入下一批，继续核对当前工位");return;
                     }

@@ -483,6 +483,7 @@ public final class GhastBuilderControlTest {
             check(current(changed).keySet().equals(Set.of(last)) && queued.keySet().equals(Set.of(replacement)),
                 "duplicate break echoes lost a cell or interrupted the active batch");
             check(!GhastBuilder.visibleInProjection(replacement) && !GhastBuilder.contains(replacement)
+                && GhastBuilder.plannedPrinterTarget(replacement).isAir() && GhastBuilder.plannedPrinterTarget(last).equals(stone)
                 && GhastBuilder.visibleInProjection(last),"renderer or printer exposed an unfunded cell");
             var window=(Map<Item,Long>)call(changed,"windowDemand");
             check(!window.containsKey(Items.SANDSTONE_SLAB),"a replacement used this load's stock");
@@ -496,6 +497,14 @@ public final class GhastBuilderControlTest {
             call(changed,"transition","supply","on original anchor");set(changed,"supplyPosition",mount.position());set(changed,"supplyLayer",240);
             stock(Items.STONE,Items.SANDSTONE_SLAB);call(changed,"supply");
             check(state(changed)==State.ARM && get(changed,"supply")==null,"late pickup submitted a duplicate order");
+            field(GhastBuilder.class,"instance").set(null,changed);field(GhastBuilder.class,"running").set(null,true);
+            check(GhastBuilder.plannedPrinterTarget(replacement).equals(slab) && GhastBuilder.visibleInProjection(replacement)
+                && GhastBuilder.plannedPrinterTarget(last).isAir(),"printer and mesh did not switch to the replacement order");
+            call(changed,"resetBatchRoute",false);
+            check(!GhastBuilder.visibleInProjection(last) && !GhastBuilder.visibleInProjection(replacement)
+                && !GhastBuilder.contains(replacement) && GhastBuilder.plannedPrinterTarget(replacement).isAir(),"route reset exposed the complete schematic");
+            call(changed,"windowDemand");
+            check(GhastBuilder.plannedPrinterTarget(replacement).equals(slab),"the next plan did not re-enable the owed position");
         }finally{
             field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,wasRunning);
             blocks.clear();stock(Items.STONE);move(new Vec3(0,241.8,0));
@@ -511,6 +520,7 @@ public final class GhastBuilderControlTest {
             var tail=new BlockPos(70,240,0);cells.put(tail,slab);
             var run=run(cells,false,State.CHOOSE);set(run,"routeRound",0);set(run,"layerMaterialsChecked",false);call(run,"choose");
             check(state(run)==State.BACK && get(run,"supplyWindow").equals(Map.of(Items.STONE,64L)),"first order included a later colour or exceeded real receipt space");
+            check(((GhastPrinter)get(run,"printer")).displayedLayer==240,"pickup kept the previous render layer until takeoff");
             check(current(run).size()==64 && current(run).keySet().stream().allMatch(p->p.getX()<64),"print mask diverged from the first order");
             GhastInventory.have=Map.of(Items.STONE,60L,Items.SANDSTONE_SLAB,1L);
             call(run,"selectBatch",GhastInventory.have,true);
