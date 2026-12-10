@@ -265,6 +265,7 @@ final class BuildReconciler {
         }
         var loose=GhastInventory.counts(false);
         if(!session.stock.layerMaterialsChecked){
+            if(session.stock.inventory.mergeOneStack())return;
             var window=session.stock.windowDemand();session.stock.layerMaterialsChecked=true;
             if(session.stock.currentWindow.entrySet().stream().anyMatch(e->loose.getOrDefault(e.getKey(),0L)<e.getValue())){
                 session.stock.routeRefill=false;session.stock.supply=null;session.stock.back("supply");session.supplyWindow=window;return;

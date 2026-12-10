@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.Map;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.StandingAndWallBlockItem;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.*;
@@ -43,12 +44,22 @@ public final class GhastPlacement {
             case CEILING->Direction.UP;
             case WALL->state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
         };
-        if(block instanceof LadderBlock || block instanceof WallTorchBlock || block instanceof WallSignBlock
+        if(block instanceof LadderBlock || block instanceof WallTorchBlock || block instanceof RedstoneWallTorchBlock
+                || block instanceof BaseCoralWallFanBlock || block instanceof WallSignBlock
                 || block instanceof WallBannerBlock || block instanceof WallSkullBlock || block instanceof TripWireHookBlock)
             return state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite();
         if(block instanceof AmethystClusterBlock)return state.getValue(BlockStateProperties.FACING).getOpposite();
         if(block instanceof LanternBlock)return state.getValue(BlockStateProperties.HANGING)?Direction.UP:Direction.DOWN;
         return null;
+    }
+    static boolean nativeItem(BlockState state){
+        return state.getBlock().asItem() instanceof StandingAndWallBlockItem || state.hasProperty(BlockStateProperties.ROTATION_16);
+    }
+    static boolean nativeSide(BlockState state,Direction side){
+        var required=support(state);if(required!=null)return required==side;
+        if(state.getBlock() instanceof WallHangingSignBlock)return side.getAxis()==state.getValue(WallHangingSignBlock.FACING).getClockWise().getAxis();
+        if(state.getBlock() instanceof CeilingHangingSignBlock)return side==Direction.UP;
+        return !(state.getBlock().asItem() instanceof StandingAndWallBlockItem item) || !state.is(item.getBlock()) || side==Direction.DOWN;
     }
     public static Direction supportAt(BlockGetter world,BlockPos pos,BlockState wanted){
         var side=support(wanted);if(side==null)return null;

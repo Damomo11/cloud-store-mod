@@ -304,8 +304,7 @@ public final class FlightClient implements ClientModInitializer {
         if (Minecraft.getInstance().player != null) MinecraftCompat.overlay(Minecraft.getInstance(),Component.literal(value));
     }
     public static String message(Throwable error) {
-        while (error instanceof java.lang.reflect.InvocationTargetException && error.getCause() != null) error = error.getCause();
-        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        return FailureMessage.describe(error);
     }
     public static String phaseLabel(String phase) {
         return switch (phase) {

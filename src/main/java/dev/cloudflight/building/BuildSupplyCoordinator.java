@@ -10,6 +10,7 @@ import java.util.function.ToIntFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 
 final class BuildSupplyCoordinator {
@@ -41,21 +42,7 @@ final class BuildSupplyCoordinator {
     boolean layerMaterialsChecked;
     GhastWorkMaterials.Requirement workAt(BlockPos pos) {
         var actual=MC.level.getBlockState(pos);var work=session.cells.workMaterials.get(pos);
-        if(work!=null && work.current(actual))return work;
-        var wanted=session.cells.current.get(pos);
-        if(session.checkingWorkItems || wanted==null || !actual.is(wanted.getBlock()) || session.plan.projectedWorld()==null
-                || GhastBlockInteraction.difference(wanted,actual)!=GhastBlockInteraction.Kind.USE
-                || GhastBuildTools.adjustmentItem(wanted,actual)!=null)return null;
-        // Ask the selected EMT guide for its tool or ingredient before assuming that another block is needed.
-        session.checkingWorkItems=true;
-        try{
-            var ctx=new me.aleksilassila.litematica.printer.printer.SchematicBlockContext(MC,MC.level,session.plan.projectedWorld(),pos);
-            if(ctx.requiredState!=wanted)return null;
-            var action=me.aleksilassila.litematica.printer.guide.Guides.INSTANCE.buildAction(ctx);
-            if(action.isEmpty())return null;
-            var inputs=GhastWorkMaterials.observe(actual,action.get().getRequiredItems(wanted.getBlock()));
-            session.cells.workMaterials.put(pos.immutable(),inputs);return inputs;
-        }finally{session.checkingWorkItems=false;}
+        return work!=null && work.current(actual)?work:null;
     }
     boolean toolHeld(Item item) {
         for(int slot=0;slot<36;slot++){
@@ -102,7 +89,9 @@ final class BuildSupplyCoordinator {
         queueShortage(p);
     }
     void queueShortage(BlockPos p){
-        var wanted=session.cells.current.get(p);if(!session.cells.queueShortage(p))return;
+        var wanted=session.cells.current.get(p);
+        var outcome=session.cells.queueShortage(p);if(outcome==BuildCellLedger.Shortage.ABSENT)return;
+        if(outcome==BuildCellLedger.Shortage.EXHAUSTED){session.deferUnchanged(p,"单格补料已重试 "+BuildCellLedger.MAX_SHORTAGE_RETRIES+" 次仍未确认");return;}
         session.printer.refreshProjection(p);
         session.recordLocal(session.cells.replacements.contains(p)?"replacement_next_batch":"shortage_next_batch",Map.of("layer",session.layer,"position",p.toShortString(),"wanted",wanted.toString()));
     }
@@ -175,6 +164,16 @@ final class BuildSupplyCoordinator {
             first++;
             batch=LayerSupplyRoute.prefix(uses,first,have,slots,mergeRoom,size,reusable);
         }
+        if(first==cellsInOrder.size()){
+            for(int index=0;index<uses.size();index++){
+                var pos=cellsInOrder.get(index);var state=session.cells.current.get(pos);var block=state.getBlock().asItem();
+                if(!MC.level.getBlockState(pos).canBeReplaced() || !(block instanceof BlockItem)
+                        || !state.hasProperty(BlockStateProperties.WATERLOGGED) || !state.getValue(BlockStateProperties.WATERLOGGED)
+                        || !uses.get(index).equals(Map.of(block,1L,Items.WATER_BUCKET,1L)))continue;
+                var primary=LayerSupplyRoute.prefix(List.of(Map.of(block,1L)),0,have,slots,mergeRoom,size,reusable);
+                if(primary.end()==1){first=index;batch=new LayerSupplyRoute.Prefix<>(index+1,primary.demand());break;}
+            }
+        }
         if(first==cellsInOrder.size() || batch.end()==first){
             var missing=uses.isEmpty()?Map.of():GhastSupply.ids(uses.get(0));
             throw new GhastBuilder.NoSupplySpace("背包无法完成路线首个位置 "+(cellsInOrder.isEmpty()?"":cellsInOrder.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
@@ -224,6 +223,7 @@ final class BuildSupplyCoordinator {
     }
     void supplyAtAnchor()throws Exception {
         if(supply==null){
+            if(!session.reconciling && inventory.mergeOneStack())return;
             if(!session.reconciling && !session.mapArt()){
                 session.prune();
                 if(session.cells.current.isEmpty() || awaitingConfirmation()){
@@ -293,15 +293,16 @@ final class BuildSupplyCoordinator {
     void accumulate(BlockPos p,BlockState state,Map<Item,Long> loose,Map<Item,Long> result,Map<Item,Long> auxiliary){
         if(GhastPlacement.secondary(state))return;
         var actual=MC.level.getBlockState(p);
-        var costs=GhastWorkMaterials.remaining(MaterialCache.getInstance().getItems(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));
         var adjustment=GhastBuildTools.adjustmentItem(state,actual);
+        if(adjustment==null && GhastBlockInteraction.difference(state,actual)==GhastBlockInteraction.Kind.USE)return;
+        var costs=GhastWorkMaterials.remaining(MaterialCache.getInstance().getItems(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));
         if(adjustment!=null && adjustment!=Items.AIR && !(adjustment==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL)))
             costs.merge(adjustment,1L,Math::max);
         GhastBuildTools.consumables(state,actual,(item,n)->{
             if(item!=Items.FIRE_CHARGE || !toolHeld(Items.FLINT_AND_STEEL))costs.merge(item,n,Math::max);
         });
         costs.forEach((item,n)->result.merge(item,n,Long::sum));
-        if(GhastBuildTools.adjustmentItem(state,actual)!=null)return;
+        if(adjustment!=null)return;
         var work=workAt(p);
         if(work!=null && !work.items().isEmpty()){
             var item=work.items().stream().filter(i->loose.getOrDefault(i,0L)>0 || i.getDefaultInstance().isDamageableItem() && toolHeld(i))
@@ -418,6 +419,7 @@ final class BuildSupplyCoordinator {
             if(adjust==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL))return true;
             return loose.getOrDefault(adjust,0L)>0;
         }
+        if(GhastBlockInteraction.difference(target.getValue(),MC.level.getBlockState(target.getKey()))==GhastBlockInteraction.Kind.USE)return true;
         var work=workAt(target.getKey());
         if(session.cells.replacements.contains(target.getKey()) && GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey()))
                 && (work==null || work.items().stream().noneMatch(i->i.getDefaultInstance().isDamageableItem())))return true;

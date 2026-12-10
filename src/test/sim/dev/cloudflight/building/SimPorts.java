@@ -38,13 +38,14 @@ record GhastEquipment(UUID mount,boolean driver,boolean onBack,boolean harness,b
 
 final class GhastBuildJournal {
     final Map<String,Integer> events=new HashMap<>();
-    Map<String,?> partial=Map.of();
+    Map<String,?> partial=Map.of(),lastDeferred=Map.of();
     String failure="",lastFault="";
     public String failure(){return failure;}
     public Path directory(){return Path.of(".");}
     public void event(String type,Map<String,?> data){
         events.merge(type,1,Integer::sum);
         if(type.equals("partial_delivery_closed"))partial=Map.copyOf(data);
+        if(type.equals("placement_deferred"))lastDeferred=Map.copyOf(data);
         if(data.containsKey("faultLevel"))lastFault=type+": "+data;
         if(Boolean.getBoolean("sim.trace") && Set.of("failure","phase","batch_planned","cruise_degraded_to_stationary","placement_deferred","paused").contains(type))System.err.println(SimClient.time+" "+type+" "+data);
     }

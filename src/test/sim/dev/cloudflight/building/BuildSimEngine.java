@@ -92,7 +92,7 @@ public final class BuildSimEngine {
                 for(var value:body.getAsJsonArray("items")){
                     var item=value.getAsJsonObject();String id=item.has("item")?item.get("item").getAsString():item.get("itemKey").getAsString().split("\\|")[0];
                     var row=new JsonObject();row.addProperty("itemId",id);row.add("amount",item.get("amount"));requested.add(row.deepCopy());
-                    row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
+                    row.addProperty("requestItemId",id);row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
                 }
                 reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
             }
@@ -154,6 +154,7 @@ public final class BuildSimEngine {
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
+            if(scenario.equals("persistent_wrong_type"))placed=Blocks.COBBLESTONE.defaultBlockState();
             if(serverState(pos).getBlock() instanceof CandleBlock)candles++;
             held.shrink(1);echo(pos,placed);
             if(placed.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
@@ -228,6 +229,9 @@ public final class BuildSimEngine {
     int count(String event){return journal.events.getOrDefault(event,0);}
     static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     void execute()throws Throwable{
+        execute(interactions()?Set.of(new BlockPos(16,65,0)):Set.of());
+    }
+    void execute(Set<BlockPos> expectedDeferred)throws Throwable{
         minDelay=Integer.getInteger("sim.minDelay",minDelay);maxDelay=Integer.getInteger("sim.maxDelay",maxDelay);
         loss=Double.parseDouble(System.getProperty("sim.loss",Double.toString(loss)));
         start();long started=System.nanoTime();
@@ -242,7 +246,7 @@ public final class BuildSimEngine {
             if(run.plan.matchesAt(pos,entry.getValue(),actual)){confirmed++;continue;}
             if(!red){
                 var reason=run.cells.deferred.entries().stream().filter(row->row.pos().equals(pos)).map(GhastDeferredWork.Entry::reason).findFirst().orElse("");
-                if(!interactions() || !pos.equals(new BlockPos(16,65,0)) || reason.isBlank() || !run.cells.deferred.failed(pos))
+                if(!expectedDeferred.contains(pos) || reason.isBlank() || !run.cells.deferred.failed(pos))
                     throw new AssertionError("unbuilt target "+pos+" expected="+entry.getValue()+" actual="+actual+" reason="+reason);
             }
         }
@@ -254,7 +258,7 @@ public final class BuildSimEngine {
             if(scenario.equals("zero_863"))check(orders.isEmpty() && run.status.contains("0/863"),"empty pickup was not verified");
         }else{
             check(confirmed+remaining==blueprint.size() && count("paused")==0,"ledger/world disagree");
-            check(remaining==(interactions()?1:0),"unexpected residual: "+run.cells.deferred.entries());
+            check(remaining==expectedDeferred.size(),"unexpected residual: "+run.cells.deferred.entries());
             if(interactions())check(nativeClicks>0 && count("printer_protocol_rejected")>0 && toggles>0 && run.cells.deferred.failed(new BlockPos(16,65,0)),"missing tricky branch: native="+nativeClicks+" rejected="+count("printer_protocol_rejected")+" toggles="+toggles);
             if(recovery())check(dismounted && walls>=2 && count("flight_collision_stop")>=2 && count("cruise_degraded_to_stationary")>0 && drifted && count("supply_anchor_drifted")>0 && rollbacks>0 && chunkReloads>0,"missing recovery fault: walls="+walls+" events="+journal.events);
             if(scenario.equals("executor_interactions"))check(buckets>0 && mining>=2 && candles>=2,"missing interactions: buckets="+buckets+" mining="+mining+" candles="+candles);
@@ -330,6 +334,8 @@ public final class BuildSimEngine {
         if(args.length==4){replay(Path.of(args[3]),limit);return;}
         if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
         if(args[0].equals("environment"))return;
+        if(args[0].equals("all") || args[0].equals("supply_regressions"))SimSupplyRegressionTest.run(limit);
+        if(args[0].equals("supply_regressions"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}

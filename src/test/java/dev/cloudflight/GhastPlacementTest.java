@@ -223,6 +223,7 @@ public final class GhastPlacementTest {
     }
     private static List<BlockState> orientations(Block block){
         var states=new ArrayList<BlockState>();var base=block.defaultBlockState();
+        if(block instanceof BaseCoralWallFanBlock)base=base.setValue(BlockStateProperties.WATERLOGGED,false);
         if(block instanceof FaceAttachedHorizontalDirectionalBlock){
             for(var face:AttachFace.values())for(var facing:Direction.Plane.HORIZONTAL)
                 states.add(base.setValue(BlockStateProperties.ATTACH_FACE,face).setValue(BlockStateProperties.HORIZONTAL_FACING,facing));

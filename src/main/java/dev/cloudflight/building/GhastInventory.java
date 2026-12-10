@@ -37,7 +37,7 @@ public final class GhastInventory {
         for(int i=0;i<36;i++) {
             var s=player.getInventory().getItem(i);
             if(s.isEmpty())continue;
-            if(box(s) || ItemStack.isSameItemSameComponents(s,s.getItem().getDefaultInstance()))
+            if(includeBoxes && box(s) || ItemStack.isSameItemSameComponents(s,s.getItem().getDefaultInstance()))
                 counts.merge(s.getItem(),(long)s.getCount(),Long::sum);
             if(includeBoxes && box(s)) {
                 var contents=s.get(DataComponents.CONTAINER);
@@ -52,6 +52,31 @@ public final class GhastInventory {
         int count=0;var p=Minecraft.getInstance().player;
         for(int i=0;i<36;i++)if(p.getInventory().getItem(i).isEmpty())count++;
         return count;
+    }
+    boolean mergeOneStack(){
+        if(!mc.isSameThread())throw new IllegalStateException("整理背包必须在客户端主线程执行");
+        var player=mc.player;
+        if(active() || player==null || mc.gameMode==null || MinecraftCompat.screen(mc)!=null || player.containerMenu!=player.inventoryMenu
+                || !player.inventoryMenu.getCarried().isEmpty())return false;
+        var menu=player.inventoryMenu;var inventory=player.getInventory();
+        for(int to=0;to<36;to++){
+            var target=inventory.getItem(to);
+            if(!target.isStackable() || target.getCount()>=target.getMaxStackSize())continue;
+            for(int from=to+1;from<36;from++){
+                var source=inventory.getItem(from);
+                if(source.isEmpty() || source.getCount()>=source.getMaxStackSize() || !ItemStack.isSameItemSameComponents(source,target))continue;
+                var expected=source.copy();int total=target.getCount()+source.getCount(),placed=Math.min(total,target.getMaxStackSize());
+                mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(from),0,ContainerInput.PICKUP,player);
+                if(!ItemStack.matches(menu.getCarried(),expected) || !inventory.getItem(from).isEmpty())throw new IllegalStateException("整理背包时源物品或光标发生变化，已停止");
+                mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(to),0,ContainerInput.PICKUP,player);
+                if(!ItemStack.matches(inventory.getItem(to),expected.copyWithCount(placed)) || !ItemStack.matches(menu.getCarried(),expected.copyWithCount(total-placed)))
+                    throw new IllegalStateException("整理背包合并数量未对账，已保留光标");
+                if(!menu.getCarried().isEmpty())mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(from),0,ContainerInput.PICKUP,player);
+                if(!menu.getCarried().isEmpty() || !ItemStack.matches(inventory.getItem(from),expected.copyWithCount(total-placed)))throw new IllegalStateException("整理背包剩余物品未归位");
+                return true;
+            }
+        }
+        return false;
     }
     /** Only ordinary loose stacks can receive the plain warehouse rows used by the builder. */
     public static int mergeRoom(Item item) {

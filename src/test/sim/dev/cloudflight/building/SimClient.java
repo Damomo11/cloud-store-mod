@@ -169,7 +169,9 @@ public final class SimClient {
             sim.send(()->{
                 var state=sim.serverState(pos);
                 if(!sim.canInteract(pos) || !state.hasProperty(waterlogged) || state.getValue(waterlogged)==fill || player.getInventory().getItem(slot)!=stack)return;
-                sim.buckets++;player.getInventory().setItem(slot,new ItemStack(fill?Items.BUCKET:Items.WATER_BUCKET));
+                sim.buckets++;var result=fill?Items.BUCKET:Items.WATER_BUCKET;
+                if(stack.getCount()==1)player.getInventory().setItem(slot,new ItemStack(result));
+                else{stack.shrink(1);sim.add(result,1);}
                 sim.echo(pos,state.setValue(waterlogged,fill));
             });return InteractionResult.SUCCESS;
         }
@@ -179,9 +181,20 @@ public final class SimClient {
         }
         public static boolean continueDestroyBlock(BlockPos pos,Direction side){return true;}
         public static void stopDestroyBlock(){}
-        public static void handleContainerInput(int menu,int slot,int hotbar,net.minecraft.world.inventory.ContainerInput input,Player player){
-            if(input!=net.minecraft.world.inventory.ContainerInput.SWAP || slot<9 || slot>=36 || hotbar<0 || hotbar>=9)throw new AssertionError("unexpected inventory action");
-            var inv=player.getInventory();var old=inv.getItem(hotbar);inv.setItem(hotbar,inv.getItem(slot));inv.setItem(slot,old);
+        public static void handleContainerInput(int menu,int slot,int button,net.minecraft.world.inventory.ContainerInput input,Player player){
+            var window=player.inventoryMenu;var inv=player.getInventory();
+            if(player!=rider || player.containerMenu!=window || menu!=window.containerId || slot<9 || slot>=45)throw new AssertionError("invalid inventory window or slot");
+            if(input==net.minecraft.world.inventory.ContainerInput.SWAP && slot<36 && button>=0 && button<9 && window.getCarried().isEmpty()){
+                var old=inv.getItem(button);inv.setItem(button,inv.getItem(slot));inv.setItem(slot,old);return;
+            }
+            if(input!=net.minecraft.world.inventory.ContainerInput.PICKUP || button!=0)throw new AssertionError("unexpected inventory action");
+            int index=slot<36?slot:slot-36;var target=inv.getItem(index);var cursor=window.getCarried();
+            if(cursor.isEmpty()){window.setCarried(target);inv.setItem(index,ItemStack.EMPTY);}
+            else if(target.isEmpty()){inv.setItem(index,cursor);window.setCarried(ItemStack.EMPTY);}
+            else if(ItemStack.isSameItemSameComponents(cursor,target)){
+                int amount=Math.min(cursor.getCount(),target.getMaxStackSize()-target.getCount());target.grow(amount);cursor.shrink(amount);
+                if(cursor.isEmpty())window.setCarried(ItemStack.EMPTY);
+            }else throw new AssertionError("unexpected swap of unlike stacks during merge");
         }
         public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
     }

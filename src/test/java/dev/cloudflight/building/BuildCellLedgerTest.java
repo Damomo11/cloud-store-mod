@@ -21,11 +21,11 @@ public final class BuildCellLedgerTest {
         cells.recordIntent(first,1,air,true);check(!cells.echoed.containsKey(first),"old echo survived a new intent");
         cells.rememberNative(first,stone,2);cells.rememberNative(first,stone,2);
         check(!cells.nativePlacementStates.contains(stone),"one cell cannot train a whole state");cells.rememberNative(second,stone,2);
-        check(cells.queueShortage(first) && published==cells.current && published.isEmpty(),"printer retained unfunded target");
+        check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED && published==cells.current && published.isEmpty(),"printer retained unfunded target");
         check(cells.nextBatch.keySet().equals(Set.of(first,second)) && cells.materialShortages.contains(first) && cells.batchShortages.contains(first),"lost shortage");
-        check(!cells.pendingEvidence.contains(first) && !cells.intentTick.containsKey(first) && !cells.nativePlacement.contains(first)
+        check(!cells.pendingEvidence.contains(first) && !cells.intentTick.containsKey(first) && cells.nativePlacement.contains(first)
             && !cells.adjustmentBefore.containsKey(first) && !cells.missed.contains(first) && !cells.localTried.contains(first) && !cells.missingSince.containsKey(first),"dirty execution after shortage");
-        cells.beginNextBatch();check(cells.current.size()==2 && cells.nextBatch.isEmpty() && cells.batchShortages.isEmpty(),"incomplete batch rollover");
+        cells.beginNextBatch();check(cells.current.size()==2 && cells.nextBatch.isEmpty() && cells.batchShortages.isEmpty() && cells.nativePlacement.contains(first) && cells.placeAttempts.get(first)==1,"incomplete batch rollover");
         cells.recordIntent(first,9,null,true);cells.markReplacement(first);cells.deferCell(first,stone,"awaiting late receipt",false);
         check(!cells.current.containsKey(first) && cells.deferred.excluded(first) && cells.pendingEvidence.contains(first),"lost late-evidence fence");
         check(cells.receive(first,stone,stone,true).expected() && cells.confirmCell(first) && !cells.confirmCell(first),"late echo not settled exactly once");
@@ -37,6 +37,21 @@ public final class BuildCellLedgerTest {
         check(cells.deferred.failed(first) && !cells.pendingEvidence.contains(first) && cells.targets.get(64).containsKey(first),"terminal deferral lost or liable to retry");
         cells.advanceLayer(65);check(cells.current.keySet().equals(Set.of(above)) && cells.deferred.failed(first) && cells.nativePlacementStates.contains(stone),"cross-layer work or evidence lost");
         check(cells.reversal(first,air,20)==2 && cells.reversal(first,air,1221)==1,"rollback window must survive confirmation but expire");
+        cells=new BuildCellLedger();cells.loadTargets(Map.of(64,Map.of(first,stone,second,stone)));cells.advanceLayer(64);
+        var wrong=Blocks.COBBLESTONE.defaultBlockState();cells.recordIntent(first,13,null,true);
+        check(!cells.learnRejectedProtocol(first,stone,air,false,2) && cells.learnRejectedProtocol(first,stone,wrong,false,2),"early air snapshot masked a later V3 wrong-block receipt");
+        cells.recordIntent(second,14,null,true);
+        check(!cells.learnRejectedProtocol(second,stone,wrong,true,2),"accepted equivalent state trained a rejection");
+        cells.recordIntent(second,15,null,false);
+        check(!cells.learnRejectedProtocol(second,stone,wrong,false,2),"non-V3 action trained a rejection");
+        for(int cycle=0;cycle<BuildCellLedger.MAX_SHORTAGE_RETRIES;cycle++){
+            check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED,"shortage budget spent too early");
+            check(cells.queueShortage(first)==BuildCellLedger.Shortage.ABSENT,"queued twice");
+            cells.beginNextBatch();cells.fund(List.of(first),0,1);
+        }
+        check(cells.queueShortage(first)==BuildCellLedger.Shortage.EXHAUSTED && cells.current.containsKey(first) && cells.nextBatch.isEmpty(),"exhausted cell re-funded or lost before deferral");
+        cells.retire(first);cells.reopenCell(first,stone,true);
+        check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED,"retired cell retained shortage history");
         System.out.println("Passed atomic ledger transitions, printer identity, late evidence, rollback and layer boundaries");
     }
 }

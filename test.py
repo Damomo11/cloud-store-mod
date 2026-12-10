@@ -36,7 +36,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     sources = sorted((root / 'src/test/java').rglob('*.java'))
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
     for test in (
-        'FlightDataTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
+        'FlightDataTest', 'FlightClientMessageTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest', 'building.BuildCellLedgerTest',
         'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest', 'GhastBuildMachineTest', 'GhastRepairRouteTest', 'BuildWorkflowTest', 'GhastEmptyBoxesTest', 'GhastPackBatchTest', 'GhastWorkBatchTest', 'GhastDeferredRecoveryTest', 'GhastConstructionFrontierTest', 'GhastHorizontalRouteTest', 'GhastFlightClearanceTest',
         'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'HubConstructionTest', 'AssistantRegistryTest', 'LayerRouteTest', 'building.LayerSweepTest', 'GhastFlightTest', 'GhastWorkStopTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'GhastLayerSupportTest', 'GhastPlacementTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildCheckCacheTest', 'BuildFeedbackTest', 'BuildInventorySpaceTest', 'BuildCloudArchiveTest',

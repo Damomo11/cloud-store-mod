@@ -34,18 +34,23 @@ public final class GhastStock {
         for(var e:HubCloudApi.array(quote,"allocations")) {
             var a=e.getAsJsonObject();
             String key=HubCloudApi.text(a,"itemKey",""),id=HubCloudApi.text(a,"itemId","");
-            if(looseOnly && id.endsWith("shulker_box") && !HubCloudApi.text(a,"requestItemId","").endsWith("shulker_box"))
-                throw new IllegalStateException("云仓仍返回整盒交付方案，请更新机器人服务后重新检测；尚未提交取货");
             var known=cloud.itemByKey(key);
             JsonObject row=known!=null && known.source()!=null?known.source().deepCopy():a.deepCopy();
             row.addProperty("itemKey",key);row.addProperty("itemId",id);
             row.addProperty("available",HubCloudApi.number(a,"amount",0));
-            if(id.endsWith("shulker_box") && !row.has("shulkerContents")) {
-                var contents=new JsonArray();var inner=new JsonObject();
-                inner.addProperty("itemId",HubCloudApi.text(a,"requestItemId","minecraft:air"));
-                inner.addProperty("amount",HubCloudApi.number(a,"containedAmountPerBox",0));
-                inner.addProperty("itemKey",HubCloudApi.text(a,"requestItemKey",""));
-                contents.add(inner);row.add("shulkerContents",contents);
+            if(id.endsWith("shulker_box")) {
+                String requested=HubCloudApi.text(a,"requestItemId","").strip();
+                long perBox=HubCloudApi.number(a,"containedAmountPerBox",0);
+                boolean otherItem=!requested.isEmpty() && !requested.endsWith("shulker_box");
+                var contents=HubCloudApi.array(a,"shulkerContents");
+                if(!contents.isEmpty())row.add("shulkerContents",contents.deepCopy());
+                if(looseOnly && (otherItem || perBox>0 || !HubCloudApi.array(row,"shulkerContents").isEmpty()))
+                    throw new IllegalStateException("云仓仍返回整盒交付方案，请更新机器人服务后重新检测；尚未提交取货");
+                if(otherItem && perBox>0 && HubCloudApi.array(row,"shulkerContents").isEmpty()){
+                    var inner=new JsonObject();inner.addProperty("itemId",requested);inner.addProperty("amount",perBox);
+                    inner.addProperty("itemKey",HubCloudApi.text(a,"requestItemKey",""));
+                    contents=new JsonArray();contents.add(inner);row.add("shulkerContents",contents);
+                }
             }
             items.add(row);
         }

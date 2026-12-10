@@ -493,7 +493,7 @@ public final class GhastSupply {
         for(var el:HubCloudApi.array(stock,"items")) {
             var row=el.getAsJsonObject();long n=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
             var id=item(HubCloudApi.text(row,"itemId","minecraft:air"));
-            if(!GhastInventory.box(new ItemStack(id)) && plain(row))result.merge(id,n,Long::sum);
+            if((looseOnly || !GhastInventory.box(new ItemStack(id))) && plain(row))result.merge(id,n,Long::sum);
             for(var child:HubCloudApi.array(row,"shulkerContents")) {
                 var inner=child.getAsJsonObject();var type=item(HubCloudApi.text(inner,"itemId","minecraft:air"));
                 if(plain(inner))result.merge(type,Math.multiplyExact(n,HubCloudApi.number(inner,"amount",0)),Long::sum);

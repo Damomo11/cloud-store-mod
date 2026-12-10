@@ -20,7 +20,7 @@ public final class GhastBuildTools {
         return actual.is(wanted.getBlock()) && wanted.hasProperty(open) && wanted.getValue(open)!=actual.getValue(open)
             && wanted.setValue(open,actual.getValue(open))==actual;
     }
-    /** The simple, single-cell actions whose inputs the builder can plan before arriving. Null delegates to EMT. */
+    /** Null means the executor has no safe in-place interaction for this difference. */
     public static Item adjustmentItem(BlockState wanted,BlockState actual){
         if(!actual.is(wanted.getBlock()))return null;
         var kind=GhastBlockInteraction.difference(wanted,actual);

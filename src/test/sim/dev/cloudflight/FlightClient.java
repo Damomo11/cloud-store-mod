@@ -8,6 +8,6 @@ public final class FlightClient {
     public void notifyUser(String message){}
     public static String message(Throwable failure){
         if(failure instanceof Error || failure instanceof NullPointerException)failure.printStackTrace();
-        return String.valueOf(failure.getMessage());
+        return FailureMessage.describe(failure);
     }
 }

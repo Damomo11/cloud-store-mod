@@ -66,7 +66,6 @@ public final class GhastBuilder {
     private volatile List<String> progress=List.of();
     private String progressStep="";
     private long progressStarted;
-    boolean checkingWorkItems;
     boolean retryingLayer,layerStarted,workHeightKnown,enteringLayer,finishingLayer;
     boolean heightCalibrationTried;
     int resumeLayer=Integer.MIN_VALUE;
@@ -280,7 +279,7 @@ public final class GhastBuilder {
         observeMount();
         resumeLayer=layer;if(workHeightKnown)resumeHeight=motion.workY;
         motion.repairTarget=null;motion.repairSearch=null;motion.blockedDeparture=null;motion.rejectedHeadings.clear();motion.liftingDeparture=false;motion.liftedDepartureTarget=null;
-        printer=new GhastPrinter();motion.continuous=printer.continuous();flight.fixedCamera(motion.effectiveContinuous());continuousFailures=0;cells.clearAttempts();
+        printer=new GhastPrinter();motion.continuous=printer.continuous();flight.fixedCamera(motion.effectiveContinuous());continuousFailures=0;cells.clearBatchExecution();
         printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();activate();
         String next=stock.supply!=null && stock.supply.pending()?"supply":"scan";
         if(next.equals("supply"))resumeOriginalSupply();
@@ -462,7 +461,7 @@ public final class GhastBuilder {
             ?run.observedMount.getDeltaMovement():null;
     }
     public static boolean nativePlacement(BlockPos pos,BlockState state) {
-        return GhastPlacement.support(state)!=null && MC!=null && (!MC.isSameThread()
+        return GhastPlacement.nativeItem(state) || GhastPlacement.support(state)!=null && MC!=null && (!MC.isSameThread()
                 || MC.level!=null && GhastPlacement.supportAt(MC.level,pos,state)!=null)
             || GhastPrinter.requiresLook(state) || instance!=null
             && (instance.cells.nativePlacement.contains(pos) || instance.cells.nativePlacementStates.contains(state));
@@ -521,7 +520,7 @@ public final class GhastBuilder {
     public static void unavailableInteraction(BlockPos p,BlockState wanted,BlockState actual,String reason){
         var run=instance;
         if(!running || run==null || !MC.isSameThread() || !run.phase().equals("print") || run.mapArt()
-                || run.checkingWorkItems || run.cells.current.get(p)!=wanted || run.freshIntent(p) || MC.level.getBlockState(p)!=actual
+                || run.cells.current.get(p)!=wanted || run.freshIntent(p) || MC.level.getBlockState(p)!=actual
                 || MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(p))>=Math.pow(MC.player.blockInteractionRange()-.35,2))return;
         run.deferUnchanged(p,reason);
     }
@@ -657,6 +656,9 @@ public final class GhastBuilder {
         var layer=run.plan.targets().get(p.getY());
         boolean matches=run.plan.matchesAt(p,expected,state);
         var receipt=run.cells.receive(p,expected,state,matches);
+        if(run.cells.learnRejectedProtocol(p,expected,state,matches,1))
+            record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",expected.toString(),
+                "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
         if(receipt.expected()){
             if(receipt.advanced())run.lastProgress=run.ticks;
             if(receipt.repeatedFailure()){
@@ -678,10 +680,6 @@ public final class GhastBuilder {
             record("server_block",Map.of("position",p.toShortString(),"state",state.toString(),"wanted",layer.get(p).toString()));
             var wanted=layer.get(p);
             if(!matches && GhastProjectionPlan.requiresRepair(wanted,state))run.cells.replacements.add(p.immutable());
-            if(run.motion.continuous && run.cells.placeAttempts.containsKey(p) && GhastPrinter.protocolRejected(wanted,state)
-                    && run.rememberNative(p,wanted))
-                record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",wanted.toString(),
-                    "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
             if(!matches && run.cells.restoreMissing(p,wanted)){
                 if(run.layerStarted && p.getY()==run.layer && !run.cells.deferred.excluded(p))run.reopenCell(p,wanted);
                 if(run.plan.done() && (run.layerStarted || matchedAtScan || run.totalTargets>=0 && !run.phase().equals("scan") && !run.phase().equals("projection"))){

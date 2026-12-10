@@ -6,11 +6,12 @@
 python3 test-build-sim.py --minecraft 26.3
 python3 test-build-sim.py --minecraft 26.1.2
 python3 test-build-sim.py --minecraft all --scenario environment
+python3 test-build-sim.py --minecraft all --scenario supply_regressions
 python3 test-build-sim.py --scenario fuzz --seeds 36 --max-ticks 25000
 python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic --latency 1:4 --loss 0.1
 ```
 
-`--scenario` 可选 `normal`、`tricky_blocks`、`fault_storm`、`supply_refill`、`redline_l3`、`stateless_recovery`、`executor_interactions`、`environment` 和 `fuzz`。默认 `all` 包含环境自检、上述建造剧本、24 个固定随机种子和 150 层吞吐用例。`--max-ticks` 是每次施工的硬上限。设为 25000 以下会跳过额外的吞吐用例。`--litematic` 单独回放所选文件。网络故障剧本按默认参数验收。
+`--scenario` 可选 `normal`、`tricky_blocks`、`fault_storm`、`supply_refill`、`supply_regressions`、`redline_l3`、`stateless_recovery`、`executor_interactions`、`environment` 和 `fuzz`。`supply_regressions` 检查珊瑚扇和告示牌首次放置、单格补货上限、散装潜影盒建材、空桶合并、单槽分步含水施工及堆肥桶安全延后。默认 `all` 包含环境自检、上述建造剧本、24 个固定随机种子和 150 层吞吐用例。`--max-ticks` 是每次施工的硬上限。设为 25000 以下会跳过额外的吞吐用例。`--litematic` 单独回放所选文件。网络故障剧本按默认参数验收。
 
 ## 测量什么
 

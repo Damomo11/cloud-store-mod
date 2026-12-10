@@ -12,6 +12,9 @@ final class BuildCellLedger {
     final Map<BlockPos,BlockState> nextBatch=new LinkedHashMap<>(),echoed=new HashMap<>();
     final Set<BlockPos> pendingEvidence=new HashSet<>(),deferredPlacement=new HashSet<>();
     final Map<BlockPos,Integer> intentTick=new HashMap<>(),placeAttempts=new HashMap<>(),missingSince=new HashMap<>();
+    static final int MAX_SHORTAGE_RETRIES=3;
+    private final Map<BlockPos,Integer> shortageRetries=new HashMap<>();
+    private final Set<BlockPos> protocolIntents=new HashSet<>();
     final Map<BlockPos,BlockState> adjustmentBefore=new HashMap<>(),lastNativeFailure=new HashMap<>();
     final Set<BlockPos> nativePlacement=new HashSet<>(),missed=new LinkedHashSet<>(),localTried=new HashSet<>();
     final Set<BlockPos> replacements=new HashSet<>(),materialShortages=new HashSet<>(),batchShortages=new LinkedHashSet<>();
@@ -22,11 +25,17 @@ final class BuildCellLedger {
     private final LinkedHashMap<BlockPos,Reversal> reversals=new LinkedHashMap<>();
     GhastDeferredWork deferred=new GhastDeferredWork();
 
-    int recordIntent(BlockPos pos,int tick,BlockState adjustment,boolean awaitEcho){
+    int recordIntent(BlockPos pos,int tick,BlockState adjustment,boolean protocol){
         var cell=pos.immutable();
-        if(awaitEcho){echoed.remove(cell);pendingEvidence.add(cell);intentTick.put(cell,tick);}
-        if(adjustment!=null)adjustmentBefore.put(cell,adjustment);
+        echoed.remove(cell);pendingEvidence.add(cell);intentTick.put(cell,tick);
+        if(protocol)protocolIntents.add(cell);else protocolIntents.remove(cell);
+        if(adjustment!=null)adjustmentBefore.put(cell,adjustment);else adjustmentBefore.remove(cell);
         return placeAttempts.merge(cell,1,Integer::sum);
+    }
+    boolean learnRejectedProtocol(BlockPos pos,BlockState wanted,BlockState actual,boolean matches,int threshold){
+        return !actual.isAir() && protocolIntents.remove(pos) && !matches
+            && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD
+            && rememberNative(pos,wanted,threshold);
     }
     boolean rememberNative(BlockPos pos,BlockState wanted,int threshold){
         if(!nativePlacementStates.contains(wanted)){
@@ -64,12 +73,15 @@ final class BuildCellLedger {
         replacements.add(pos.immutable());localTried.remove(pos);if(current.containsKey(pos))missed.add(pos.immutable());
     }
     private void clearExecution(BlockPos pos){
-        echoed.remove(pos);intentTick.remove(pos);placeAttempts.remove(pos);adjustmentBefore.remove(pos);lastNativeFailure.remove(pos);
-        nativePlacement.remove(pos);workMaterials.remove(pos);missed.remove(pos);localTried.remove(pos);missingSince.remove(pos);batchShortages.remove(pos);
+        echoed.remove(pos);intentTick.remove(pos);protocolIntents.remove(pos);adjustmentBefore.remove(pos);
+        workMaterials.remove(pos);missed.remove(pos);localTried.remove(pos);missingSince.remove(pos);batchShortages.remove(pos);
+    }
+    private void forgetCell(BlockPos pos){
+        clearExecution(pos);placeAttempts.remove(pos);lastNativeFailure.remove(pos);nativePlacement.remove(pos);shortageRetries.remove(pos);
     }
     boolean confirmCell(BlockPos pos){
         var row=targets.get(pos.getY());boolean outstanding=row!=null && row.remove(pos)!=null;
-        current.remove(pos);nextBatch.remove(pos);clearExecution(pos);pendingEvidence.remove(pos);
+        current.remove(pos);nextBatch.remove(pos);forgetCell(pos);pendingEvidence.remove(pos);
         replacements.remove(pos);materialShortages.remove(pos);deferredPlacement.remove(pos);deferred.resolved(pos);
         return outstanding;
     }
@@ -81,15 +93,17 @@ final class BuildCellLedger {
         pendingEvidence.remove(pos);return deferCell(pos,wanted,reason,retry);
     }
     void retire(BlockPos pos){
-        current.remove(pos);nextBatch.remove(pos);clearExecution(pos);replacements.remove(pos);materialShortages.remove(pos);
+        current.remove(pos);nextBatch.remove(pos);forgetCell(pos);replacements.remove(pos);materialShortages.remove(pos);
     }
     void unverified(BlockPos pos,String reason){
         deferred.unverified(pos,current.get(pos).toString(),reason);retire(pos);
     }
-    boolean queueShortage(BlockPos pos){
-        var wanted=current.remove(pos);if(wanted==null)return false;
-        pos=pos.immutable();clearExecution(pos);pendingEvidence.remove(pos);nextBatch.put(pos,wanted);
-        materialShortages.add(pos);if(!replacements.contains(pos))batchShortages.add(pos);return true;
+    enum Shortage { ABSENT, QUEUED, EXHAUSTED }
+    Shortage queueShortage(BlockPos pos){
+        var wanted=current.get(pos);if(wanted==null)return Shortage.ABSENT;
+        pos=pos.immutable();if(shortageRetries.merge(pos,1,Integer::sum)>MAX_SHORTAGE_RETRIES)return Shortage.EXHAUSTED;
+        current.remove(pos);clearExecution(pos);pendingEvidence.remove(pos);nextBatch.put(pos,wanted);
+        materialShortages.add(pos);if(!replacements.contains(pos))batchShortages.add(pos);return Shortage.QUEUED;
     }
     void reopenCell(BlockPos pos,BlockState wanted,boolean funded){
         pos=pos.immutable();deferredPlacement.remove(pos);localTried.remove(pos);
@@ -102,30 +116,32 @@ final class BuildCellLedger {
     void resetBatch(){
         missed.clear();localTried.clear();missingSince.clear();batchShortages.clear();
     }
-    void clearAttempts(){
-        intentTick.clear();placeAttempts.clear();adjustmentBefore.clear();lastNativeFailure.clear();
-        nativePlacement.clear();deferredPlacement.clear();workMaterials.clear();
+    void clearBatchExecution(){
+        intentTick.clear();protocolIntents.clear();adjustmentBefore.clear();deferredPlacement.clear();workMaterials.clear();
+    }
+    private void clearLayerHistory(){
+        placeAttempts.clear();lastNativeFailure.clear();nativePlacement.clear();shortageRetries.clear();
     }
     void loadTargets(Map<Integer,Map<BlockPos,BlockState>> rows){
         targets.clear();rows.forEach((height,row)->targets.put(height,new LinkedHashMap<>(row)));
-        current=new LinkedHashMap<>();nextBatch.clear();resetBatch();clearAttempts();
+        current=new LinkedHashMap<>();nextBatch.clear();resetBatch();clearBatchExecution();clearLayerHistory();
         replacements.removeIf(pos->!outstanding(pos));materialShortages.removeIf(pos->!outstanding(pos));
         echoed.keySet().removeIf(pos->!outstanding(pos));pendingEvidence.removeIf(pos->!outstanding(pos));
     }
     private boolean outstanding(BlockPos pos){return targets.getOrDefault(pos.getY(),Map.of()).containsKey(pos);}
     void advanceLayer(int height){
-        clearAttempts();resetBatch();nextBatch.clear();current=new LinkedHashMap<>();
+        clearBatchExecution();clearLayerHistory();resetBatch();nextBatch.clear();current=new LinkedHashMap<>();
         targets.getOrDefault(height,Map.of()).forEach((pos,state)->{if(!deferred.excluded(pos))current.put(pos,state);});
     }
     void beginRetry(Set<BlockPos> due){
-        clearAttempts();resetBatch();nextBatch.clear();current=new LinkedHashMap<>();
+        clearBatchExecution();resetBatch();nextBatch.clear();current=new LinkedHashMap<>();
         for(var pos:due){if(outstanding(pos))current.put(pos,targets.get(pos.getY()).get(pos));else deferred.resolved(pos);}
     }
     void beginNextBatch(){
-        current=new LinkedHashMap<>(nextBatch);nextBatch.clear();clearAttempts();resetBatch();
+        current=new LinkedHashMap<>(nextBatch);nextBatch.clear();clearBatchExecution();resetBatch();
     }
     void beginStrip(Map<BlockPos,BlockState> segment){
-        current=new LinkedHashMap<>(segment);nextBatch.clear();echoed.clear();clearAttempts();resetBatch();
+        current=new LinkedHashMap<>(segment);nextBatch.clear();echoed.clear();clearBatchExecution();resetBatch();
     }
     Map<BlockPos,BlockState> fund(List<BlockPos> ordered,int first,int end){
         var selected=new ConcurrentHashMap<BlockPos,BlockState>();

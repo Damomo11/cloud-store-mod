@@ -92,7 +92,7 @@ final class BuildPlacementExecutor {
             var item=stack.getItem();if(GhastBuilder.waitingForMaterialSwitch(actual,new Item[]{item}) || !selectSlot(mc,item))continue;
             if(run.mapArt() && !run.mapSession.allowAttempt(pos,wanted,actual))continue;
             if(run.motion.continuous && !GhastBuilder.nativePlacement(pos,wanted) && GhastBuilder.mapSupport(pos)==null){
-                use(pos,null,new BlockHitResult(BuildProtocol.encode(pos,wanted),Direction.UP,pos,false));
+                use(pos,null,new BlockHitResult(BuildProtocol.encode(pos,wanted),Direction.UP,pos,false),true);
             }else if(item instanceof BlockItem block){
                 var click=GhastNativePlacement.click(player,pos,wanted,block);if(click==null)continue;
                 float yaw=player.getYRot(),pitch=player.getXRot();
@@ -116,9 +116,12 @@ final class BuildPlacementExecutor {
         var player=mc.player;player.setYRot(yaw);player.setXRot(pitch);
         player.connection.send(new ServerboundMovePlayerPacket.Rot(yaw,pitch,player.onGround(),player.horizontalCollision));
     }
-    private void intent(BlockPos pos,BlockState before){run.cells.recordIntent(pos,run.ticks,before,true);}
+    private void intent(BlockPos pos,BlockState before){run.cells.recordIntent(pos,run.ticks,before,false);}
     private void use(BlockPos pos,BlockState before,BlockHitResult hit){
-        intent(pos,before);dispatching=true;
+        use(pos,before,hit,false);
+    }
+    private void use(BlockPos pos,BlockState before,BlockHitResult hit,boolean protocol){
+        run.cells.recordIntent(pos,run.ticks,before,protocol);dispatching=true;
         try{mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);}finally{dispatching=false;}
     }
 }

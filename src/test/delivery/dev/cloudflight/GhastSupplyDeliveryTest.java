@@ -123,7 +123,29 @@ public final class GhastSupplyDeliveryTest {
         check(supply.ready()&&!supply.pending()&&cloud.mutations==1&&cloud.crafts==1,"physical lantern receipt failed to release construction");
         System.out.println("LANTERN_SUPPLY_OK missing=6 stalePoll=active crafts=1 withdrawals=1 received=6");
     }
+    static void shulkerMaterials(){
+        var cloud=FlightClient.instance().cloud;var quote=new com.google.gson.JsonObject();var allocations=new com.google.gson.JsonArray();
+        var row=new com.google.gson.JsonObject();row.addProperty("itemId","minecraft:red_shulker_box");row.addProperty("itemKey","box");row.addProperty("amount",1);
+        allocations.add(row);quote.add("allocations",allocations);
+        for(String requested:List.of("", "minecraft:red_shulker_box")){
+            if(!requested.isEmpty())row.addProperty("requestItemId",requested);
+            var loose=GhastStock.snapshot(quote,cloud,true).getAsJsonArray("items").get(0).getAsJsonObject();
+            check(!loose.has("shulkerContents"),"invented contents for a loose building block");
+        }
+        for(String evidence:List.of("requestItemId","containedAmountPerBox","shulkerContents")){
+            row.remove("requestItemId");
+            switch(evidence){
+                case "requestItemId" -> row.addProperty(evidence,"minecraft:stone");
+                case "containedAmountPerBox" -> row.addProperty(evidence,64);
+                default -> row.add(evidence,com.google.gson.JsonParser.parseString("[{\"itemId\":\"minecraft:stone\",\"amount\":64}]"));
+            }
+            try{GhastStock.snapshot(quote,cloud,true);throw new AssertionError("accepted packaged allocation: "+evidence);}
+            catch(IllegalStateException expected){check(expected.getMessage().contains("整盒"),"unexpected rejection");}
+            row.remove(evidence);
+        }
+    }
     public static void main(String[] args)throws Exception{
+        shulkerMaterials();
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();var cloud=FlightClient.instance().cloud;
         // Supply allocation reads vanilla item metadata. Supply a client shell without a constructor,
         // renderer, world, connection or window; the transport below remains entirely offline.

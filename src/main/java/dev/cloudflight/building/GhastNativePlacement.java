@@ -20,17 +20,18 @@ public final class GhastNativePlacement {
     }
     static Click click(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,BlockItem item,ItemStack stack){
         var world=player.level();var reach=player.blockInteractionRange();
-        var required=GhastPlacement.support(wanted);var hits=new ArrayList<BlockHitResult>();
+        var hits=new ArrayList<BlockHitResult>();
         for(var side:Direction.values()){
             var neighbor=pos.relative(side);
-            if(required!=null && required!=side || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
+            if(!GhastPlacement.nativeSide(wanted,side) || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
             hits.addAll(GhastPlacement.placementHits(world,player,eye,neighbor,side.getOpposite(),reach));
         }
         var lantern=GhastPlacement.lanternSideHit(player,eye,pos,wanted,reach);if(lantern!=null)hits.add(lantern);
         float yaw=player.getYRot(),pitch=player.getXRot();
         try{
-            for(var hit:hits)for(int pose=-1;pose<20;pose++){
-                player.setYRot(pose<0?yaw:pose<12?pose%4*90:(pose-12)*45+22.5f);
+            int looks=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16)?28:20;
+            for(var hit:hits)for(int pose=-1;pose<looks;pose++){
+                player.setYRot(pose<0?yaw:pose<12?pose%4*90:looks==28?(pose-12)*22.5f:(pose-12)*45+22.5f);
                 player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
                 var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
                 if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
@@ -47,9 +48,8 @@ public final class GhastNativePlacement {
         var stack=player.getMainHandItem().is(item)?player.getMainHandItem():item.getDefaultInstance();
         var level=player.level();
         var sides=new ArrayList<Direction>();
-        var required=GhastPlacement.support(wanted);
         for(var side:action.getSides().keySet()){
-            if(required!=null && side!=required)continue;
+            if(!GhastPlacement.nativeSide(wanted,side))continue;
             var support=pos.relative(side);
             if(level.hasChunkAt(support) && !level.getBlockState(support).canBeReplaced()
                     && !level.getBlockState(support).getShape(level,support).isEmpty())sides.add(side);
