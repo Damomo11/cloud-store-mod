@@ -44,7 +44,8 @@ public final class GhastBlockInteraction {
             case "bottom" -> block instanceof ScaffoldingBlock?Kind.MATCH:Kind.REBUILD;
             case "level" -> block instanceof LiquidBlock?Kind.MATCH:block instanceof LightBlock?Kind.CONTEXT:Kind.USE;
             case "shape" -> block instanceof StairBlock?Kind.MATCH:Kind.REBUILD;
-            case "type" -> block instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
+            case "type" -> block instanceof ChestBlock && actual.getValue(ChestBlock.TYPE)==ChestType.SINGLE?Kind.CONTEXT:
+                block instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
             case "facing","half","hinge","axis","rotation","face","orientation","part","hanging","vertical_direction","attachment" -> Kind.REBUILD;
             case "north","south","east","west","up","down" -> {
                 if(wanted.is(Blocks.REDSTONE_WIRE))yield wireToggle(wanted,actual)?Kind.USE:Kind.MATCH;

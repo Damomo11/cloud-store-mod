@@ -157,6 +157,12 @@ public final class BuildSimEngine {
             if(scenario.equals("persistent_wrong_type"))placed=Blocks.COBBLESTONE.defaultBlockState();
             if(serverState(pos).getBlock() instanceof CandleBlock)candles++;
             held.shrink(1);echo(pos,placed);
+            if(placed.getBlock() instanceof ChestBlock && placed.getValue(ChestBlock.TYPE)!=ChestType.SINGLE){
+                var direction=ChestBlock.getConnectedDirection(placed);var partner=pos.relative(direction);
+                var before=serverState(partner);
+                var joined=before.updateShape(mc.level,mc.level,partner,direction.getOpposite(),pos,placed,mc.level.getRandom());
+                if(joined!=before)echo(partner,joined);
+            }
             if(placed.getBlock() instanceof DoorBlock)echo(pos.above(),placed.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
             if(placed.getBlock() instanceof BedBlock)echo(pos.relative(placed.getValue(BedBlock.FACING)),placed.setValue(BedBlock.PART,BedPart.HEAD));
             if(storm() && rollbacks==0 && placed.is(Blocks.STONE)){rollbacks++;later(12,()->echo(pos,Blocks.AIR.defaultBlockState()));}
@@ -336,6 +342,8 @@ public final class BuildSimEngine {
         if(args[0].equals("environment"))return;
         if(args[0].equals("all") || args[0].equals("supply_regressions"))SimSupplyRegressionTest.run(limit);
         if(args[0].equals("supply_regressions"))return;
+        if(args[0].equals("all") || args[0].equals("route_regressions"))SimRouteRegressionTest.run(limit);
+        if(args[0].equals("route_regressions"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}

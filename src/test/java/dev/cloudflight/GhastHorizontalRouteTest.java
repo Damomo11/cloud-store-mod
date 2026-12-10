@@ -2,6 +2,7 @@ package dev.cloudflight;
 
 import dev.cloudflight.building.GhastHorizontalRoute;
 import dev.cloudflight.building.GhastHorizontalRoute.Outcome;
+import java.util.*;
 import java.util.function.*;
 import net.minecraft.world.phys.*;
 
@@ -13,6 +14,8 @@ public final class GhastHorizontalRouteTest {
     }
     public static void main(String[] args)throws Exception{
         castleLanterns();
+        nearestDirect();
+        multiGoalMaze();
         // Captured eye/working height: a confirmed Y240 cube covers the missing Y239 centre.
         var from=new Vec3(-78938.21870310638,241.76149313848967,-37853.64739851264);
         var eyeOffset=new Vec3(-.58156175278,2.41999997615815,.12568571934);
@@ -68,6 +71,39 @@ public final class GhastHorizontalRouteTest {
         run(changing,(a,b)->{if(a.equals(b)&&a.x>5)visibleNow[0]=false;return true;},p->p.x>5&&visibleNow[0]);
         check(changing.outcome()==Outcome.SCENE_CHANGED&&changing.result().isEmpty(),"changed world returned a stale interaction stand or permanent unreachable verdict");
         System.out.println("Passed captured covered-block rejection without graph expansion, true3D direct stands, negative/fractional narrow passages, collision-safe compaction and honest failure outcomes");
+    }
+    static void nearestDirect(){
+        var from=new Vec3(-1,12,0);var nearest=from.add(.5,0,0);
+        var search=new GhastHorizontalRoute.Search(from,new Vec3(4,12,0),new AABB(-8,0,-8,12,20,8),7);
+        int[] sweeps={0};var probes=new ArrayList<Double>();
+        run(search,(start,end)->{sweeps[0]++;return true;},stand->{probes.add(from.distanceToSqr(stand));return stand.x>=nearest.x;});
+        check(search.result().equals(List.of(nearest))&&search.visited()==0&&search.candidates()<=6&&sweeps[0]==2,"near direct stand scanned the disc or built graph edges");
+        check(probes.equals(probes.stream().sorted().toList()),"candidate probes not nearest first");
+    }
+    static void multiGoalMaze(){
+        var from=new Vec3(-4,12,0);var centre=new Vec3(6,12,0);var bounds=new AABB(-5,0,-6,11,30,6);
+        var walls=List.of(new AABB(-2.8,0,-6,-2.7,30,3),new AABB(.7,0,-2,.8,30,6),new AABB(3.2,0,-6,3.3,30,1));
+        BiPredicate<Vec3,Vec3> edge=(start,end)->start.distanceToSqr(end)<=.501 && walls.stream().noneMatch(wall->wall.intersects(new AABB(start,end).inflate(.01)));
+        Predicate<Vec3> goal=pos->pos.distanceToSqr(centre)<=16&&pos.x>=3.5;
+        record Step(Vec3 pos,double cost){}
+        var queue=new PriorityQueue<>(Comparator.comparingDouble(Step::cost));queue.add(new Step(from,0));
+        var settled=new HashSet<Vec3>();double shortest=Double.POSITIVE_INFINITY;
+        while(!queue.isEmpty()){
+            var step=queue.remove();if(!settled.add(step.pos))continue;
+            if(goal.test(step.pos)){shortest=step.cost;break;}
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+                var next=step.pos.add(dx*.5,0,dz*.5);
+                if(next.x<bounds.minX||next.x>bounds.maxX||next.z<bounds.minZ||next.z>bounds.maxZ||settled.contains(next)||!edge.test(step.pos,next))continue;
+                queue.add(new Step(next,step.cost+next.distanceTo(step.pos)));
+            }
+        }
+        var checks=new HashMap<Vec3,Integer>();var search=new GhastHorizontalRoute.Search(from,centre,bounds,4);
+        run(search,(start,end)->{if(start.equals(end))checks.merge(start,1,Integer::sum);return edge.test(start,end);},goal);
+        check(search.outcome()==Outcome.FOUND&&search.visited()>0&&search.stands()>80,"multi-goal obstacle search was not exercised");
+        var last=from;double travelled=0;
+        for(var next:search.result()){check(edge.test(last,next),"unsafe compacted edge");travelled+=last.distanceTo(next);last=next;}
+        check(goal.test(last)&&Math.abs(travelled-shortest)<1e-8,"A* cost differs from independent Dijkstra reference");
+        for(var stand:checks.entrySet())check(stand.getValue()<=(stand.getKey().equals(last)?2:1),"repeated static clearance sweep: "+stand);
     }
     static void castleLanterns(){
         var origin=new Vec3(-79018.61250001192,111.38877347226806,-37770.00989923905);

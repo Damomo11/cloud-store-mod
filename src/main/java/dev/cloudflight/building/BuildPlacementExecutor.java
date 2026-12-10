@@ -104,11 +104,14 @@ final class BuildPlacementExecutor {
     }
     private BlockHitResult stackHit(BlockPos pos,BlockState wanted,BlockState actual,BlockItem item,double reach){
         var player=mc.player;
-        for(var face:Direction.values())for(var hit:GhastPlacement.placementHits(mc.level,player,player.getEyePosition(),pos,face,reach)){
-            var context=item.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(player,InteractionHand.MAIN_HAND,player.getMainHandItem(),hit));
-            if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
-            var next=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
-            if(next!=null && GhastBlockInteraction.advanced(wanted,actual,next))return hit;
+        for(var face:Direction.values()){
+            var hit=GhastPlacement.placementHit(mc.level,player,player.getEyePosition(),pos,face,reach,candidate->{
+                var context=item.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(player,InteractionHand.MAIN_HAND,player.getMainHandItem(),candidate));
+                if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())return null;
+                var next=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
+                return next!=null && GhastBlockInteraction.advanced(wanted,actual,next)?candidate:null;
+            });
+            if(hit!=null)return hit;
         }
         return null;
     }

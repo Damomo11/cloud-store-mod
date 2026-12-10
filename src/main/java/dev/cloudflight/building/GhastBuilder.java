@@ -821,16 +821,20 @@ public final class GhastBuilder {
         NoSupplySpace(String message){super(message);}
     }
     boolean canClickFrom(BlockPos p,BlockState wanted,Vec3 eye){
-        var actual=MC.level.getBlockState(p);double reach=MC.player.blockInteractionRange()-.15;
-        if(!actual.canBeReplaced())return GhastPlacement.visibleHit(MC.level,MC.player,eye,p,null,reach)!=null;
-        if(nativePlacement(p,wanted)){
-            var stack=stock.requiredItem(p,wanted);
-            if(stack.getItem() instanceof BlockItem item)return GhastNativePlacement.click(MC.player,eye,p,wanted,item,stack)!=null;
+        return clickTest(p,wanted,MC.level.getBlockState(p),nativePlacement(p,wanted)).test(eye);
+    }
+    java.util.function.Predicate<Vec3> clickTest(BlockPos pos,BlockState wanted,BlockState actual,boolean nativeClick){
+        double reach=MC.player.blockInteractionRange()-.15;
+        if(!actual.canBeReplaced())return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,pos,null,reach)!=null;
+        if(nativeClick){
+            var stack=stock.requiredItem(pos,wanted);
+            if(stack.getItem() instanceof BlockItem item)return eye->GhastNativePlacement.click(MC.player,eye,pos,wanted,item,stack)!=null;
         }
-        var side=GhastPlacement.supportAt(MC.level,p,wanted);
-        if(side==null)return mapSession.realFace(p,eye)!=null;
-        return GhastPlacement.visibleHit(MC.level,MC.player,eye,p.relative(side),side.getOpposite(),reach)!=null
-            || GhastPlacement.lanternSideHit(MC.player,eye,p,wanted,reach)!=null;
+        var side=GhastPlacement.supportAt(MC.level,pos,wanted);
+        if(side==null)return eye->mapSession.realFace(pos,eye)!=null;
+        var support=pos.relative(side);
+        return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,support,side.getOpposite(),reach)!=null
+            || GhastPlacement.lanternSideHit(MC.player,eye,pos,wanted,reach)!=null;
     }
     void prune() {
         var completed=new ArrayList<BlockPos>();

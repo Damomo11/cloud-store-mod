@@ -7,11 +7,12 @@ python3 test-build-sim.py --minecraft 26.3
 python3 test-build-sim.py --minecraft 26.1.2
 python3 test-build-sim.py --minecraft all --scenario environment
 python3 test-build-sim.py --minecraft all --scenario supply_regressions
+python3 test-build-sim.py --minecraft all --scenario route_regressions
 python3 test-build-sim.py --scenario fuzz --seeds 36 --max-ticks 25000
 python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic --latency 1:4 --loss 0.1
 ```
 
-`--scenario` 可选 `normal`、`tricky_blocks`、`fault_storm`、`supply_refill`、`supply_regressions`、`redline_l3`、`stateless_recovery`、`executor_interactions`、`environment` 和 `fuzz`。`supply_regressions` 检查珊瑚扇和告示牌首次放置、单格补货上限、散装潜影盒建材、空桶合并、单槽分步含水施工及堆肥桶安全延后。默认 `all` 包含环境自检、上述建造剧本、24 个固定随机种子和 150 层吞吐用例。`--max-ticks` 是每次施工的硬上限。设为 25000 以下会跳过额外的吞吐用例。`--litematic` 单独回放所选文件。网络故障剧本按默认参数验收。
+`--scenario` 可选 `normal`、`tricky_blocks`、`fault_storm`、`supply_refill`、`supply_regressions`、`route_regressions`、`redline_l3`、`stateless_recovery`、`executor_interactions`、`environment` 和 `fuzz`。`supply_regressions` 检查珊瑚扇和告示牌首次放置、单格补货上限、散装潜影盒建材、空桶合并、单槽分步含水施工及堆肥桶安全延后。`route_regressions` 检查成排双箱的两次原生放置与服务端合箱回执、屋檐上下的两段式切层，以及飞行中出现新遮挡时排除失败柱位再入层。默认 `all` 包含环境自检、上述建造剧本、24 个固定随机种子和 150 层吞吐用例。`--max-ticks` 是每次施工的硬上限。设为 25000 以下会跳过额外的吞吐用例。`--litematic` 单独回放所选文件。网络故障剧本按默认参数验收。
 
 ## 测量什么
 
@@ -23,3 +24,19 @@ python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic -
 - 本地原理图用原生压缩 NBT 和 Litematica 位数组解码，多区、负尺寸、方块属性按目标版本注册表读取。区域保留相对位置，最低目标通常平移至 Y64 并铺测试支撑。限制为 128 MiB 解压数据、800 万区域体素、50 万个非空气目标；未知方块、冲突区域或超过世界范围会报错。回放不是完整服务端：不模拟红石、实体 AI、方块实体 NBT 或任意模组规则，也不代替隔离 Fabric 环境的 EMT 接口测试。
 
 `test.py` 在每个目标版本自动运行默认套件。需要在无监听权限的环境隔离运行版本专项时，使用 `python3 test.py --minecraft all --targets-only`；它不代替共享登录及 HTTP 服务测试。
+
+## 千建筑压测：第二批现场回放
+
+2026-12-10，使用千建筑语料的 `BatchBenchRunner` 串行回放下列七座，延迟 0–2 ticks、无丢包、每座最多 30,000 ticks / 15 秒。表中毫秒为施工闭环墙钟时间，不含 JVM 启动、编译或原理图解码。14 次回放均为 `COMPLETE`；该状态允许服务端未确认的方块进入遗留清单，不等于逐格建成。
+
+| 样本 | 26.3（ms） | 26.1.2（ms） | 已确认 / 目标（两版相同） |
+|---|---:|---:|---:|
+| 0324 hoglin farm | 434 | 440 | 412 / 423 |
+| 0346 honey & wax | 411 | 392 | 471 / 477 |
+| 0722 moss farm | 1,421 | 1,274 | 4,269 / 4,358 |
+| 0634 house | 973 | 900 | 2,364 / 2,376 |
+| 0592 raid farm | 395 | 324 | 1,547 / 1,757 |
+| 0469 mud farm | 235 | 188 | 896 / 900 |
+| 0583 mud & concrete | 428 | 374 | 1,596 / 1,600 |
+
+26.3 修前：0324 在 15,182 ms 内对 51 个坐标做了 121 次搜索（全部 `NO_VIEW`）；0346 在 15,146 ms 内对 47 个坐标做了 119 次（113 次 `NO_VIEW`）。主要重复目标是双箱：原版先放出朝向正确的单箱，第二半放置才合箱。修后两版分别只需 0、21 次搜索；单箱回执仍不算双箱完成。0634 在两版各执行了两次侧移切层。0469、0583 在第一批修复后已能完成，本次修前和修后 `print_stalled` 都为 0，各有 4 个等待环境生成的遗留格；0346 两版各有 2 次停滞后继续推进，并未循环。

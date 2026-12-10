@@ -15,6 +15,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.AbstractCandleBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.properties.Half;
@@ -26,6 +28,11 @@ public final class GhastBlockMatchTest {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
         registryCoverage();
+        var single=Blocks.CHEST.defaultBlockState();var left=single.setValue(ChestBlock.TYPE,ChestType.LEFT);
+        if(GhastProjectionPlan.matches(left,single)||GhastProjectionPlan.requiresRepair(left,single)
+                || !GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.FACING,single.getValue(ChestBlock.FACING).getOpposite()))
+                || !GhastProjectionPlan.requiresRepair(left,single.setValue(ChestBlock.TYPE,ChestType.RIGHT)))
+            throw new AssertionError("partial double chest was confirmed, mined, or confused with a wrong orientation");
         var bed=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed"));
         for(var facing:Direction.Plane.HORIZONTAL)
             if(!GhastPrinter.requiresLook(bed.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING,facing)))
@@ -154,7 +161,8 @@ public final class GhastBlockMatchTest {
                         case "shape" -> block instanceof StairBlock?Kind.MATCH:Kind.REBUILD;
                         case "attached" -> block instanceof net.minecraft.world.level.block.CeilingHangingSignBlock?Kind.REBUILD:Kind.MATCH;
                         case "mode" -> block==Blocks.COMPARATOR?Kind.USE:Kind.CONTEXT;
-                        case "type" -> block instanceof SlabBlock && state.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
+                        case "type" -> block instanceof ChestBlock && actual.getValue(ChestBlock.TYPE)==ChestType.SINGLE?Kind.CONTEXT:
+                            block instanceof SlabBlock && state.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
                         case "bottom" -> block==Blocks.SCAFFOLDING?Kind.MATCH:Kind.REBUILD;
                         case "open" -> block==Blocks.BARREL || block==Blocks.IRON_DOOR || block==Blocks.IRON_TRAPDOOR
                                 || state.hasProperty(BlockStateProperties.POWERED) && state.getValue(BlockStateProperties.POWERED)?Kind.MATCH:Kind.USE;

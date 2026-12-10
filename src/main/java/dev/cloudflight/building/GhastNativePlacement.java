@@ -20,26 +20,29 @@ public final class GhastNativePlacement {
     }
     static Click click(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,BlockItem item,ItemStack stack){
         var world=player.level();var reach=player.blockInteractionRange();
-        var hits=new ArrayList<BlockHitResult>();
-        for(var side:Direction.values()){
-            var neighbor=pos.relative(side);
-            if(!GhastPlacement.nativeSide(wanted,side) || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
-            hits.addAll(GhastPlacement.placementHits(world,player,eye,neighbor,side.getOpposite(),reach));
-        }
-        var lantern=GhastPlacement.lanternSideHit(player,eye,pos,wanted,reach);if(lantern!=null)hits.add(lantern);
         float yaw=player.getYRot(),pitch=player.getXRot();
         try{
             int looks=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16)?28:20;
-            for(var hit:hits)for(int pose=-1;pose<looks;pose++){
-                player.setYRot(pose<0?yaw:pose<12?pose%4*90:looks==28?(pose-12)*22.5f:(pose-12)*45+22.5f);
-                player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
-                var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
-                if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
-                var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
-                if(placed!=null && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)
-                    return new Click(hit,player.getYRot(),player.getXRot());
+            java.util.function.Function<BlockHitResult,Click> tryHit=hit->{
+                for(int pose=-1;pose<looks;pose++){
+                    player.setYRot(pose<0?yaw:pose<12?pose%4*90:looks==28?(pose-12)*22.5f:(pose-12)*45+22.5f);
+                    player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
+                    var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
+                    if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
+                    var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
+                    if(placed!=null && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)
+                        return new Click(hit,player.getYRot(),player.getXRot());
+                }
+                return null;
+            };
+            for(var side:Direction.values()){
+                var neighbor=pos.relative(side);
+                if(!GhastPlacement.nativeSide(wanted,side) || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
+                var click=GhastPlacement.placementHit(world,player,eye,neighbor,side.getOpposite(),reach,tryHit);
+                if(click!=null)return click;
             }
-            return null;
+            var lantern=GhastPlacement.lanternSideHit(player,eye,pos,wanted,reach);
+            return lantern==null?null:tryHit.apply(lantern);
         }finally{player.setYRot(yaw);player.setXRot(pitch);}
     }
     public static Action select(LocalPlayer player,BlockPos pos,BlockState wanted,Action action){
