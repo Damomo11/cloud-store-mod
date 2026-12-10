@@ -8,6 +8,7 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.*;
+import net.minecraft.network.protocol.game.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.entity.ai.attributes.*;
@@ -22,6 +23,7 @@ import net.minecraft.world.phys.*;
 public final class GhastBuilderControlTest {
     static sun.misc.Unsafe memory;
     static Minecraft client;
+    static RegistryAccess registries;
     static HappyGhast mount;
     static Map<BlockPos,BlockState> blocks;
     static GhastBuildJournal journal;
@@ -91,7 +93,7 @@ public final class GhastBuilderControlTest {
     static void acknowledged(GhastBuilder run,BlockPos p)throws Exception{var wanted=current(run).get(p);blocks.put(p,wanted);echoes(run).put(p,wanted);}
     static void stock(Item... items){var map=new LinkedHashMap<Item,Long>();for(var item:items)map.put(item,64L);GhastInventory.have=map;}
     static void boot()throws Exception{
-        SimVanillaData.load();
+        registries=SimVanillaData.load();
         var uf=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");uf.setAccessible(true);memory=(sun.misc.Unsafe)uf.get(null);
         client=(Minecraft)memory.allocateInstance(Minecraft.class);field(Minecraft.class,"instance").set(null,client);
         var world=GhastPlacementTest.class.getDeclaredMethod("world");world.setAccessible(true);client.level=(net.minecraft.client.multiplayer.ClientLevel)world.invoke(null);
@@ -313,7 +315,23 @@ public final class GhastBuilderControlTest {
             channel.writeInbound(packet);channel.readInbound();GhastPacketTrace.generation();
             check(!GhastPacketTrace.applied(listener,packet),"previous projection packet survived rescan");
             channel.writeInbound(packet);channel.readInbound();check(!GhastPacketTrace.applied(new Object(),packet),"old connection supplied an echo");
-            channel.writeInbound(packet);channel.readInbound();check(GhastPacketTrace.applied(listener,packet)&&!GhastPacketTrace.applied(listener,packet),"duplicate or dropped applied packet");channel.finishAndReleaseAll();
+            channel.writeInbound(packet);channel.readInbound();check(GhastPacketTrace.applied(listener,packet)&&!GhastPacketTrace.applied(listener,packet),"duplicate or dropped applied packet");
+            var chunkSection=new net.minecraft.world.level.chunk.LevelChunkSection(net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries));
+            chunkSection.setBlockState(0,0,0,stone);
+            var section=new ClientboundSectionBlocksUpdatePacket(SectionPos.of(p),new it.unimi.dsi.fastutil.shorts.ShortOpenHashSet(new short[]{SectionPos.sectionRelativePos(p)}),chunkSection);
+            var bytes=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),registries);
+            bytes.writeInt(0).writeInt(0);bytes.writeZero(9);
+            var chunk=ClientboundLevelChunkWithLightPacket.STREAM_CODEC.decode(bytes);bytes.release();
+            var bundle=new ClientboundBundlePacket(List.of(packet,new ClientboundBundlePacket(List.of(section,chunk))));
+            for(boolean stale:List.of(true,false)){
+                channel.writeInbound(bundle);check(channel.readInbound()==bundle,"bundle changed on receipt");if(stale)GhastPacketTrace.generation();
+                for(var child:List.of(packet,section,chunk)){
+                    echoes(packets).clear();GhastPacketTrace.worldApplied(listener,child);
+                    check((echoes(packets).get(p)==stone)!=stale,"wrong bundle accounting: "+child.type()+" stale="+stale);
+                    echoes(packets).clear();GhastPacketTrace.worldApplied(listener,child);check(echoes(packets).isEmpty(),"bundle child applied twice");
+                }
+            }
+            channel.finishAndReleaseAll();
             ((Set<BlockPos>)get(packets,"pendingEvidence")).add(p);call(packets,"deferPlacement",p,"await receipt");
             blocks.remove(p);GhastBuilder.blockEcho(p,Blocks.AIR.defaultBlockState());
             check(current(packets).containsKey(p)&&!ledger(packets).excluded(p),"authoritative rejection did not reopen current stop");

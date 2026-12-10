@@ -54,6 +54,11 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         stationaryFallback=true;fallbackProgress=false;discardApproach();session.flight.fixedCamera(false);
         session.faultEvent(LOCAL_RECOVER,"cruise_degraded_to_stationary",Map.of("reason",reason,"layer",session.layer,"confirmed",session.confirmed));
     }
+    void rejectAirProtocol(BlockPos pos,BlockState wanted){
+        session.recordLocal("printer_protocol_silent",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
+        degradeCruise("v3_air_no_progress");continuous=false;session.printer.pause();session.flight.coast();
+        if(!session.mapArt())session.transition("choose","V3 多次无进展，改用原生点击与定点施工");
+    }
     public void discardApproach(){
         missedFaceTarget=null;
         workRoute=null;route=List.of();stop=clearanceRaises=0;activeLeg=-1;baseWorkY=Double.NaN;

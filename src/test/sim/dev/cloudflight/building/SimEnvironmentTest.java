@@ -62,7 +62,7 @@ final class SimEnvironmentTest {
     }
 
     private static BlockState placeOn(BuildSimEngine sim,BlockPos support,Item item){
-        var inventory=rider.getInventory();inventory.setItem(inventory.getSelectedSlot(),new ItemStack(item));
+        sim.inventory.stock(rider.getInventory().getSelectedSlot(),new ItemStack(item));
         clickTop(sim,support);sim.drain();return sim.serverState(support.above());
     }
 
@@ -119,7 +119,7 @@ final class SimEnvironmentTest {
         check(sim.serverState(leave).isAir() && rider.getInventory().countItem(Items.STONE)==3,
             "a rejected request changed inventory or world after the rider left reach");
         position(new Vec3(-2,65.8,0));clickTop(sim,leave.below());
-        var inventory=rider.getInventory();inventory.setItem(inventory.getSelectedSlot(),ItemStack.EMPTY);
+        sim.inventory.stock(rider.getInventory().getSelectedSlot(),ItemStack.EMPTY);
         time=15;sim.drain();check(sim.serverState(leave).isAir(),"server consumed a removed inventory stack");
     }
 

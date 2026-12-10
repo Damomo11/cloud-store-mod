@@ -46,6 +46,9 @@ final class BuildReconciler {
         if(MC.player.getFoodData().getFoodLevel()<=6)throw new IllegalStateException("角色需要补充食物");
         GhastPacketTrace.drain();
         session.checkMountHealth();
+        if(session.stock.inventory.merging()){
+            session.printer.pause();session.stock.inventory.tickMerge();return;
+        }
         var screen=MinecraftCompat.screen(MC);
         if(screen!=null && !(session.stock.inventory.active() && screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container
                 && container.getMenu()==MC.player.containerMenu && MC.player.containerMenu instanceof net.minecraft.world.inventory.ShulkerBoxMenu))
@@ -259,9 +262,9 @@ final class BuildReconciler {
                 session.deferPlacement(e.getKey(),session.plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
             session.transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
+        if(!session.stock.layerMaterialsChecked && session.stock.inventory.mergeOneStack())return;
         var loose=GhastInventory.counts(false);
         if(!session.stock.layerMaterialsChecked){
-            if(session.stock.inventory.mergeOneStack())return;
             var window=session.stock.windowDemand();session.stock.layerMaterialsChecked=true;
             if(session.stock.currentWindow.entrySet().stream().anyMatch(e->loose.getOrDefault(e.getKey(),0L)<e.getValue())){
                 session.stock.routeRefill=false;session.stock.supply=null;session.stock.back("supply");session.supplyWindow=window;return;

@@ -65,6 +65,8 @@ public final class SimClient {
     private static sun.misc.Unsafe memory;
     private static MethodHandle ridden;
     private static EntityDimensions mountSize;
+    private static Object screenOwner;
+    private static net.minecraft.client.gui.screens.Screen containerScreen;
     private static final Map<String,Field> fields=new HashMap<>();
 
     static Field field(Class<?> type,String name){return fields.computeIfAbsent(type.getName()+":"+name,key->{
@@ -72,6 +74,8 @@ public final class SimClient {
         throw new AssertionError(key);
     });}
     static void set(Object target,String field,Object value){try{field(target.getClass(),field).set(target,value);}catch(IllegalAccessException e){throw new AssertionError(e);}}
+    static boolean serverInputSneaking(){return serverInput.shift();}
+    static void openScreen(){set(screenOwner,"screen",containerScreen);}
     static <T> T allocate(Class<T> type)throws Exception{return type.cast(memory.allocateInstance(type));}
     private static <T> T device(Class<T> type,Class<?> hooks)throws Exception{
         var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);
@@ -87,6 +91,7 @@ public final class SimClient {
         writer.visitEnd();return type.cast(allocate(MethodHandles.lookup().defineClass(writer.toByteArray())));
     }
     public static final class World {
+        public static net.minecraft.world.flag.FeatureFlagSet enabledFeatures(){return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;}
         static final net.minecraft.world.attribute.EnvironmentAttributeSystem environment=net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
         public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}
         public static RegistryAccess registryAccess(){return registries;}
@@ -134,6 +139,7 @@ public final class SimClient {
     }
     public static final class Chat {public static void addClientSystemMessage(net.minecraft.network.chat.Component ignored){}}
     public static final class Passenger {
+        public static void updateTutorialInventoryAction(ItemStack cursor,ItemStack slot,net.minecraft.world.inventory.ClickAction action){}
         public static float getHealth(){return 20;}
         public static boolean isShiftKeyDown(){return shift;}
         public static void setShiftKeyDown(boolean value){shift=value;}
@@ -152,8 +158,10 @@ public final class SimClient {
         BuildSimEngine.active.send(()->{serverYaw=yaw;serverPitch=pitch;});
     }
     public static final class Connection {
+        public static net.minecraft.network.HashedPatchMap.HashGenerator decoratedHashOpsGenenerator(){return Object::hashCode;}
         public static void send(Packet<?> packet){
-            if(packet instanceof ServerboundPlayerInputPacket input){
+            if(packet instanceof net.minecraft.network.protocol.game.ServerboundContainerClickPacket click)BuildSimEngine.active.inventory.click(click);
+            else if(packet instanceof ServerboundPlayerInputPacket input){
                 inputPackets++;BuildSimEngine.active.send(()->serverInput=input.input());
             }else if(packet instanceof ServerboundMovePlayerPacket move && move.hasRotation())
                 sendLook(move.getYRot(sentYaw),move.getXRot(sentPitch));
@@ -176,8 +184,8 @@ public final class SimClient {
                 var state=sim.serverState(pos);
                 if(!sim.canInteract(pos) || !state.hasProperty(waterlogged) || state.getValue(waterlogged)==fill || player.getInventory().getItem(slot)!=stack)return;
                 sim.buckets++;var result=fill?Items.BUCKET:Items.WATER_BUCKET;
-                if(stack.getCount()==1)player.getInventory().setItem(slot,new ItemStack(result));
-                else{stack.shrink(1);sim.add(result,1);}
+                if(stack.getCount()==1)sim.inventory.stock(slot,new ItemStack(result));
+                else{sim.inventory.slots.getItem(slot).shrink(1);stack.shrink(1);sim.add(result,1);}
                 sim.echo(pos,state.setValue(waterlogged,fill));
             });return InteractionResult.SUCCESS;
         }
@@ -189,19 +197,12 @@ public final class SimClient {
         public static boolean continueDestroyBlock(BlockPos pos,Direction side){BuildSimEngine.active.miningContinues++;return true;}
         public static void stopDestroyBlock(){}
         public static void handleContainerInput(int menu,int slot,int button,net.minecraft.world.inventory.ContainerInput input,Player player){
-            var window=player.inventoryMenu;var inv=player.getInventory();
+            var window=player.inventoryMenu;
             if(player!=rider || player.containerMenu!=window || menu!=window.containerId || slot<9 || slot>=45)throw new AssertionError("invalid inventory window or slot");
             if(input==net.minecraft.world.inventory.ContainerInput.SWAP && slot<36 && button>=0 && button<9 && window.getCarried().isEmpty()){
-                var old=inv.getItem(button);inv.setItem(button,inv.getItem(slot));inv.setItem(slot,old);return;
+                BuildSimEngine.active.inventory.swap(slot,button);return;
             }
-            if(input!=net.minecraft.world.inventory.ContainerInput.PICKUP || button!=0)throw new AssertionError("unexpected inventory action");
-            int index=slot<36?slot:slot-36;var target=inv.getItem(index);var cursor=window.getCarried();
-            if(cursor.isEmpty()){window.setCarried(target);inv.setItem(index,ItemStack.EMPTY);}
-            else if(target.isEmpty()){inv.setItem(index,cursor);window.setCarried(ItemStack.EMPTY);}
-            else if(ItemStack.isSameItemSameComponents(cursor,target)){
-                int amount=Math.min(cursor.getCount(),target.getMaxStackSize()-target.getCount());target.grow(amount);cursor.shrink(amount);
-                if(cursor.isEmpty())window.setCarried(ItemStack.EMPTY);
-            }else throw new AssertionError("unexpected swap of unlike stacks during merge");
+            throw new AssertionError("unexpected predicted inventory action");
         }
         public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
     }
@@ -222,13 +223,14 @@ public final class SimClient {
         ghast.setId(1);rider.setId(2);
         rider.input=new ClientInput();set(rider,"eyeHeight",1.62f);set(rider,"level",mc.level);set(ghast,"level",mc.level);
         var gui=allocate(net.minecraft.client.gui.Gui.class);set(mc,"gui",gui);Object hud=gui;
+        try{Minecraft.class.getDeclaredField("screen");screenOwner=mc;}catch(NoSuchFieldException newer){screenOwner=gui;}
+        containerScreen=allocate(net.minecraft.client.gui.screens.inventory.ContainerScreen.class);
         try{var member=gui.getClass().getField("hud");hud=allocate(member.getType());set(gui,"hud",hud);}catch(NoSuchFieldException older){}
         set(hud,"chat",device(net.minecraft.client.gui.components.ChatComponent.class,Chat.class));
         set(rider,"connection",device(ClientPacketListener.class,Connection.class));set(rider.connection,"playerInfoMap",new HashMap<>());
         set(mc,"gameMode",device(MultiPlayerGameMode.class,Interaction.class));set(mc,"options",allocate(Options.class));
         for(String name:List.of("keyUp","keyDown","keyLeft","keyRight","keyJump","keyShift"))set(mc.options,name,allocate(KeyMapping.class));
         set(rider,"attributes",new AttributeMap(Player.createAttributes().build()));rider.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
-        rider.containerMenu=allocate(net.minecraft.world.inventory.InventoryMenu.class);rider.containerMenu.setCarried(ItemStack.EMPTY);set(rider,"inventoryMenu",rider.containerMenu);
         set(ghast,"attributes",new AttributeMap(HappyGhast.createAttributes().build()));set(ghast,"equipment",new EntityEquipment());
         set(ghast,"uuid",new UUID(0,1));set(ghast,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:happy_ghast")));set(rider,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:player")));set(rider,"foodData",new FoodData());
         var vanilla=ghast.getType().getDimensions();ghast.getAttribute(Attributes.SCALE).setBaseValue(1.4f/vanilla.width());mountSize=ghast.getDimensions(Pose.STANDING);
@@ -239,10 +241,12 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        set(screenOwner,"screen",null);
         blockEntities.clear();frames.clear();
         for(var level:List.of(mc.level,projection))level.getRandom().setSeed(0L);
         readingServer=false;serverInput=Input.EMPTY;serverYaw=serverPitch=sentYaw=sentPitch=0;
         var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
+        rider.containerMenu=new net.minecraft.world.inventory.InventoryMenu(rider.getInventory(),true,rider);set(rider,"inventoryMenu",rider.containerMenu);
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
         rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
     }

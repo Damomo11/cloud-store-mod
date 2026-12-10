@@ -14,7 +14,9 @@ final class BuildCellLedger {
     final Map<BlockPos,Integer> intentTick=new HashMap<>(),placeAttempts=new HashMap<>(),missingSince=new HashMap<>();
     static final int MAX_SHORTAGE_RETRIES=3;
     private final Map<BlockPos,Integer> shortageRetries=new HashMap<>();
-    private final Set<BlockPos> protocolIntents=new HashSet<>();
+    static final int RECEIPT_WINDOW=12,MAX_SILENT_V3=3;
+    private record ProtocolIntent(BlockState wanted,int tick,int attempts){}
+    private final Map<BlockPos,ProtocolIntent> protocolIntents=new HashMap<>();
     final Map<BlockPos,BlockState> adjustmentBefore=new HashMap<>(),lastNativeFailure=new HashMap<>();
     final Set<BlockPos> nativePlacement=new HashSet<>(),missed=new LinkedHashSet<>(),localTried=new HashSet<>();
     final Set<BlockPos> replacements=new HashSet<>(),materialShortages=new HashSet<>(),batchShortages=new LinkedHashSet<>();
@@ -28,14 +30,25 @@ final class BuildCellLedger {
     int recordIntent(BlockPos pos,int tick,BlockState adjustment,boolean protocol){
         var cell=pos.immutable();
         echoed.remove(cell);pendingEvidence.add(cell);intentTick.put(cell,tick);
-        if(protocol)protocolIntents.add(cell);else protocolIntents.remove(cell);
+        if(protocol){
+            var previous=protocolIntents.get(cell);var wanted=current.get(cell);
+            protocolIntents.put(cell,new ProtocolIntent(wanted,tick,previous!=null && previous.wanted()==wanted?previous.attempts()+1:1));
+        }else protocolIntents.remove(cell);
         if(adjustment!=null)adjustmentBefore.put(cell,adjustment);else adjustmentBefore.remove(cell);
         return placeAttempts.merge(cell,1,Integer::sum);
     }
     boolean learnRejectedProtocol(BlockPos pos,BlockState wanted,BlockState actual,boolean matches,int threshold){
-        return !actual.isAir() && protocolIntents.remove(pos) && !matches
+        return !actual.isAir() && protocolIntents.remove(pos)!=null && !matches
             && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD
             && rememberNative(pos,wanted,threshold);
+    }
+    boolean awaitingProtocol(BlockPos pos,int tick){
+        var intent=protocolIntents.get(pos);return intent!=null && tick-intent.tick()<RECEIPT_WINDOW;
+    }
+    boolean learnSilentProtocol(BlockPos pos,BlockState wanted,BlockState actual,int tick,int samples){
+        var intent=protocolIntents.get(pos);
+        if(!actual.isAir() || intent==null || intent.wanted()!=wanted || intent.attempts()<MAX_SILENT_V3 || awaitingProtocol(pos,tick))return false;
+        protocolIntents.remove(pos);return rememberNative(pos,wanted,samples);
     }
     boolean rememberNative(BlockPos pos,BlockState wanted,int threshold){
         if(!nativePlacementStates.contains(wanted)){

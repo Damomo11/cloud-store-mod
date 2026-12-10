@@ -224,6 +224,7 @@ final class BuildSupplyCoordinator {
         session.transition(next,"核对现场和回执后，不再重复空补货");return true;
     }
     void supplyAtAnchor()throws Exception {
+        if(inventory.merging())return;
         if(supply==null){
             if(!session.reconciling && inventory.mergeOneStack())return;
             if(!session.reconciling && !session.mapArt()){

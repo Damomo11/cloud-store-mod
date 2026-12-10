@@ -15,11 +15,39 @@ public final class GhastPacketTrace {
     private static final ConcurrentLinkedQueue<Object> incoming=new ConcurrentLinkedQueue<>();
     private static volatile Object connection;
     private static volatile long epoch;
-    private static final java.util.Map<Object,Long> epochs=java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
-    public static void generation(){epoch++;incoming.clear();epochs.clear();}
-    public static boolean applied(Object listener,Object packet){
+    private static final java.util.Map<Object,Long> epochs=new java.util.IdentityHashMap<>();
+    public static synchronized void generation(){epoch++;incoming.clear();epochs.clear();}
+    static long epoch(){return epoch;}
+    public static synchronized boolean applied(Object listener,Object packet){
         Long received=epochs.remove(packet);
         return received!=null&&received==epoch&&Minecraft.getInstance().getConnection()==listener&&GhastBuilder.active();
+    }
+    public static void worldApplied(Object listener,net.minecraft.network.protocol.Packet<?> packet){
+        if(!applied(listener,packet))return;
+        if(packet instanceof ClientboundBlockUpdatePacket single)GhastBuilder.blockEcho(single.getPos(),single.getBlockState());
+        else if(packet instanceof ClientboundSectionBlocksUpdatePacket section)section.runUpdates(GhastBuilder::blockEcho);
+        else if(packet instanceof ClientboundLevelChunkWithLightPacket chunk)GhastBuilder.chunkSnapshot(MinecraftCompat.chunkX(chunk),MinecraftCompat.chunkZ(chunk));
+    }
+    private static synchronized void receive(BooleanSupplier active,Object packet){
+        if(active.getAsBoolean())mark(packet,epoch);
+    }
+    private static void mark(Object packet,long generation){
+        if(packet instanceof ClientboundBundlePacket bundle){
+            for(var child:bundle.subPackets())mark(child,generation);
+            return;
+        }
+        boolean inventory=packet instanceof ClientboundContainerSetContentPacket || packet instanceof ClientboundContainerSetSlotPacket
+            || packet instanceof ClientboundSetCursorItemPacket || packet instanceof ClientboundSetPlayerInventoryPacket
+            || packet instanceof ClientboundOpenScreenPacket || packet instanceof ClientboundContainerClosePacket;
+        if(inventory || packet instanceof ClientboundBlockUpdatePacket || packet instanceof ClientboundSectionBlocksUpdatePacket
+                || packet instanceof ClientboundLevelChunkWithLightPacket){
+            if(epochs.size()>=65536){epochs.clear();epoch++;}
+            epochs.put(packet,generation);
+        }
+        if(packet instanceof ClientboundContainerSetContentPacket || packet instanceof ClientboundContainerSetSlotPacket
+                || packet instanceof ClientboundSetPassengersPacket || packet instanceof ClientboundRemoveEntitiesPacket
+                || packet instanceof ClientboundDamageEventPacket damage && GhastBuilder.tracesEntity(damage.entityId())
+                || packet instanceof ClientboundSetEntityDataPacket data && GhastBuilder.tracesEntity(data.id()))incoming.add(packet);
     }
     private GhastPacketTrace() {}
     public static void install() throws Exception {
@@ -37,11 +65,7 @@ public final class GhastPacketTrace {
         return new ChannelDuplexHandler() {
                 private Boolean lastShift;
                 @Override public void channelRead(ChannelHandlerContext ctx,Object msg)throws Exception {
-                    if(active.getAsBoolean() && (msg instanceof ClientboundBlockUpdatePacket || msg instanceof ClientboundSectionBlocksUpdatePacket || msg instanceof ClientboundLevelChunkWithLightPacket) && epochs.size()<65536)epochs.put(msg,epoch);
-                    if(active.getAsBoolean() && (msg instanceof ClientboundContainerSetContentPacket || msg instanceof ClientboundContainerSetSlotPacket
-                            || msg instanceof ClientboundSetPassengersPacket || msg instanceof ClientboundRemoveEntitiesPacket
-                            || msg instanceof ClientboundDamageEventPacket d && GhastBuilder.tracesEntity(d.entityId())
-                            || msg instanceof ClientboundSetEntityDataPacket data && GhastBuilder.tracesEntity(data.id())))incoming.add(msg);
+                    receive(active,msg);
                     super.channelRead(ctx,msg);
                 }
                 @Override public void write(ChannelHandlerContext ctx,Object msg,ChannelPromise promise)throws Exception {

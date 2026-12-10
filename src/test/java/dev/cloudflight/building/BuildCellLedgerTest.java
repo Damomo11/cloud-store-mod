@@ -44,6 +44,13 @@ public final class BuildCellLedgerTest {
         check(!cells.learnRejectedProtocol(second,stone,wrong,true,2),"accepted equivalent state trained a rejection");
         cells.recordIntent(second,15,null,false);
         check(!cells.learnRejectedProtocol(second,stone,wrong,false,2),"non-V3 action trained a rejection");
+        for(int attempt=1;attempt<=BuildCellLedger.MAX_SILENT_V3;attempt++){
+            int sent=100*attempt;cells.recordIntent(second,sent,null,true);
+            cells.receive(second,stone,air,false);
+            check(!cells.learnSilentProtocol(second,stone,air,sent+1,1) && cells.awaitingProtocol(second,sent+1),"early air trained twice or skipped receipt grace");
+            check(cells.learnSilentProtocol(second,stone,air,sent+BuildCellLedger.RECEIPT_WINDOW,1)==(attempt==BuildCellLedger.MAX_SILENT_V3),"wrong silent rejection threshold");
+        }
+        check(!cells.learnSilentProtocol(second,stone,air,500,1) && cells.nativePlacementStates.contains(stone),"silent evidence reused or not learned");
         for(int cycle=0;cycle<BuildCellLedger.MAX_SHORTAGE_RETRIES;cycle++){
             check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED,"shortage budget spent too early");
             check(cells.queueShortage(first)==BuildCellLedger.Shortage.ABSENT,"queued twice");

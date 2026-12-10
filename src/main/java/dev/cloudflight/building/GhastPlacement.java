@@ -18,6 +18,10 @@ import net.minecraft.world.level.block.state.properties.*;
 /** Native support clicks and camera alignment are separate placement requirements. */
 public final class GhastPlacement {
     private GhastPlacement(){}
+    static boolean serverSupportsV3(){
+        return net.minecraft.client.Minecraft.getInstance().isLocalServer() || fi.dy.masa.litematica.data.EntityDataManager.getInstance().hasServuxServer()
+            || fi.dy.masa.litematica.data.DataManager.hasServuxServer();
+    }
     /** Doors, tall plants and beds create their other cell in the same placement. */
     public static boolean secondary(BlockState state){
         return state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
@@ -54,6 +58,32 @@ public final class GhastPlacement {
     }
     static boolean nativeItem(BlockState state){
         return state.getBlock().asItem() instanceof StandingAndWallBlockItem || state.hasProperty(BlockStateProperties.ROTATION_16);
+    }
+    static boolean interactiveSupport(LocalPlayer player,BlockPos pos){
+        var level=player.level();var state=level.getBlockState(pos);var block=state.getBlock();
+        return block instanceof AbstractChestBlock || block instanceof BarrelBlock || block instanceof HopperBlock
+            || block instanceof ShulkerBoxBlock || block instanceof AbstractFurnaceBlock || block instanceof DispenserBlock
+            || block instanceof BrewingStandBlock || block instanceof CraftingTableBlock || block instanceof AnvilBlock
+            || block instanceof EnchantingTableBlock || block instanceof LecternBlock || block instanceof DoorBlock
+            || block instanceof TrapDoorBlock || block instanceof FenceGateBlock || block instanceof ButtonBlock
+            || block instanceof LeverBlock || block instanceof DiodeBlock || block instanceof NoteBlock || block instanceof BellBlock
+            || block instanceof BedBlock || block instanceof DaylightDetectorBlock || block instanceof SignBlock
+            || block instanceof ChiseledBookShelfBlock || block instanceof DecoratedPotBlock || block instanceof JukeboxBlock
+            || block instanceof CakeBlock || block instanceof FlowerPotBlock || block instanceof RespawnAnchorBlock
+            || state.getMenuProvider(level,pos)!=null;
+    }
+    static boolean bypassesSupport(LocalPlayer player){return !player.isPassenger() && player.isSecondaryUseActive();}
+    static boolean onlyInteractiveSupports(LocalPlayer player,BlockPos pos){
+        if(bypassesSupport(player))return false;
+        var world=player.level();boolean found=false;
+        for(var side:Direction.values()){
+            var neighbor=pos.relative(side);if(!world.hasChunkAt(neighbor))return false;
+            var support=world.getBlockState(neighbor);
+            if(support.canBeReplaced() || support.getShape(world,neighbor).isEmpty())continue;
+            if(!interactiveSupport(player,neighbor))return false;
+            found=true;
+        }
+        return found;
     }
     static boolean nativeSide(BlockState state,Direction side){
         var required=support(state);if(required!=null)return required==side;
@@ -118,7 +148,8 @@ public final class GhastPlacement {
         var stack=lantern.asItem().getDefaultInstance();
         for(var side:Direction.Plane.HORIZONTAL){
             var neighbor=pos.relative(side);
-            if(!world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
+            if(!world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced()
+                || interactiveSupport(player,neighbor) && !bypassesSupport(player))continue;
             var hit=visibleHit(world,player,eye,neighbor,side.getOpposite(),reach);
             if(hit==null)continue;
             var ctx=new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit);

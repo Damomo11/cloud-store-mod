@@ -35,14 +35,24 @@ public final class GhastNativePlacement {
                 }
                 return null;
             };
+            java.util.function.Function<Direction,Click> trySide=side->GhastPlacement.placementHit(world,player,eye,pos.relative(side),side.getOpposite(),reach,tryHit);
+            var interactive=EnumSet.noneOf(Direction.class);
             for(var side:Direction.values()){
                 var neighbor=pos.relative(side);
                 if(!GhastPlacement.nativeSide(wanted,side) || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced())continue;
-                var click=GhastPlacement.placementHit(world,player,eye,neighbor,side.getOpposite(),reach,tryHit);
+                if(GhastPlacement.interactiveSupport(player,neighbor)){interactive.add(side);continue;}
+                var click=trySide.apply(side);
                 if(click!=null)return click;
             }
+            if(!interactive.isEmpty())for(var side:Direction.values()){
+                var neighbor=pos.relative(side);
+                if(GhastPlacement.nativeSide(wanted,side) || !world.hasChunkAt(neighbor) || world.getBlockState(neighbor).canBeReplaced() || GhastPlacement.interactiveSupport(player,neighbor))continue;
+                var click=trySide.apply(side);if(click!=null)return click;
+            }
             var lantern=GhastPlacement.lanternSideHit(player,eye,pos,wanted,reach);
-            return lantern==null?null:tryHit.apply(lantern);
+            if(lantern!=null){var click=tryHit.apply(lantern);if(click!=null)return click;}
+            if(GhastPlacement.bypassesSupport(player))for(var side:interactive){var click=trySide.apply(side);if(click!=null)return click;}
+            return null;
         }finally{player.setYRot(yaw);player.setXRot(pitch);}
     }
     public static Action select(LocalPlayer player,BlockPos pos,BlockState wanted,Action action){
@@ -51,14 +61,19 @@ public final class GhastNativePlacement {
         var stack=player.getMainHandItem().is(item)?player.getMainHandItem():item.getDefaultInstance();
         var level=player.level();
         var sides=new ArrayList<Direction>();
+        boolean blocked=false;
         for(var side:action.getSides().keySet()){
             if(!GhastPlacement.nativeSide(wanted,side))continue;
             var support=pos.relative(side);
             if(level.hasChunkAt(support) && !level.getBlockState(support).canBeReplaced()
-                    && !level.getBlockState(support).getShape(level,support).isEmpty())sides.add(side);
+                    && !level.getBlockState(support).getShape(level,support).isEmpty()){
+                if(GhastPlacement.interactiveSupport(player,support) && !GhastPlacement.bypassesSupport(player))blocked=true;
+                else sides.add(side);
+            }
         }
         // Some servers support placement in empty space. Keep its bounded retry when there is no real face.
-        if(sides.isEmpty())return action;
+        if(sides.isEmpty())return blocked?null:action;
+        sides.sort(Comparator.comparing(side->GhastPlacement.interactiveSupport(player,pos.relative(side))));
         var offsets=new EnumMap<Direction,Vec3>(action.getSides());
         float yaw=player.getYRot(),pitch=player.getXRot();
         try{

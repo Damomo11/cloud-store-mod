@@ -19,10 +19,37 @@ import static dev.cloudflight.building.SimClient.*;
 
 final class SimRouteRegressionTest {
     static void run(int limit)throws Throwable{
+        unsupportedProtocol(limit);
+        interactiveSupports(limit);
         blockedRetry(limit);
         doubleChests(limit);
         protectedSite(limit);
         eave(63,false,limit);eave(69,false,limit);eave(63,true,limit);
+    }
+    private static void unsupportedProtocol(int limit)throws Throwable{
+        var sim=new BuildSimEngine("v3_silent",1,limit);sim.v3Supported=false;sim.minDelay=1;sim.maxDelay=4;
+        var first=new BlockPos(0,64,0);var stone=Blocks.STONE.defaultBlockState();
+        for(int layer=0;layer<2;layer++)blueprint.put(first.above(layer),layer==0?stone:Blocks.OAK_LOG.defaultBlockState());
+        blocks.put(first.below(),stone);sim.execute();
+        check(sim.silentRejects==BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==2 && sim.count("printer_protocol_silent")==1
+            && sim.count("cruise_degraded_to_stationary")==1 && !sim.run.motion.continuous && sim.delivered==2,"silent V3 did not fall back across layers: "+sim.journal.events);
+    }
+    private static void interactiveSupports(int limit)throws Throwable{
+        var sim=new BuildSimEngine("interactive_supports",1,limit);sim.interceptScreens=true;sim.run.motion.continuous=false;
+        var stone=Blocks.STONE.defaultBlockState();var chest=Blocks.CHEST.defaultBlockState();
+        var plain=new BlockPos(0,64,0);var torch=plain.east(3);var sign=plain.east(6);var blocked=plain.east(9);
+        var wallTorch=Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING,Direction.NORTH);
+        blueprint.put(plain,stone);blueprint.put(torch,wallTorch);blueprint.put(sign,Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(net.minecraft.world.level.block.WallSignBlock.FACING,Direction.NORTH));
+        blueprint.put(blocked,stone);
+        for(var pos:java.util.List.of(plain,torch,sign)){blocks.put(pos.below(),chest);blocks.put(pos.south(),stone);}
+        blocks.put(blocked.below(),Blocks.BARREL.defaultBlockState());
+        sim.execute(Set.of(blocked));
+        check(sim.openedScreens==0 && sim.nativeClicks==3 && "CELL_DEFER".equals(sim.journal.lastDeferred.get("faultLevel")),"unsafe support click or whole build paused: "+sim.journal.lastFault);
+
+        var probe=new BuildSimEngine("unguarded_chest_click",1,limit);probe.interceptScreens=true;blueprint.put(plain,stone);blocks.put(plain.below(),chest);probe.add(Items.STONE,1);probe.start();
+        var hit=new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(plain.below()).add(0,.5,0),Direction.UP,plain.below(),false);
+        probe.use(hit,net.minecraft.world.InteractionHand.MAIN_HAND);probe.drain();
+        check(probe.openedScreens==1 && dev.cloudflight.compat.MinecraftCompat.screen(mc)!=null && probe.serverState(plain).isAir() && probe.inventory.slots.countItem(Items.STONE)==1,"control click did not open the chest GUI");
     }
     private static void protectedSite(int limit)throws Throwable{
         var sim=new BuildSimEngine("protected_site",1,limit);

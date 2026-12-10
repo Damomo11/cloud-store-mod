@@ -10,6 +10,8 @@ public final class GhastInventory {
     public static int empty=27;
     public static int emptySlots(){return empty;}
     boolean mergeOneStack(){return false;}
+    boolean merging(){return false;}
+    void tickMerge(){throw new AssertionError("no merge pending");}
     public boolean active(){return false;}
     public String step(){return "";}
 }

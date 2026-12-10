@@ -25,6 +25,8 @@ public final class BuildSimEngine {
     final int limit,seed;
     int miningStarts,miningContinues;
     final Map<BlockPos,BlockState> server=new HashMap<>();
+    final SimInventory inventory;
+    int quotes;
     final Set<BlockPos> inFlight=new HashSet<>();
     final List<String> orders=new ArrayList<>();
     final NavigableMap<Long,List<Runnable>> events=new TreeMap<>();
@@ -33,6 +35,8 @@ public final class BuildSimEngine {
     int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,ordersBeforeFault=-1;
     double loss;
     boolean drifted,stockLost,dismounted;
+    boolean v3Supported=true,interceptScreens;
+    int silentRejects,openedScreens;
     int mining,buckets,candles,walls;
     final Map<BlockPos,BlockState> wall=new HashMap<>();
     final String original="00000000-0000-4000-8000-000000000001";
@@ -42,6 +46,7 @@ public final class BuildSimEngine {
         active=this;this.scenario=scenario;this.limit=limit;this.seed=seed;random=new Random(seed);
         machine=(GhastBuildMachine)field(GhastBuilder.class,"machine").get(run);
         reset(new Vec3(-2,65.8,0));
+        inventory=new SimInventory(this);
         set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.motion.continuous=true;run.flight.fixedCamera(true);
         set(run,"observedMount",ghast);set(run,"mountHealth",ghast.getHealth());set(run,"connection",mc.getConnection());
         field(GhastBuilder.class,"instance").set(null,run);
@@ -75,11 +80,11 @@ public final class BuildSimEngine {
     }
     void drain(){while(!events.isEmpty()&&events.firstKey()<=time)events.pollFirstEntry().getValue().forEach(Runnable::run);}
     void add(Item item,int amount){
-        var inv=rider.getInventory();
+        var inv=inventory.slots;
         for(int pass=0;pass<2;pass++)for(int slot=0;slot<36&&amount>0;slot++){
-            var stack=inv.getItem(slot);if(pass==0?!stack.is(item):!stack.isEmpty())continue;
+            var stack=inv.getItem(slot);if(pass==0?!ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()):!stack.isEmpty())continue;
             int take=Math.min(amount,item.getDefaultInstance().getMaxStackSize()-stack.getCount());
-            if(take>0){inv.setItem(slot,new ItemStack(item,stack.getCount()+take));amount-=take;}
+            if(take>0){inventory.stock(slot,new ItemStack(item,stack.getCount()+take));amount-=take;}
         }
         check(amount==0,"delivery exceeded inventory capacity");
     }
@@ -89,6 +94,7 @@ public final class BuildSimEngine {
         switch(path){
             case "/api/me" -> reply.add("active",JsonNull.INSTANCE);
             case "/api/action/withdraw/plan" -> {
+                check(!run.stock.inventory.merging(),"quote during inventory dispute");quotes++;
                 var requested=new JsonArray();var rows=new JsonArray();
                 for(var value:body.getAsJsonArray("items")){
                     var item=value.getAsJsonObject();String id=item.has("item")?item.get("item").getAsString():item.get("itemKey").getAsString().split("\\|")[0];
@@ -99,6 +105,7 @@ public final class BuildSimEngine {
                 reply.add("shortages",new JsonArray());reply.add("shortage",new JsonArray());
             }
             case "/api/action/withdraw" -> {
+                check(!run.stock.inventory.merging(),"order during inventory dispute");
                 check(GhastBuilder.pendingOrder(),"submit without original intent");String order=GhastBuilder.pendingSupply().get("requestId").getAsString();
                 check(!orders.contains(order),"duplicate original order");orders.add(order);
                 later(4,()->{for(var value:body.getAsJsonArray("items")){
@@ -134,7 +141,10 @@ public final class BuildSimEngine {
     }
     InteractionResult use(BlockHitResult hit,InteractionHand hand){
         if(GhastBuilder.beforeUse(rider,mc.level,hand,hit)==InteractionResult.FAIL)return InteractionResult.FAIL;
-        var held=rider.getItemInHand(hand);var clicked=hit.getBlockPos();var actual=World.getBlockState(clicked);
+        var held=rider.getItemInHand(hand);int heldSlot=rider.getInventory().getSelectedSlot();var clicked=hit.getBlockPos();var actual=World.getBlockState(clicked);
+        if(interceptScreens && !rider.isSecondaryUseActive() && opensMenu(actual,clicked)){
+            send(()->interceptScreen(clicked));return InteractionResult.SUCCESS;
+        }
         if(actual.hasProperty(BlockStateProperties.OPEN) && held.isEmpty()){
             send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock())){
                 toggles++;echo(clicked,state.cycle(BlockStateProperties.OPEN));
@@ -142,7 +152,7 @@ public final class BuildSimEngine {
         }
         if(actual.getBlock() instanceof AbstractCandleBlock && held.is(Items.FIRE_CHARGE)){
             send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock()) && stillCarried(held)){
-                candles++;held.shrink(1);echo(clicked,state.setValue(AbstractCandleBlock.LIT,true));
+                candles++;inventory.slots.getItem(heldSlot).shrink(1);held.shrink(1);echo(clicked,state.setValue(AbstractCandleBlock.LIT,true));
             }});return InteractionResult.SUCCESS;
         }
         if(!(held.getItem() instanceof BlockItem block))return InteractionResult.PASS;
@@ -153,12 +163,12 @@ public final class BuildSimEngine {
         attempts++;GhastBuilder.record("place_packet",Map.of());
         send(()->{
             inFlight.remove(pos);if(random.nextDouble()<loss){drops++;return;}
-            if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held))return;
+            if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
             if(scenario.equals("persistent_wrong_type"))placed=Blocks.COBBLESTONE.defaultBlockState();
             if(serverState(pos).getBlock() instanceof CandleBlock)candles++;
-            held.shrink(1);echo(pos,placed);
+            inventory.slots.getItem(heldSlot).shrink(1);held.shrink(1);echo(pos,placed);
             if(placed.getBlock() instanceof ChestBlock && placed.getValue(ChestBlock.TYPE)!=ChestType.SINGLE){
                 var direction=ChestBlock.getConnectedDirection(placed);var partner=pos.relative(direction);
                 var before=serverState(partner);
@@ -174,6 +184,9 @@ public final class BuildSimEngine {
         float yaw=rider.getYRot(),pitch=rider.getXRot();
         try{
             readingServer=true;rider.setYRot(serverYaw);rider.setXRot(serverPitch);
+            var clicked=hit.getBlockPos();var support=serverState(clicked);
+            if(interceptScreen(clicked))return null;
+            if(!v3Supported && clicked.equals(pos) && support.isAir()){silentRejects++;return null;}
             var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,stack,hit));
             if(ctx==null || !ctx.canPlace() || !pos.equals(ctx.getClickedPos()))return null;
             var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);
@@ -187,6 +200,15 @@ public final class BuildSimEngine {
             }
             return state;
         }finally{readingServer=false;rider.setYRot(yaw);rider.setXRot(pitch);}
+    }
+    private boolean interceptScreen(BlockPos clicked){
+        if(!interceptScreens || serverInputSneaking() || !canInteract(clicked) || !opensMenu(serverState(clicked),clicked))return false;
+        openedScreens++;SimClient.openScreen();return true;
+    }
+    private boolean opensMenu(BlockState state,BlockPos pos){
+        var block=state.getBlock();return block instanceof AbstractChestBlock || block instanceof BarrelBlock || block instanceof HopperBlock
+            || block instanceof ShulkerBoxBlock || block instanceof AbstractFurnaceBlock || block instanceof BrewingStandBlock
+            || block instanceof DispenserBlock || block instanceof LecternBlock || block instanceof SignBlock || state.getMenuProvider(mc.level,pos)!=null;
     }
     boolean interactions(){return scenario.equals("tricky_blocks") || scenario.equals("executor_interactions");}
     boolean recovery(){return scenario.equals("stateless_recovery");}
@@ -231,7 +253,7 @@ public final class BuildSimEngine {
             }
         }
         if(scenario.equals("supply_refill") && attempts>2 && !stockLost && machine.state()==GhastBuildMachine.State.CRUISE){
-            int slot=slot(Items.COBBLESTONE);if(slot>=0){rider.getInventory().setItem(slot,ItemStack.EMPTY);stockLost=true;}
+            int slot=slot(Items.COBBLESTONE);if(slot>=0){inventory.stock(slot,ItemStack.EMPTY);stockLost=true;}
         }
     }
     int count(String event){return journal.events.getOrDefault(event,0);}

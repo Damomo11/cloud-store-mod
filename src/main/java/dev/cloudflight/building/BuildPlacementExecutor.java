@@ -23,6 +23,7 @@ final class BuildPlacementExecutor {
     void stopMining(){if(breaking!=null){breaking=null;if(mc.gameMode!=null)mc.gameMode.stopDestroyBlock();}}
 
     static boolean selectSlot(Minecraft mc,Item item){
+        if(GhastBuilder.mergingInventory())return false;
         var player=mc.player;var inv=player.getInventory();
         if(player.containerMenu!=player.inventoryMenu || !player.containerMenu.getCarried().isEmpty())return false;
         if(matches(player.getMainHandItem(),item))return true;
@@ -63,6 +64,9 @@ final class BuildPlacementExecutor {
             if(!run.cells.current.containsKey(pos) || !mc.level.hasChunkAt(pos) || !run.onPass(pos) || run.freshIntent(pos) || GhastPlacement.secondary(wanted))continue;
             var actual=mc.level.getBlockState(pos);
             if(run.plan.matchesAt(pos,wanted,actual))continue;
+            if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks,run.mapArt()?3:1)){
+                run.motion.rejectAirProtocol(pos,wanted);return;
+            }
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             var manual=run.plan.manualPlacementReason(pos,wanted,actual);
@@ -103,7 +107,11 @@ final class BuildPlacementExecutor {
             if(run.motion.continuous && !GhastBuilder.nativePlacement(pos,wanted) && GhastBuilder.mapSupport(pos)==null){
                 use(pos,null,new BlockHitResult(BuildProtocol.encode(pos,wanted),Direction.UP,pos,false),true);
             }else if(item instanceof BlockItem block){
-                var click=GhastNativePlacement.click(player,pos,wanted,block);if(click==null)continue;
+                var click=GhastNativePlacement.click(player,pos,wanted,block);
+                if(click==null){
+                    if(GhastPlacement.onlyInteractiveSupports(player,pos))run.deferUnchanged(pos,"仅有会触发交互的支撑面，不发送右键");
+                    continue;
+                }
                 float yaw=player.getYRot(),pitch=player.getXRot();
                 try{look(click.yaw(),click.pitch());use(pos,null,click.hit());}finally{look(yaw,pitch);}
             }else continue;

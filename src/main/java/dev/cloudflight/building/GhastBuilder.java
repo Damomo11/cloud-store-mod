@@ -116,6 +116,7 @@ public final class GhastBuilder {
         return instance.executor.dispatching?net.minecraft.world.InteractionResult.PASS:net.minecraft.world.InteractionResult.FAIL;
     }
     public static boolean active(){return running;}
+    static boolean mergingInventory(){var run=instance;return running && run!=null && run.stock.inventory.merging();}
     public static boolean pendingOrder(){return instance!=null && instance.stock.supply!=null && instance.stock.supply.pending();}
     public static JsonObject pendingSupply(){return pendingOrder()?instance.stock.supply.checkpoint():null;}
     long materialDisplayTick=Long.MIN_VALUE;
@@ -263,7 +264,7 @@ public final class GhastBuilder {
             run.recordLocal("started",Map.of("projection",run.plan.fingerprint(),"mount",run.mountId.toString(),"position",position(),
                 "equipment",equipment,"reach",MC.player.blockInteractionRange(),"inventory",GhastInventory.snapshot(),"clientVersion",
                 FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString(),"mountState",run.mountState()));
-            run.recordLocal("printer_mode",Map.of("continuous",run.motion.continuous,"protocol",fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion().toString()));
+            run.recordLocal("printer_mode",Map.of("continuous",run.motion.continuous,"protocol",run.motion.continuous?"V3":"native"));
             MinecraftCompat.setScreen(MC,null);
             checkpoint();
         }catch(Exception | LinkageError failure){
@@ -368,7 +369,7 @@ public final class GhastBuilder {
         if(run.motion.continuous && run.phase().equals("cruise") && !GhastFlight.printHeight(run.mount().getY(),run.motion.workY))return false;
         var equipment=GhastEquipment.read(MC.player);
         return MinecraftCompat.screen(MC)==null
-            && !run.stock.inventory.active() && run.plan.current() && run.mountId.equals(equipment.mount())
+            && !run.stock.inventory.active() && !run.stock.inventory.merging() && run.plan.current() && run.mountId.equals(equipment.mount())
             && (equipment.driver() || equipment.onBack());
     }
     public static String remoteState(){var run=instance;return run==null?"":System.identityHashCode(run)+"|"+running+"|"+BuildAutoResume.waiting();}
@@ -536,6 +537,7 @@ public final class GhastBuilder {
     }
     /** EMT can swap several hotbar stacks in one tick. Finish the last placement of one material before switching. */
     public static boolean waitingForMaterialSwitch(BlockState actual,Item[] items){
+        if(mergingInventory())return true;
         var run=instance;
         if(!running || run==null || !run.hasSelectedBatch() || run.lastMaterialTarget==null || !actual.canBeReplaced()
                 || !run.cells.pendingEvidence.contains(run.lastMaterialTarget) || !run.freshIntent(run.lastMaterialTarget)
@@ -578,7 +580,7 @@ public final class GhastBuilder {
     }
     boolean newBatch(){
         flightRecoveryWaits=continuousFailures=0;
-        if(motion.stationaryFallback && motion.fallbackProgress){
+        if(motion.continuous && motion.stationaryFallback && motion.fallbackProgress){
             motion.stationaryFallback=false;flight.fixedCamera(motion.continuous);
             faultEvent(LOCAL_RECOVER,"cruise_restored",Map.of("layer",layer,"confirmed",confirmed));
             return true;
@@ -644,6 +646,9 @@ public final class GhastBuilder {
     public static void chunkSnapshot(int x,int z){
         var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
         if(!run.mapSession.chunk(x,z))for(var pos:run.plan.chunkTargets(x,z))blockEcho(pos,MC.level.getBlockState(pos));
+    }
+    public static void inventoryReceipt(Object packet){
+        if(running && instance!=null)instance.stock.inventory.mergeReceipt(packet);
     }
     public static void blockEcho(BlockPos p,BlockState state) {
         if(!running || instance==null)return;
@@ -827,7 +832,7 @@ public final class GhastBuilder {
     java.util.function.Predicate<Vec3> clickTest(BlockPos pos,BlockState wanted,BlockState actual,boolean nativeClick){
         double reach=MC.player.blockInteractionRange()-.15;
         if(!actual.canBeReplaced())return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,pos,null,reach)!=null;
-        if(nativeClick){
+        if(nativeClick || !motion.continuous){
             var stack=stock.requiredItem(pos,wanted);
             if(stack.getItem() instanceof BlockItem item)return eye->GhastNativePlacement.click(MC.player,eye,pos,wanted,item,stack)!=null;
         }
@@ -869,7 +874,7 @@ public final class GhastBuilder {
     enum Work { UNLOADED, AWAITING_ECHO, BLOCKED, NEEDS_MATERIAL, READY }
     public static Direction mapSupport(BlockPos pos){return running&&instance!=null?instance.mapSession.mapSupport(pos):null;}
     boolean freshIntent(BlockPos p){
-        var tick=cells.intentTick.get(p);return tick!=null && ticks-tick<12;
+        var tick=cells.intentTick.get(p);return tick!=null && ticks-tick<BuildCellLedger.RECEIPT_WINDOW || cells.awaitingProtocol(p,ticks);
     }
     static double cruiseSpeed(double reach,double vertical,int pending,boolean edgeBacklog){
         if(edgeBacklog)return 0;

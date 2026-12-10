@@ -41,8 +41,7 @@ public final class GhastPrinter {
         for(String key:List.of("allowed","refill","selection")) {var f=PrinterGate.class.getDeclaredField(key);f.setAccessible(true);gate.put(f,f.get(null));}
         var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();below=r.getLayerBelow();follow=r.shouldFollowPlayer();
         try {
-            option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
-            continuous=fi.dy.masa.litematica.util.PlacementHandler.getEffectiveProtocolVersion()==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
+            continuous=GhastPlacement.serverSupportsV3();
             bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
             option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);

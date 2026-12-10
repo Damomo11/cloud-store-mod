@@ -65,6 +65,7 @@ final class SimSupplyRegressionTest {
         var composter=new BuildSimEngine("composter_level",1,limit);target(ORIGIN,Blocks.COMPOSTER.defaultBlockState().setValue(ComposterBlock.LEVEL,3));
         composter.execute(Set.of(ORIGIN));check(composter.delivered==1 && "没有安全的状态交互".equals(composter.journal.lastDeferred.get("reason")),"composter triggered extra supply or bypassed safe deferral: "+composter.journal.lastDeferred);
         inventoryMerge();
+        inventoryFaults();
     }
     private static void compositePlacements(int limit)throws Throwable{
         var sim=new BuildSimEngine("composite_placements",1,limit);
@@ -84,16 +85,54 @@ final class SimSupplyRegressionTest {
     }
     private static void inventoryMerge()throws Exception{
         var sim=new BuildSimEngine("inventory_merge",1,0);var inventory=rider.getInventory();
-        for(int slot=0;slot<31;slot++)inventory.setItem(slot,new ItemStack(Items.BUCKET));
-        var named=new ItemStack(Items.BUCKET);named.set(DataComponents.CUSTOM_NAME,Component.literal("do not merge"));inventory.setItem(31,named);
-        inventory.setItem(32,new ItemStack(Items.STONE,45));inventory.setItem(33,new ItemStack(Items.STONE,30));
+        for(int slot=0;slot<31;slot++)sim.inventory.stock(slot,new ItemStack(Items.BUCKET));
+        var named=new ItemStack(Items.BUCKET);named.set(DataComponents.CUSTOM_NAME,Component.literal("do not merge"));sim.inventory.stock(31,named);
+        sim.inventory.stock(32,new ItemStack(Items.STONE,45));sim.inventory.stock(33,new ItemStack(Items.STONE,30));
         rider.inventoryMenu.setCarried(new ItemStack(Items.DIRT));
-        check(!sim.run.stock.inventory.mergeOneStack(),"cursor was overwritten");rider.inventoryMenu.setCarried(ItemStack.EMPTY);
+        try{sim.run.stock.inventory.mergeOneStack();throw new AssertionError("cursor was overwritten");}catch(IllegalStateException expected){}rider.inventoryMenu.setCarried(ItemStack.EMPTY);
         rider.containerMenu=allocate(net.minecraft.world.inventory.ShulkerBoxMenu.class);
-        check(!sim.run.stock.inventory.mergeOneStack(),"merged through an external window");rider.containerMenu=rider.inventoryMenu;
-        int merges=0;while(sim.run.stock.inventory.mergeOneStack())check(++merges<=31,"nonconvergent inventory merge");
-        check(inventory.getItem(0).getCount()==16 && inventory.getItem(16).getCount()==15 && inventory.getItem(31)==named
+        try{sim.run.stock.inventory.mergeOneStack();throw new AssertionError("merged through an external window");}catch(IllegalStateException expected){}rider.containerMenu=rider.inventoryMenu;
+        int merges=0;while(sim.run.stock.inventory.mergeOneStack()){
+            check(++merges<=31,"nonconvergent inventory merge");
+            while(sim.run.stock.inventory.merging()){time++;sim.drain();sim.run.stock.inventory.tickMerge();}
+        }
+        check(inventory.getItem(0).getCount()==16 && inventory.getItem(16).getCount()==15 && ItemStack.matches(inventory.getItem(31),named)
             && inventory.getItem(32).getCount()==64 && inventory.getItem(33).getCount()==11 && GhastInventory.emptySlots()==31
             && rider.inventoryMenu.getCarried().isEmpty(),"incorrect stack limits, component matching or cursor remainder");
+        for(int index=0;index<36;index++)check(ItemStack.matches(inventory.getItem(index),sim.inventory.slots.getItem(index)),"authoritative split "+index);
+    }
+    private static void inventoryFaults()throws Throwable{
+        for(var fault:SimInventory.Fault.values()){
+            var sim=new BuildSimEngine("merge_fault",1,2000);sim.inventory.fault=fault;sim.minDelay=sim.maxDelay=4;
+            sim.inventory.predict=true;
+            rider.getInventory().setSelectedSlot(1);
+            sim.add(Items.BEDROCK,36*64);
+            var buckets=new ItemStack(Items.BUCKET,10);buckets.set(DataComponents.CUSTOM_NAME,Component.literal("tagged"));
+            sim.inventory.stock(0,buckets);sim.inventory.stock(35,buckets.copyWithCount(9));
+            sim.inventory.stock(8,new ItemStack(Items.DIRT,19));sim.inventory.stock(9,new ItemStack(Items.DIRT,14));
+            target(ORIGIN,Blocks.STONE.defaultBlockState());sim.start();
+            int before=-1;
+            for(int tick=0;tick<sim.limit && GhastBuilder.active();tick++){
+                sim.tick();
+                if(before<0 && !sim.inventory.clicks.isEmpty())before=sim.quotes;
+                if(sim.run.stock.inventory.merging()){
+                    check(before==sim.quotes && sim.orders.isEmpty(),"disputed slot funded an order: "+fault);
+                    check(!BuildPlacementExecutor.selectSlot(mc,Items.BEDROCK) && GhastBuilder.waitingForMaterialSwitch(Blocks.AIR.defaultBlockState(),new net.minecraft.world.item.Item[]{Items.DIRT}),"material switch during dispute: "+fault);
+                }
+            }
+            check(before>=0 && !GhastBuilder.active(),"merge did not finish: "+fault+" "+sim.journal.lastFault);
+            var slots=sim.inventory.slots;var cursor=sim.inventory.menu.getCarried();
+            int total=0;for(var stack:java.util.List.of(slots.getItem(0),slots.getItem(35),cursor))if(ItemStack.isSameItemSameComponents(buckets,stack))total+=stack.getCount();
+            check(total==19,"server two-slot/cursor total: "+fault);
+            if(fault==SimInventory.Fault.NONE){
+                check(sim.serverState(ORIGIN).is(Blocks.STONE) && sim.orders.size()==1 && cursor.isEmpty() && slots.getItem(0).getCount()==16 && slots.getItem(35).getCount()==3
+                    && slots.getItem(8).getCount()==33 && sim.inventory.clicks.equals(java.util.List.of(35,36,35,9,44)),"committed wrong slots or failed to fund: "+sim.inventory.clicks);
+            }else{
+                check(sim.orders.isEmpty() && before==sim.quotes && "paused".equals(sim.run.phase()) && sim.run.status.contains("整理背包已中止"),"dispute did not pause: "+fault+" "+sim.run.status);
+                check(sim.inventory.clicks.size()==(fault==SimInventory.Fault.CANCEL_SECOND?2:1) && cursor.getCount()==9 && slots.getItem(0).getCount()==10,"blind recovery click: "+fault);
+                check(fault==SimInventory.Fault.PICKUP?slots.getItem(35).is(Items.DIAMOND):slots.getItem(35).isEmpty(),"wrong source after abort: "+fault);
+            }
+        }
+        System.out.println("Inventory: authoritative slots 9/35/36/44, remainder, components, cancellation/resync/pickup/window/epoch/missing receipt PASS");
     }
 }

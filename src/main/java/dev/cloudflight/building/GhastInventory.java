@@ -3,7 +3,10 @@ package dev.cloudflight.building;
 import dev.cloudflight.compat.MinecraftCompat;
 
 import java.util.*;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.HashedStack;
+import net.minecraft.network.protocol.game.*;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.ContainerInput;
@@ -23,6 +26,7 @@ public final class GhastInventory {
     private Map<Item,Integer> limits=Map.of();
     private GhastPackBatch<Item> batch;
     private List<ItemStack> initialContents=List.of(),expectedContents=List.of();
+    private Merge merge;
     public static void acknowledge(int window,int state) {
         GhastBuilder.record("server_container",Map.of("window",window,"state",state));
     }
@@ -56,27 +60,78 @@ public final class GhastInventory {
     boolean mergeOneStack(){
         if(!mc.isSameThread())throw new IllegalStateException("整理背包必须在客户端主线程执行");
         var player=mc.player;
-        if(active() || player==null || mc.gameMode==null || MinecraftCompat.screen(mc)!=null || player.containerMenu!=player.inventoryMenu
-                || !player.inventoryMenu.getCarried().isEmpty())return false;
-        var menu=player.inventoryMenu;var inventory=player.getInventory();
+        if(merging())return true;
+        if(active() || player==null || mc.getConnection()==null || mc.gameMode==null || MinecraftCompat.screen(mc)!=null || player.containerMenu!=player.inventoryMenu
+                || !player.inventoryMenu.getCarried().isEmpty())throw new IllegalStateException("整理背包前窗口或光标未就绪，请手动核对");
+        var inventory=player.getInventory();
         for(int to=0;to<36;to++){
             var target=inventory.getItem(to);
             if(!target.isStackable() || target.getCount()>=target.getMaxStackSize())continue;
             for(int from=to+1;from<36;from++){
                 var source=inventory.getItem(from);
                 if(source.isEmpty() || source.getCount()>=source.getMaxStackSize() || !ItemStack.isSameItemSameComponents(source,target))continue;
-                var expected=source.copy();int total=target.getCount()+source.getCount(),placed=Math.min(total,target.getMaxStackSize());
-                mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(from),0,ContainerInput.PICKUP,player);
-                if(!ItemStack.matches(menu.getCarried(),expected) || !inventory.getItem(from).isEmpty())throw new IllegalStateException("整理背包时源物品或光标发生变化，已停止");
-                mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(to),0,ContainerInput.PICKUP,player);
-                if(!ItemStack.matches(inventory.getItem(to),expected.copyWithCount(placed)) || !ItemStack.matches(menu.getCarried(),expected.copyWithCount(total-placed)))
-                    throw new IllegalStateException("整理背包合并数量未对账，已保留光标");
-                if(!menu.getCarried().isEmpty())mc.gameMode.handleContainerInput(menu.containerId,inventorySlot(from),0,ContainerInput.PICKUP,player);
-                if(!menu.getCarried().isEmpty() || !ItemStack.matches(inventory.getItem(from),expected.copyWithCount(total-placed)))throw new IllegalStateException("整理背包剩余物品未归位");
+                merge=new Merge(from,to);merge.sendPickup(from);
                 return true;
             }
         }
         return false;
+    }
+    boolean merging(){return merge!=null;}
+    void mergeReceipt(Object packet){if(merging())merge.receipt(packet);}
+    void tickMerge(){
+        if(!mc.isSameThread())throw new IllegalStateException("背包对账必须在客户端主线程执行");
+        if(merge.advance())merge=null;
+    }
+    private final class Merge {
+        final long epoch=GhastPacketTrace.epoch();
+        final net.minecraft.client.multiplayer.ClientPacketListener connection=mc.getConnection();
+        final net.minecraft.world.inventory.InventoryMenu menu=mc.player.inventoryMenu;
+        final int from,to;
+        final ItemStack[] expected=new ItemStack[36];
+        ItemStack cursor=ItemStack.EMPTY,previousCursor,previousSlot;
+        int slot,state,clicks,wait;
+        boolean slotSeen,cursorSeen;
+        String conflict;
+        Merge(int from,int to){
+            this.from=from;this.to=to;
+            for(int index=0;index<36;index++)expected[index]=mc.player.getInventory().getItem(index).copy();
+        }
+        void sendPickup(int index){
+            slot=index;state=menu.getStateId();clicks++;wait=0;slotSeen=cursorSeen=false;
+            previousSlot=expected[index];previousCursor=cursor;
+            if(cursor.isEmpty()){cursor=previousSlot;expected[index]=ItemStack.EMPTY;}
+            else{
+                int amount=Math.min(cursor.getCount(),cursor.getMaxStackSize()-previousSlot.getCount());
+                expected[index]=cursor.copyWithCount(previousSlot.getCount()+amount);cursor=cursor.copyWithCount(cursor.getCount()-amount);
+            }
+            connection.send(new ServerboundContainerClickPacket(menu.containerId,state,(short)inventorySlot(slot),(byte)0,ContainerInput.PICKUP,
+                Int2ObjectMaps.emptyMap(),HashedStack.create(previousCursor,connection.decoratedHashOpsGenenerator())));
+        }
+        void receipt(Object packet){
+            if(packet instanceof ClientboundContainerSetSlotPacket update && update.getContainerId()==menu.containerId
+                && update.getStateId()==((state+1)&32767) && update.getSlot()==inventorySlot(slot) && ItemStack.matches(expected[slot],update.getItem()))slotSeen=true;
+            else if(packet instanceof ClientboundSetCursorItemPacket update && ItemStack.matches(cursor,update.contents()))cursorSeen=true;
+            else conflict=packet instanceof ClientboundContainerSetContentPacket?"服务端全量刷新":"服务端槽位或光标与预期不符";
+        }
+        boolean advance(){
+            if(epoch!=GhastPacketTrace.epoch() || connection!=mc.getConnection() || mc.player==null || mc.player.inventoryMenu!=menu || mc.player.containerMenu!=menu || MinecraftCompat.screen(mc)!=null)conflict="连接或窗口变化";
+            if(conflict==null){
+                for(int index=0;index<36;index++){
+                    var actual=mc.player.getInventory().getItem(index);
+                    if(!ItemStack.matches(expected[index],actual) && !(index==slot && !slotSeen && ItemStack.matches(previousSlot,actual)))conflict="背包物品变化";
+                }
+                if(!ItemStack.matches(cursor,menu.getCarried()) && (cursorSeen || !ItemStack.matches(previousCursor,menu.getCarried())))conflict="光标物品变化";
+                if(menu.getStateId()!=(slotSeen?((state+1)&32767):state))conflict="窗口状态变化";
+                if(++wait>80)conflict="未收到槽位与光标回执";
+            }
+            if(conflict!=null)throw new IllegalStateException("整理背包已中止："+conflict+"，请手动核对背包和光标");
+            if(!slotSeen || !cursorSeen)return false;
+            if(clicks==1)sendPickup(to);
+            else if(cursor.isEmpty())return true;
+            else if(clicks==2)sendPickup(from);
+            else throw new IllegalStateException("整理背包剩余物品未归位，请手动核对");
+            return false;
+        }
     }
     /** Only ordinary loose stacks can receive the plain warehouse rows used by the builder. */
     public static int mergeRoom(Item item) {
@@ -370,6 +425,7 @@ public final class GhastInventory {
     }
     private void clear(){box=-1;wanted=null;source=ItemStack.EMPTY;batch=null;limits=Map.of();initialContents=expectedContents=List.of();}
     public void cancel(){
+        merge=null;
         if(active() && mc.player!=null && mc.player.containerMenu==mc.player.inventoryMenu && mc.player.getInventory().getItem(box).isEmpty()){
             var cursor=mc.player.containerMenu.getCarried();
             if(cursor.getCount()==source.getCount() && ItemStack.isSameItemSameComponents(cursor,source)){
