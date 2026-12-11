@@ -2,7 +2,6 @@ package dev.cloudflight.building;
 
 import com.google.gson.*;
 import dev.cloudflight.*;
-import dev.cloudflight.ui.warehouse.WarehouseItemInfo;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -391,12 +390,19 @@ public final class GhastSupply {
                     stage="uncertain";next=now+3000;
                 }
                 case "no_delivery","delivered" -> {
-                    var receipt=result.getAsJsonObject("receipt");serverDelivered.clear();
-                    for(var value:HubCloudApi.array(receipt,"delivered")){
+                    hasServerReceipt=false;serverDelivered.clear();
+                    var receipt=result.get("receipt");
+                    var delivered=receipt!=null && receipt.isJsonObject()?receipt.getAsJsonObject().get("delivered"):null;
+                    if(delivered==null || !delivered.isJsonArray()){
+                        statusNeedsReview=true;throw new IllegalStateException("原单回执损坏：receipt.delivered 缺失或不是数组，已保留原单 · "+requestId);
+                    }
+                    var verified=new LinkedHashMap<Item,Long>();
+                    for(var value:delivered.getAsJsonArray()){
                         var row=value.getAsJsonObject();var id=item(HubCloudApi.text(row,"itemId","minecraft:air"));long n=HubCloudApi.number(row,"amount",-1);
                         if(n<=0 || !expected.containsKey(id))throw new IllegalStateException("原单实物交付明细无效");
-                        serverDelivered.merge(id,n,Math::addExact);
+                        verified.merge(id,n,Math::addExact);
                     }
+                    serverDelivered.putAll(verified);
                     hasServerReceipt=true;deliveryKind=state.equals("no_delivery")?HubDeliveryReply.Kind.UNAVAILABLE:HubDeliveryReply.Kind.PARTIAL;
                     deliveryMessage="仓库原单回执 "+requestId;stage="receive";next=now+1000;
                     GhastBuilder.persistIntent();
@@ -490,7 +496,7 @@ public final class GhastSupply {
     private Map<Item,Long> stockCounts() {
         Map<Item,Long> result=new LinkedHashMap<>();
         for(var el:HubCloudApi.array(stock,"items")) {
-            var row=el.getAsJsonObject();long n=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
+            var row=el.getAsJsonObject();long n=available(row);
             var id=item(HubCloudApi.text(row,"itemId","minecraft:air"));
             if((looseOnly || !GhastInventory.box(new ItemStack(id))) && plain(row))result.merge(id,n,Long::sum);
             for(var child:HubCloudApi.array(row,"shulkerContents")) {
@@ -511,7 +517,7 @@ public final class GhastSupply {
             long left=entry.getValue();
             for(var el:HubCloudApi.array(stock,"items")){
                 var row=el.getAsJsonObject();if(item(HubCloudApi.text(row,"itemId","minecraft:air"))!=entry.getKey() || !plain(row))continue;
-                long take=Math.min(left,HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0)));if(take<=0)continue;
+                long take=Math.min(left,available(row));if(take<=0)continue;
                 order.merge(HubCloudApi.text(row,"itemKey",""),take,Long::sum);expected.merge(entry.getKey(),take,Long::sum);left-=take;if(left==0)break;
             }
         }
@@ -532,7 +538,7 @@ public final class GhastSupply {
         for(var el:rows) {
             var row=el.getAsJsonObject();var type=item(HubCloudApi.text(row,"itemId","minecraft:air"));
             if(!GhastInventory.box(new ItemStack(type)))continue;
-            long count=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
+            long count=available(row);
             Map<Item,Long> contents=new LinkedHashMap<>();boolean unsafe=false;
             for(var child:HubCloudApi.array(row,"shulkerContents")) {
                 var x=child.getAsJsonObject();long n=HubCloudApi.number(x,"amount",0);
@@ -564,7 +570,7 @@ public final class GhastSupply {
             long gap=e.getValue(),room=GhastInventory.mergeRoom(e.getKey());
             int max=new ItemStack(e.getKey()).getMaxStackSize();
             for(var row:candidates) {
-                long available=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
+                long available=available(row);
                 long take=Math.min(gap,Math.min(available,room+(long)free*max));
                 if(take<=0)continue;
                 order.merge(HubCloudApi.text(row,"itemKey",""),take,Long::sum);expected.merge(e.getKey(),take,Long::sum);
@@ -602,7 +608,7 @@ public final class GhastSupply {
         if(now-started>15000)request("/api/me",null,r -> {
             long checked=BuildTime.now();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);observeDelivery(checked);
             if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)&&(!trackedRequest||hasServerReceipt&&receiptMatches())){finishDelivery(checked);return;}
-            if(idle && (!hasServerReceipt || receiptMatches()) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE||legacyPartialConfirmed)) {
+            if(idle && (hasServerReceipt?receiptMatches():!trackedRequest) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE||legacyPartialConfirmed)) {
                 var actual=carried();
                 var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,n-lastReceived.getOrDefault(type,0L))));
                 boolean missing=false;
@@ -649,12 +655,11 @@ public final class GhastSupply {
     }
     private static Item item(String id){return BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(id));}
     private static boolean plain(JsonObject row) {
-        String id=HubCloudApi.text(row,"itemId","minecraft:air"),key=HubCloudApi.text(row,"itemKey","");
-        if(id.endsWith("shulker_box"))return GhastEmptyBoxes.ordinaryDelivery(row);
-        if(!HubCloudApi.array(row,"shulkerContents").isEmpty())return false;
-        var type=item(id);
-        var view=new HubWarehouse.Item(key,id,"","",0,0,row);
-        return ItemStack.isSameItemSameComponents(new ItemStack(type),WarehouseItemInfo.get(view).icon());
+        return HubCloudApi.text(row,"itemId","").endsWith("shulker_box")?GhastEmptyBoxes.ordinaryDelivery(row):GhastItemEvidence.plainLoose(row);
+    }
+    private static long available(JsonObject row){
+        long available=HubCloudApi.number(row,"available",HubCloudApi.number(row,"amount",0));
+        return Math.min(available,HubCloudApi.number(row,"amount",available));
     }
     public static Map<String,Long> ids(Map<Item,Long> counts) {
         var ids=new LinkedHashMap<String,Long>();counts.forEach((i,n)->ids.put(BuiltInRegistries.ITEM.getKey(i).toString(),n));return ids;

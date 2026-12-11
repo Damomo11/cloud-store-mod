@@ -266,7 +266,10 @@ final class BuildReconciler {
                 session.deferPlacement(e.getKey(),session.plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
             session.transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
-        if(!session.stock.layerMaterialsChecked && session.stock.inventory.mergeOneStack())return;
+        if(!session.stock.layerMaterialsChecked){
+            session.stock.inventory.requireClosed();
+            if(GhastInventory.autoMergeEnabled() && session.stock.inventory.mergeOneStack())return;
+        }
         var loose=GhastInventory.counts(false);
         if(!session.stock.layerMaterialsChecked){
             var window=session.stock.windowDemand();session.stock.layerMaterialsChecked=true;

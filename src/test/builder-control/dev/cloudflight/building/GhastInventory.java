@@ -9,7 +9,11 @@ public final class GhastInventory {
     public static int mergeRoom(Item item){return 0;}
     public static int empty=27;
     public static int emptySlots(){return empty;}
-    boolean mergeOneStack(){return false;}
+    static boolean autoMergeEnabled(){return false;}
+    void requireClosed(){}
+    boolean mergeOneStack(){throw new AssertionError("automatic merge is disabled");}
+    String mergeNotice(){return "";}
+    public void cancel(){}
     boolean merging(){return false;}
     void tickMerge(){throw new AssertionError("no merge pending");}
     public boolean active(){return false;}

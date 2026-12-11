@@ -15,9 +15,22 @@ public final class GhastPacketTrace {
     private static final ConcurrentLinkedQueue<Object> incoming=new ConcurrentLinkedQueue<>();
     private static volatile Object connection;
     private static volatile long epoch;
+    private static final int MAX_PENDING=65536;
+    private static volatile boolean overflowed;
     private static final java.util.Map<Object,Long> epochs=new java.util.IdentityHashMap<>();
-    public static synchronized void generation(){epoch++;incoming.clear();epochs.clear();}
+    public static synchronized void generation(){epoch++;incoming.clear();epochs.clear();overflowed=false;}
     static long epoch(){return epoch;}
+    static boolean overflowed(){return overflowed;}
+    static synchronized boolean pendingInventory(int window,int from,int to){
+        int source=GhastInventory.inventorySlot(from),target=GhastInventory.inventorySlot(to);
+        for(var packet:epochs.keySet()){
+            if(packet instanceof ClientboundSetCursorItemPacket || packet instanceof ClientboundOpenScreenPacket || packet instanceof ClientboundContainerClosePacket
+                || packet instanceof ClientboundContainerSetContentPacket content && content.containerId()==window
+                || packet instanceof ClientboundContainerSetSlotPacket slot && slot.getContainerId()==window && (slot.getSlot()==source || slot.getSlot()==target)
+                || packet instanceof ClientboundSetPlayerInventoryPacket playerSlot && (playerSlot.slot()==from || playerSlot.slot()==to))return true;
+        }
+        return false;
+    }
     public static synchronized boolean applied(Object listener,Object packet){
         Long received=epochs.remove(packet);
         return received!=null&&received==epoch&&Minecraft.getInstance().getConnection()==listener&&GhastBuilder.active();
@@ -29,11 +42,12 @@ public final class GhastPacketTrace {
         else if(packet instanceof ClientboundLevelChunkWithLightPacket chunk)GhastBuilder.chunkSnapshot(MinecraftCompat.chunkX(chunk),MinecraftCompat.chunkZ(chunk));
     }
     private static synchronized void receive(BooleanSupplier active,Object packet){
-        if(active.getAsBoolean())mark(packet,epoch);
+        if(active.getAsBoolean())mark(packet);
     }
-    private static void mark(Object packet,long generation){
+    private static void mark(Object packet){
+        if(overflowed)return;
         if(packet instanceof ClientboundBundlePacket bundle){
-            for(var child:bundle.subPackets())mark(child,generation);
+            for(var child:bundle.subPackets())mark(child);
             return;
         }
         boolean inventory=packet instanceof ClientboundContainerSetContentPacket || packet instanceof ClientboundContainerSetSlotPacket
@@ -41,11 +55,15 @@ public final class GhastPacketTrace {
             || packet instanceof ClientboundOpenScreenPacket || packet instanceof ClientboundContainerClosePacket;
         if(inventory || packet instanceof ClientboundBlockUpdatePacket || packet instanceof ClientboundSectionBlocksUpdatePacket
                 || packet instanceof ClientboundLevelChunkWithLightPacket){
-            if(epochs.size()>=65536){epochs.clear();epoch++;}
-            epochs.put(packet,generation);
+            epochs.put(packet,epoch);
+            if(epochs.size()==MAX_PENDING){
+                var types=new java.util.TreeMap<String,Integer>();
+                for(var pending:epochs.keySet())types.merge(pending.getClass().getSimpleName(),1,Integer::sum);
+                overflowed=true;
+                GhastBuilder.record("packet_trace_overflow",Map.of("epoch",epoch,"pendingHighWater",epochs.size(),"packetTypes",types));
+            }
         }
-        if(packet instanceof ClientboundContainerSetContentPacket || packet instanceof ClientboundContainerSetSlotPacket
-                || packet instanceof ClientboundSetPassengersPacket || packet instanceof ClientboundRemoveEntitiesPacket
+        if(packet instanceof ClientboundSetPassengersPacket || packet instanceof ClientboundRemoveEntitiesPacket
                 || packet instanceof ClientboundDamageEventPacket damage && GhastBuilder.tracesEntity(damage.entityId())
                 || packet instanceof ClientboundSetEntityDataPacket data && GhastBuilder.tracesEntity(data.id()))incoming.add(packet);
     }
@@ -55,9 +73,10 @@ public final class GhastPacketTrace {
         if(connection==net)return;
         Field field=net.getClass().getDeclaredField("channel");field.setAccessible(true);
         Channel channel=(Channel)field.get(net);
-        channel.eventLoop().submit(() -> {
-            if(channel.pipeline().get("tsl_build_trace")==null)channel.pipeline().addBefore("packet_handler","tsl_build_trace",handler(()->GhastBuilder.active()&&connection==net));
-        }).sync();
+        channel.eventLoop().submit(()->bind(net,channel.pipeline())).sync();
+    }
+    static synchronized void bind(Object net,ChannelPipeline pipeline){
+        if(pipeline.get("tsl_build_trace")==null)pipeline.addBefore("packet_handler","tsl_build_trace",handler(()->GhastBuilder.active() && connection==net));
         connection=net;
         incoming.clear();
     }
@@ -75,11 +94,8 @@ public final class GhastPacketTrace {
                             promise.setSuccess();return;
                         }
                         if(msg instanceof ServerboundUseItemOnPacket p) {
-                            var player=Minecraft.getInstance().player;
-                            String held=player==null?"offline":player.getItemInHand(MinecraftCompat.hand(p)).toString();
                             GhastBuilder.record("place_packet",Map.of("clicked",MinecraftCompat.hit(p).getBlockPos().toShortString(),
-                                "face",MinecraftCompat.hit(p).getDirection().name(),"hand",MinecraftCompat.hand(p).name(),"sequenceId",MinecraftCompat.sequence(p),
-                                "clientHeldAtWrite",held,"clientSlotAtWrite",player==null?-1:player.getInventory().getSelectedSlot()));
+                                "face",MinecraftCompat.hit(p).getDirection().name(),"hand",MinecraftCompat.hand(p).name(),"sequenceId",MinecraftCompat.sequence(p)));
                         }
                         else if(msg instanceof ServerboundPlayerActionPacket p) GhastBuilder.record("action_packet",Map.of("pos",p.getPos().toShortString(),"action",p.getAction().name()));
                         else if(msg instanceof ServerboundContainerClickPacket p) GhastBuilder.record("container_packet",Map.of("packet",p.toString().substring(0,Math.min(180,p.toString().length()))));
@@ -94,9 +110,8 @@ public final class GhastPacketTrace {
             };
     }
     public static void drain() {
+        if(overflowed)throw new IllegalStateException("施工回执追踪积压达到 "+MAX_PENDING+"，已停止新增施工，请重新核对现场、背包与原单");
         for(Object p;(p=incoming.poll())!=null;) {
-            if(p instanceof ClientboundContainerSetContentPacket c)GhastInventory.acknowledge(c.containerId(),c.stateId());
-            if(p instanceof ClientboundContainerSetSlotPacket s)GhastInventory.acknowledge(s.getContainerId(),s.getStateId());
             if(p instanceof ClientboundSetPassengersPacket s)GhastBuilder.record("server_passengers",Map.of("vehicleEntityId",s.getVehicle(),"passengerEntityIds",s.getPassengers()));
             if(p instanceof ClientboundRemoveEntitiesPacket r)GhastBuilder.record("server_entities_removed",Map.of("entityIds",MinecraftCompat.removedEntities(r)));
             if(p instanceof ClientboundDamageEventPacket d)GhastBuilder.mountDamage(d.entityId(),d.getSource(Minecraft.getInstance().level),d.sourceCauseId(),d.sourceDirectId());

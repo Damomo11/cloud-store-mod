@@ -1,4 +1,5 @@
 package dev.cloudflight;
+import com.google.gson.*;
 import dev.cloudflight.building.*;import net.minecraft.SharedConstants;import net.minecraft.server.Bootstrap;import net.minecraft.world.item.*;import java.util.*;
 public final class GhastSupplyDeliveryTest {
     static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
@@ -333,8 +334,30 @@ public final class GhastSupplyDeliveryTest {
         catch(IllegalStateException expected){check(expected.getMessage().contains("已复查 3 次")&&expected.getMessage().contains("minecraft:stone ×64")&&expected.getMessage().contains("合成能力尚未确认")&&cloud.mutations==0,"exhaustion lost material, amount, craft diagnosis or retry count");}
         var restocked=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(Items.STONE,64L),false,Map.of(Items.STONE,64L));restocked.tick();restocked.tick();
         check(restocked.stage().equals("quote"),"restocking could not prepare the same unfinished route again");
-        retryQueries();shortageToPickup();
+        retryQueries();shortageToPickup();terminalReceipts();
         GhastQuoteSafetyTest.run(java.nio.file.Path.of(args[0]));
         System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, bounded restock and query recovery, and original-order recovery");
+    }
+    static void terminalReceipts()throws Exception{
+        var cloud=FlightClient.instance().cloud;var saved=start().checkpoint();String id=UUID.randomUUID().toString();
+        saved.addProperty("stage","uncertain");saved.addProperty("requestId",id);saved.addProperty("trackedRequest",true);
+        saved.getAsJsonObject("order").addProperty("minecraft:stone|"+"a".repeat(40),64);
+        int writes=cloud.mutations;
+        for(String state:List.of("no_delivery","delivered")){
+            cloud.trackedStatus=state;
+            for(String raw:List.of("null","{}","{\"delivered\":null}","{\"delivered\":{}}","{\"delivered\":\"[]\"}","{\"delivered\":[]}")){
+                cloud.statusReceipt=JsonParser.parseString(raw);var original=GhastSupply.recover(saved);original.tick();var checkpoint=original.checkpoint();
+                check(original.pending() && !original.ready() && cloud.mutations==writes && checkpoint.get("requestId").getAsString().equals(id)
+                    && checkpoint.get("order").equals(saved.get("order")),"status poll changed original withdrawal");
+                if(raw.equals("{\"delivered\":[]}")){
+                    check((boolean)get(original,"hasServerReceipt") && checkpoint.getAsJsonObject("serverDelivered").isEmpty() && original.stage().equals("receive"),"explicit empty receipt was not recognized");
+                }else{
+                    check(!(boolean)get(original,"hasServerReceipt") && !checkpoint.has("serverDelivered") && checkpoint.get("statusNeedsReview").getAsBoolean(),"damaged receipt credited as zero delivery: "+raw);
+                    try{original.tick();throw new AssertionError("damaged receipt escaped review");}catch(IllegalStateException expected){check(expected.getMessage().contains("receipt.delivered"),"unclear receipt error");}
+                    check(GhastSupply.recover(checkpoint).pending() && cloud.mutations==writes,"damaged receipt lost the original on restart");
+                }
+            }
+        }
+        cloud.statusReceipt=null;System.out.println("TERMINAL_RECEIPTS_OK missing/non-array retain original; explicit [] recognized");
     }
 }

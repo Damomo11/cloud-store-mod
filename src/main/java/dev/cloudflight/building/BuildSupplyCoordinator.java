@@ -175,7 +175,7 @@ final class BuildSupplyCoordinator {
         }
         if(first==cellsInOrder.size() || batch.end()==first){
             var missing=uses.isEmpty()?Map.of():GhastSupply.ids(uses.get(0));
-            throw new GhastBuilder.NoSupplySpace("背包无法完成路线首个位置 "+(cellsInOrder.isEmpty()?"":cellsInOrder.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots);
+            throw new GhastBuilder.NoSupplySpace("背包无法完成路线首个位置 "+(cellsInOrder.isEmpty()?"":cellsInOrder.get(0).toShortString())+"，所需 "+missing+"，收货空格 "+slots+"。请手动整理背包，腾出收货空位后继续");
         }
         if(!session.hasSelectedBatch() || batch.end()-first!=session.cells.current.size()){
             session.printer.layer(session.layer);session.showBatch(session.cells.fund(cellsInOrder,first,batch.end()));
@@ -225,7 +225,7 @@ final class BuildSupplyCoordinator {
     void supplyAtAnchor()throws Exception {
         if(inventory.merging())return;
         if(supply==null){
-            if(!session.reconciling && inventory.mergeOneStack())return;
+            if(!session.reconciling){inventory.requireClosed();if(GhastInventory.autoMergeEnabled() && inventory.mergeOneStack())return;}
             if(!session.reconciling && !session.mapArt()){
                 session.prune();
                 if(session.cells.current.isEmpty() || awaitingConfirmation()){

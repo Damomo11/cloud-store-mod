@@ -11,7 +11,7 @@ import static dev.cloudflight.building.SimClient.*;
 import static dev.cloudflight.building.BuildSimEngine.check;
 
 final class SimInventory {
-    enum Fault { NONE, CANCEL_SECOND, FULL_REFRESH, PICKUP, WINDOW, GENERATION, LOST_SLOT, LOST_CURSOR }
+    enum Fault { NONE, CANCEL_FIRST, CANCEL_SECOND, FULL_REFRESH, UNRELATED, PLAYER_SLOT, PICKUP, FOREIGN_CURSOR, WINDOW, GENERATION, DISCONNECT, LOST_SLOT, LOST_CURSOR }
     final BuildSimEngine sim;
     final Inventory slots=new Inventory(rider,new PlayerEquipment(rider));
     final InventoryMenu menu=new InventoryMenu(slots,false,rider);
@@ -41,11 +41,16 @@ final class SimInventory {
         if(predict)rider.inventoryMenu.clicked(slot,0,ContainerInput.PICKUP,rider);
         sim.send(()->{
             if(packet.containerId()!=serverWindow)return;
-            if(fault==Fault.CANCEL_SECOND && number==2){refresh();return;}
+            if(fault==Fault.CANCEL_FIRST && number==1 || fault==Fault.CANCEL_SECOND && number==2){refresh();return;}
             boolean stale=packet.stateId()!=menu.getStateId();
             menu.clicked(slot,0,ContainerInput.PICKUP,rider);
-            if(stale || fault==Fault.FULL_REFRESH && number==1){refresh();return;}
-            if(fault!=Fault.LOST_SLOT)sendSlot(slot);
+            if(stale || fault==Fault.FULL_REFRESH){refresh();return;}
+            if(fault==Fault.UNRELATED){
+                slots.setItem(6,new ItemStack(Items.STONE_BUTTON,number));sendSlot(GhastInventory.inventorySlot(6));
+                reply(new ClientboundSetPlayerInventoryPacket(7,slots.getItem(7).copy()));
+            }
+            if(fault==Fault.PLAYER_SLOT)reply(new ClientboundSetPlayerInventoryPacket(menu.getSlot(slot).getContainerSlot(),menu.getSlot(slot).getItem().copy()));
+            else if(fault!=Fault.LOST_SLOT)sendSlot(slot);
             if(fault!=Fault.LOST_CURSOR && !packet.carriedItem().matches(menu.getCarried(),rider.connection.decoratedHashOpsGenenerator()))reply(new ClientboundSetCursorItemPacket(menu.getCarried().copy()));
             if(number!=1)return;
             if(fault==Fault.PICKUP){
@@ -54,6 +59,11 @@ final class SimInventory {
             }
             if(fault==Fault.WINDOW){serverWindow=7;reply(new ClientboundOpenScreenPacket(serverWindow,MenuType.GENERIC_9x1,net.minecraft.network.chat.Component.literal("server menu")));}
             if(fault==Fault.GENERATION)deliver(GhastPacketTrace::generation);
+            if(fault==Fault.DISCONNECT)deliver(()->{mc.player=null;set(rider,"connection",null);});
+            if(fault==Fault.FOREIGN_CURSOR){
+                var different=menu.getCarried().copy();different.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("foreign"));
+                menu.setCarried(different);reply(new ClientboundSetCursorItemPacket(different.copy()));
+            }
         });
     }
     private void sendSlot(int slot){reply(new ClientboundContainerSetSlotPacket(menu.containerId,menu.incrementStateId(),slot,menu.getSlot(slot).getItem().copy()));}
@@ -63,12 +73,14 @@ final class SimInventory {
     }
     private void reply(Packet<?> packet){
         deliver(()->{
-            wire.writeInbound(packet);wire.readInbound();
+            receive(packet);
             if(packet instanceof ClientboundContainerSetSlotPacket update)rider.inventoryMenu.setItem(update.getSlot(),update.getStateId(),update.getItem());
+            else if(packet instanceof ClientboundSetPlayerInventoryPacket update)rider.getInventory().setItem(update.slot(),update.contents());
             else if(packet instanceof ClientboundSetCursorItemPacket update)rider.inventoryMenu.setCarried(update.contents());
             else if(packet instanceof ClientboundContainerSetContentPacket update)rider.inventoryMenu.initializeContents(update.stateId(),update.items(),update.carriedItem());
             else if(packet instanceof ClientboundOpenScreenPacket){rider.containerMenu=ChestMenu.oneRow(serverWindow,rider.getInventory());openScreen();}
             if(GhastPacketTrace.applied(rider.connection,packet))GhastBuilder.inventoryReceipt(packet);
         });
     }
+    void receive(Packet<?> packet){wire.writeInbound(packet);wire.readInbound();}
 }

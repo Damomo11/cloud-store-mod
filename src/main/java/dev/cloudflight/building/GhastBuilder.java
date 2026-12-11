@@ -179,7 +179,10 @@ public final class GhastBuilder {
         var app=FlightClient.instance();
         if(app.flying() || app.repairing())throw new IllegalStateException("请先结束飞行或修装备任务");
         if(!app.warehouse().loggedIn() || app.warehouse().owner().isBlank() || !app.warehouse().owner().equals(app.warehouse().defaultOwner()))throw new IllegalStateException("请登录并选择本次默认云仓");
-        if(instance!=null && instance.phase().equals("paused"))instance.mapSession.flush(instance.journal);
+        if(instance!=null && instance.phase().equals("paused")){
+            if(instance.stock.inventory.merging())throw new IllegalStateException(instance.stock.inventory.mergeNotice());
+            instance.mapSession.flush(instance.journal);
+        }
         if(instance!=null && instance.phase().equals("paused") && !BuildProjects.ownsJournal(instance.journal.directory())) {
             if(instance.stock.supply!=null && instance.stock.supply.pending())throw new IllegalStateException("原建筑有未结清订单，请先回原建筑核对");
             instance.journal.close();instance=null;
@@ -317,6 +320,8 @@ public final class GhastBuilder {
     static void pause(String reason,boolean recoverable) {
         if(instance==null || !running){if(reason.equals("玩家按下停止"))BuildAutoResume.cancelWaiting();return;}
         var run=instance;run.pauseAfterBatch=false;run.beforePause=run.phase();
+        boolean cancellingMerge=run.stock.inventory.merging();
+        if(cancellingMerge)recoverable=false;
         run.recordUsage(run.phase(),false);
         String step=run.status;
         if(run.retryingLayer&&!run.cells.current.isEmpty()){
@@ -324,11 +329,14 @@ public final class GhastBuilder {
             step="补放 "+layers+"，剩 "+run.cells.current.size()+" 格 · "+step;
         }
         var stop=BuildFeedback.stopped(run.phase(),step,reason,run.layer,run.stock.supply!=null && run.stock.supply.pending());
-        running=false;run.printerPermitted=false;run.moveState("paused",reason);run.status=reason;
-        var cleanup=new ArrayList<String>();
+        var cleanup=new ArrayList<String>();run.printerPermitted=false;
+        if(cancellingMerge)run.cancelInventory(cleanup);
+        running=false;run.moveState("paused",reason);run.status=reason;
         try{if(recoverable)BuildAutoResume.transientPause(reason,run.mapSession.confirmed(run.confirmed));else BuildAutoResume.paused(reason);}catch(Throwable e){cleanup.add("保存自动续建状态："+FlightClient.message(e));}
         try{run.flight.release();}catch(Throwable e){cleanup.add("释放移动输入："+FlightClient.message(e));}
-        try{run.stock.inventory.cancel();}catch(Throwable e){cleanup.add("归还盒子操作："+FlightClient.message(e));}
+        if(!cancellingMerge)run.cancelInventory(cleanup);
+        String mergeNotice=run.stock.inventory.mergeNotice();
+        if(!mergeNotice.isEmpty()){run.status+=" · "+mergeNotice;cleanup.add(mergeNotice);}
         try{if(run.printer!=null)run.closePrinter();}catch(Throwable e){cleanup.add("恢复打印设置："+FlightClient.message(e));}
         try{FlightClient.instance().warehouse().buildingStopped();}catch(Throwable e){cleanup.add("停止云仓本地等待："+FlightClient.message(e));}
         stop=stop.withCleanup(cleanup);
@@ -342,6 +350,9 @@ public final class GhastBuilder {
         if(!BuildProjects.warning().isEmpty())report(BuildProjects.warning()+"。工程索引尚未保存，请保留原文件并检查磁盘空间与权限。");
         if(!run.journal.failure().isEmpty())report("施工记录保存失败 · "+run.journal.failure()+"。请保留原文件并检查磁盘空间。");
         var project=BuildProjects.running();if(project!=null)BuildProjects.requestHistory(project.id(),true);
+    }
+    private void cancelInventory(List<String> cleanup){
+        try{stock.inventory.cancel();}catch(Throwable failure){cleanup.add("停止背包操作："+FlightClient.message(failure));}
     }
     /** Local history plus the short HUD notice. No server chat message is sent. */
     public static void report(String message){
@@ -370,7 +381,7 @@ public final class GhastBuilder {
         return e.onBack() && e.mount().equals(instance.mountId);
     }
     public static boolean permits() {
-        if(!running)return false;
+        if(!running || GhastPacketTrace.overflowed())return false;
         var run=instance;if(run==null)return false;
         // EMT also asks from Netty to reset its packet clock. World/entity reads belong to the client thread.
         if(!MC.isSameThread())return run.printerPermitted;
@@ -660,7 +671,10 @@ public final class GhastBuilder {
         if(!run.plan.done())for(var pos:run.plan.requiredEchoes(x,z))blockEcho(pos,MC.level.getBlockState(pos));
     }
     public static void inventoryReceipt(Object packet){
-        if(running && instance!=null)instance.stock.inventory.mergeReceipt(packet);
+        if(!running || instance==null)return;
+        if(packet instanceof net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket content)GhastInventory.acknowledge(content.containerId(),content.stateId());
+        else if(packet instanceof net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket slot)GhastInventory.acknowledge(slot.getContainerId(),slot.getStateId());
+        instance.stock.inventory.mergeReceipt(packet);
     }
     public static void blockEcho(BlockPos p,BlockState state) {
         if(!running || instance==null)return;

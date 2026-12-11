@@ -17,6 +17,7 @@ public final class HubWarehouse {
     public void endCraftWait(){pendingCraft="";}
     public Item cached;
     public JsonObject offlineRequote;
+    public JsonElement statusReceipt;
     public Item itemByKey(String key){return cached!=null && cached.key().equals(key)?cached:null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
@@ -37,7 +38,7 @@ public final class HubWarehouse {
         if(route.equals("/api/action/withdraw/status")){
             var r=new JsonObject();var original=new JsonObject();original.add("requestId",body.get("requestId"));original.addProperty("status",trackedStatus);
             var receipt=new JsonObject();var rows=new JsonArray();if(delivered>0){var row=new JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("amount",delivered);rows.add(row);}
-            receipt.add("delivered",rows);original.add("receipt",receipt);r.add("withdrawal",original);r.add("active",active?new JsonObject():JsonNull.INSTANCE);
+            receipt.add("delivered",rows);original.add("receipt",statusReceipt==null?receipt:statusReceipt);r.add("withdrawal",original);r.add("active",active?new JsonObject():JsonNull.INSTANCE);
             success.accept(r);return;
         }
         if(route.equals("/api/action/withdraw")&&offlineInventory!=null){

@@ -50,7 +50,7 @@ final class GhastQuoteSafetyTest {
         cloud.cached=new HubWarehouse.Item(empty.get("itemKey").getAsString(),"minecraft:shulker_box","","",0,0,empty);
         refuseBoth(empty,quote(full),"空潜影盒");
         cloud.cached=new HubWarehouse.Item(full.get("itemKey").getAsString(),"minecraft:shulker_box","","",0,0,full);
-        replay(empty,good,good,"stock","空潜影盒");cloud.cached=null;
+        replay(empty,good,good,null,null);cloud.cached=null;
         var conflicting=good.deepCopy();conflicting.getAsJsonArray("requests").get(0).getAsJsonObject().add("metaJson",full.get("metaJson"));refuseBoth(empty,conflicting,"请求明细");
         for(String field:List.of("metaJson","nbtJson")){
             var missing=empty.deepCopy();missing.remove(field);refuseBoth(empty,quote(missing),"空潜影盒");
@@ -91,10 +91,39 @@ final class GhastQuoteSafetyTest {
         var extract=read(fixtures,"stock-1319-extract.json");var split=quote(extract);
         check(extract.get("withdrawMode").getAsString().equals("shulker_extract") && extract.get("sourceContainedAmountPerBox").getAsInt()==1728,"line 1319 lost source-box evidence");
         var loose=split.getAsJsonArray("requests").get(0).getAsJsonObject().deepCopy();loose.addProperty("amount",78);
+        var unknownLoose=loose.deepCopy();refuseBoth(extract,quote(unknownLoose),"普通散料");
+        loose.addProperty("metaJson","{\"components\":[],\"metadata\":0}");loose.addProperty("nbtJson","null");
         split.getAsJsonArray("allocations").get(0).getAsJsonObject().addProperty("amount",500);split.getAsJsonArray("allocations").add(loose);
         replay(extract,quote(extract),split,null,null);
         var sourceOrder=extract.deepCopy();sourceOrder.add("itemKey",sourceOrder.get("sourceShulkerItemKey"));refuseBoth(extract,quote(sourceOrder),"itemKey");
         var ambiguous=extract.deepCopy();ambiguous.remove("withdrawMode");refuseBoth(extract,quote(ambiguous),"拆盒");
+        var mixed=extract.deepCopy();var source=JsonParser.parseString(mixed.get("sourceShulkerMetaJson").getAsString()).getAsJsonObject();
+        source.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents").get(1).getAsJsonObject().addProperty("addedComponentCount",1);
+        mixed.addProperty("sourceShulkerMetaJson",source.toString());refuseBoth(extract,quote(mixed),"普通散料");
+        looseEvidence(loose);
         System.out.println("QUOTE_SAFETY_OK 4393 full box and malformed quotes: zero intents/withdrawals at both gates; empty, dyed and 1319 extracted material: exact withdrawals");
+    }
+    private static void looseEvidence(JsonObject loose){
+        String key=loose.get("itemKey").getAsString(),id=loose.get("itemId").getAsString();
+        var poison=new JsonObject();
+        for(String field:List.of("itemKey","itemId","available","amount","nbtJson","metaJson","shulkerContents","containedAmountPerBox","requestItemId","requestItemKey","sourceShulkerItemKey","withdrawMode","unexpected"))poison.addProperty(field,"poison");
+        cloud.cached=new HubWarehouse.Item(key,id,"UI only","",0,0,poison);
+        loose.addProperty("available",1000);
+        var snapshot=GhastStock.snapshot(quote(loose),cloud,true).getAsJsonArray("items").get(0).getAsJsonObject();
+        var expected=loose.deepCopy();expected.addProperty("displayName","UI only");check(snapshot.equals(expected),"cache changed quote facts: "+snapshot);
+        loose.addProperty("displayName","server name");check(GhastStock.snapshot(quote(loose),cloud,true).getAsJsonArray("items").get(0).equals(loose),"cache replaced server name");
+        cloud.cached=new HubWarehouse.Item(key,id,"ordinary","",0,0,loose);
+        var custom=loose.deepCopy();custom.addProperty("metaJson","{\"components\":[{\"type\":\"unknown:server_only\",\"data\":1}]}");
+        var icon=dev.cloudflight.ui.warehouse.WarehouseItemInfo.get(new HubWarehouse.Item(key,id,"","",0,0,custom)).icon();
+        check(net.minecraft.world.item.ItemStack.isSameItemSameComponents(icon,BuiltInRegistries.ITEM.getValue(Identifier.parse(id)).getDefaultInstance()),"fixture did not exercise default-icon fallback");
+        refuseBoth(loose,quote(custom),"普通散料");
+        for(String field:List.of("metaJson","nbtJson")){
+            var damaged=loose.deepCopy();damaged.remove(field);refuseBoth(loose,quote(damaged),"普通散料");
+            for(String raw:List.of("broken","{} []","{\"unknown\":1}","{\"removeComponents\":[\"minecraft:damage\"]}")){
+                damaged.addProperty(field,raw);refuseBoth(loose,quote(damaged),"普通散料");
+            }
+        }
+        var badContents=loose.deepCopy();badContents.addProperty("shulkerContents","[]");refuseBoth(loose,quote(badContents),"普通散料");
+        cloud.cached=null;
     }
 }

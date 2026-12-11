@@ -35,7 +35,9 @@ public final class GhastStock {
         HubCloudApi.requiredArray(quote,"shortages");HubCloudApi.requiredArray(quote,"shortage");
         for(var entry:requests){
             var request=checkedRow(entry,false);
-            if(request.get("itemId").getAsString().endsWith("shulker_box") && !GhastEmptyBoxes.plainBox(request,false))throw refused("请求明细不是普通空潜影盒");
+            if(request.get("itemId").getAsString().endsWith("shulker_box")){
+                if(!GhastEmptyBoxes.plainBox(request,false))throw refused("请求明细不是普通空潜影盒");
+            }else if(!GhastItemEvidence.plainData(request,false))throw refused("请求明细含非普通物品组件");
         }
         for(var entry:HubCloudApi.requiredArray(quote,"allocations")) {
             var allocation=checkedRow(entry,true);
@@ -46,24 +48,24 @@ public final class GhastStock {
             if(extract!=hasSource || extract && (id.endsWith("shulker_box") || !source.matches("[a-z0-9_.-]+:[a-z0-9_./-]*shulker_box\\|[0-9a-f]{40}")))
                 throw refused("拆盒交付物与来源盒指纹不符");
             if(looseOnly && !requestKey.isEmpty() && !key.equals(requestKey))throw refused("交付物与请求指纹不符："+id);
-            var known=cloud.itemByKey(key);
             var row=allocation.deepCopy();
-            if(known!=null && known.source()!=null)known.source().entrySet().forEach(field->row.add(field.getKey(),field.getValue().deepCopy()));
-            row.addProperty("itemKey",key);row.addProperty("itemId",id);
-            row.add("available",allocation.get("amount"));
+            if(!row.has("displayName")){
+                var known=cloud.itemByKey(key);
+                if(known!=null && known.name()!=null && !known.name().isBlank())row.addProperty("displayName",known.name());
+            }
+            if(!row.has("available"))row.add("available",row.get("amount"));
             if(id.endsWith("shulker_box")) {
                 long perBox=HubCloudApi.number(allocation,"containedAmountPerBox",0);
                 boolean otherItem=!requested.isEmpty() && !requested.endsWith("shulker_box");
-                if((looseOnly || !otherItem) && (!GhastEmptyBoxes.ordinaryDelivery(allocation) || !GhastEmptyBoxes.ordinaryDelivery(row)))
+                if((looseOnly || !otherItem) && !GhastEmptyBoxes.ordinaryDelivery(allocation))
                     throw refused("整盒交付或无法从原始数据确认普通空潜影盒："+id);
-                var contents=HubCloudApi.array(allocation,"shulkerContents");
-                if(!contents.isEmpty())row.add("shulkerContents",contents.deepCopy());
                 if(otherItem && perBox>0 && HubCloudApi.array(row,"shulkerContents").isEmpty()){
                     var inner=new JsonObject();inner.addProperty("itemId",requested);inner.addProperty("amount",perBox);
                     inner.addProperty("itemKey",HubCloudApi.text(allocation,"requestItemKey",""));
-                    contents=new JsonArray();contents.add(inner);row.add("shulkerContents",contents);
+                    var contents=new JsonArray();contents.add(inner);row.add("shulkerContents",contents);
                 }
             }else if(!requested.isEmpty() && !requested.equals(id))throw refused("交付物与请求物品不符："+id);
+            else if(!GhastItemEvidence.plainLoose(allocation))throw refused("无法从原始组件确认普通散料："+id);
             items.add(row);
         }
         result.add("items",items);
