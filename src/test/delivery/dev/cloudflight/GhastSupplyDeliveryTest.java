@@ -39,6 +39,36 @@ public final class GhastSupplyDeliveryTest {
         var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=GhastInventory.boxed=Map.of();GhastBuilder.events.clear();
         var s=new GhastSupply(Map.of(Items.STONE,64L),false);set(s,"stage","receive");set(s,"submitted",true);set(s,"delivery",true);set(s,"started",System.currentTimeMillis()-120000);set(s,"before",Map.of(Items.STONE,0L));set(s,"receiptBot","XMCBot01");((Map<Item,Long>)get(s,"expected")).put(Items.STONE,64L);return s;
     }
+    static void timeout(GhastSupply supply,String reason)throws Exception{
+        check(supply.pending()&&supply.checkpoint().get("statusNeedsReview").getAsBoolean(),"timeout did not hold the original order");
+        try{supply.tick();throw new AssertionError("unbounded order wait");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains(reason),"wrong order timeout: "+expected);}
+    }
+    static void queuedDelivery()throws Exception{
+        var cloud=FlightClient.instance().cloud;int mutations=cloud.mutations;
+        var order=start();String original=UUID.randomUUID().toString();
+        set(order,"trackedRequest",true);set(order,"requestId",original);set(order,"stage","uncertain");
+        set(order,"started",System.currentTimeMillis()-600_000);
+        cloud.trackedStatus="queued";order.tick();
+        check(order.pending()&&!order.ready()&&order.status().contains("云仓排队等待中"),"tracked queue hit the execution timeout");
+        cloud.trackedStatus="running";set(order,"next",0L);order.tick();
+        check(order.pending()&&!order.status().contains("排队")&&!order.checkpoint().get("statusNeedsReview").getAsBoolean(),"execution did not receive its own timeout window");
+        set(order,"executionStarted",System.currentTimeMillis()-300_001);
+        cloud.trackedStatus="queued";set(order,"next",0L);order.tick();timeout(order,"超过五分钟");
+        check(original.equals(order.checkpoint().get("requestId").getAsString()),"execution timeout lost the queued original's identity");
+        for(String phase:List.of("queued","")){
+            var legacy=start();cloud.active=true;cloud.activePhase=phase;cloud.queuedCount=1;
+            set(legacy,"started",System.currentTimeMillis()-600_000);legacy.tick();
+            check(legacy.pending()&&!legacy.ready()&&legacy.status().contains("云仓排队等待中"),"/api/me queue was not recognized");
+            set(legacy,"started",System.currentTimeMillis()-1_800_001);set(legacy,"next",0L);
+            legacy.tick();timeout(legacy,"排队超过三十分钟");
+        }
+        var running=start();cloud.active=true;cloud.activePhase="running";cloud.queuedCount=2;
+        set(running,"started",System.currentTimeMillis()-300_001);running.tick();timeout(running,"超过五分钟");
+        check(cloud.posts==0 && cloud.mutations==mutations,"queue, timeout, or running order was resubmitted");
+        cloud.active=false;cloud.activePhase="";cloud.queuedCount=0;cloud.trackedStatus="";
+        System.out.println("SHARED_QUEUE_OK tracked and legacy queues tolerate 5m, preserve original at 30m, running stalls retain 5m bound");
+    }
     static void cathedralOriginal()throws Exception{
         var saved=start().checkpoint();var original=UUID.randomUUID().toString();
         saved.addProperty("requestId",original);saved.addProperty("looseOnly",true);saved.addProperty("deliveryKind","SENT");
@@ -352,8 +382,14 @@ public final class GhastSupplyDeliveryTest {
         catch(IllegalStateException expected){check(expected.getMessage().contains("已复查 3 次")&&expected.getMessage().contains("minecraft:stone ×64")&&expected.getMessage().contains("合成能力尚未确认")&&cloud.mutations==0,"exhaustion lost material, amount, craft diagnosis or retry count");}
         var restocked=stockCheck(Map.of(Items.STONE,64L),Map.of(),Map.of(Items.STONE,64L),false,Map.of(Items.STONE,64L));restocked.tick();restocked.tick();
         check(restocked.stage().equals("quote"),"restocking could not prepare the same unfinished route again");
+        var lookahead=new LinkedHashMap<Item,Long>();lookahead.put(whiteConcrete,320L);lookahead.put(Items.STONE,448L);
+        var prioritized=stockCheck(lookahead,Map.of(Items.STONE,50L),Map.of(Items.STONE,600L,whiteConcrete,600L),false,Map.of(Items.STONE,384L));
+        GhastInventory.empty=9;GhastInventory.room=Map.of(Items.STONE,14);
+        prioritized.tick();prioritized.tick();
+        check(get(prioritized,"expected").equals(Map.of(Items.STONE,334L,whiteConcrete,64L)),"optional materials stole essential slots, or existing stone/merge room was counted twice");
         retryQueries();shortageToPickup();terminalReceipts();
         GhastQuoteSafetyTest.run(java.nio.file.Path.of(args[0]));
+        queuedDelivery();
         System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, bounded restock and query recovery, and original-order recovery");
     }
     static void terminalReceipts()throws Exception{

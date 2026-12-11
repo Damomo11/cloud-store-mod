@@ -251,16 +251,9 @@ public final class GhastProjectionPlan {
         });
         visited=zoneIndex.visited;
         if(!indexed)return;
-        checkOtherBounds(otherBounds());zoneIndex=null;
+        checkOtherBounds(otherBounds());
         offlineDemand=new LinkedHashMap<>();
-        offlineStates.forEach((state,count)->{
-            if(GhastPlacement.secondary(state))return;
-            var materials=placementCosts(state);
-            if(materials.isEmpty())return;
-            long cells=count[0];
-            for(var stack:materials)offlineDemand.merge(stack.getItem(),cells*stack.getCount(),Long::sum);
-            GhastBuildTools.consumables(state,Blocks.AIR.defaultBlockState(),(item,n)->offlineDemand.merge(item,cells*n,Long::sum));
-        });
+        offlineStates.forEach((state,count)->addOfflineDemand(offlineDemand,state,count[0]));
         offlineStates=null;
         if(!zonesByLayer.isEmpty()){
             int first=zonesByLayer.firstKey();
@@ -272,6 +265,18 @@ public final class GhastProjectionPlan {
         }
         buildItems.addAll(offlineDemand.keySet());
         route=zoningSummary();done=true;
+    }
+    void addZoneDemand(Map<Item,Long> demand,int height,ZoneId zone,ZonePass pass){
+        var states=new IdentityHashMap<BlockState,long[]>();
+        zoneIndex.forLayer(height,zone,pass==ZonePass.SEAM,state->states.computeIfAbsent(state,key->new long[1])[0]++);
+        states.forEach((state,count)->addOfflineDemand(demand,state,count[0]));
+    }
+    private void addOfflineDemand(Map<Item,Long> demand,BlockState state,long count){
+        if(GhastPlacement.secondary(state))return;
+        var materials=placementCosts(state);
+        if(materials.isEmpty())return;
+        for(var stack:materials)demand.merge(stack.getItem(),count*stack.getCount(),Long::sum);
+        GhastBuildTools.consumables(state,Blocks.AIR.defaultBlockState(),(item,n)->demand.merge(item,count*n,Long::sum));
     }
     String zoningSummary(){
         return "分区施工模式 · "+(firstZoneReady?"当前已就绪首区":"首区待到场核对")+" / 远区待到场核对 "+preflightUnverifiedZones()+" 层区 · 用料为原图总量估算";

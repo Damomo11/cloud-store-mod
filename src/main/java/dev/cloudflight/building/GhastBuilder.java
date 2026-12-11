@@ -34,10 +34,10 @@ public final class GhastBuilder {
     final BuildPlacementExecutor executor=new BuildPlacementExecutor(this);
     volatile BuildZoneGrid.ZoneId activeZone;
     Set<BuildZoneGrid.ZoneId> completedZones,seamZones;
+    final Set<BuildZoneGrid.ZoneId> deferredRetryZonesDone=new HashSet<>();
     List<BuildZoneGrid.ZoneId> layerZones=List.of();
     GhastProjectionPlan.ZonePass zonePass;
     boolean zoneScanned;
-    int zoneWaitSince;
     void tick(){reconciler.tick();}
 
     private static GhastBuilder instance;

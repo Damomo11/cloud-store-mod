@@ -2,6 +2,7 @@ package dev.cloudflight.building;
 
 import java.util.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
@@ -28,6 +29,9 @@ public final class GhastFlight {
     private boolean fixedCamera;
     private boolean wideRoute;
     private boolean pathLoaded=true;
+    private boolean transit;
+    private AABB pathBlockage;
+    private boolean mountBlockage;
     public boolean pathLoaded(){return pathLoaded;}
     public void fixedCamera(boolean value){fixedCamera=value;}
     public void release() {
@@ -48,8 +52,9 @@ public final class GhastFlight {
     private void input(boolean forward,boolean shift) {
         command(new Input(forward,false,false,false,false,shift,false),false);
     }
-    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=passStart=null;wideRoute=false;age=stable=still=landingCoast=0;last=null;bestRemaining=Double.POSITIVE_INFINITY;clearanceY=Double.NaN;}
+    private void waypoint(Vec3 point){activeWaypoint=goal=point;routeStart=passStart=null;wideRoute=transit=false;age=stable=still=landingCoast=0;last=null;bestRemaining=Double.POSITIVE_INFINITY;clearanceY=Double.NaN;}
     public void target(Vec3 point) { release();routeSteps.clear();waypoint(point); }
+    void transitTarget(HappyGhast mount,Vec3 point){target(point);routeStart=mount.position();transit=true;}
     public void continueTo(Vec3 point){routeSteps.clear();waypoint(point);}
     public void followPass(Vec3 from,Vec3 to){continueTo(to);passStart=from;}
     public void route(List<Vec3> points){
@@ -117,6 +122,18 @@ public final class GhastFlight {
         return sweep(mount,from,to,margin,margin);
     }
     private boolean sweep(HappyGhast mount,Vec3 from,Vec3 to,double bodyMargin,double riderMargin){
+        return sweep(mount,from,to,bodyMargin,riderMargin,true);
+    }
+    boolean transitChunksLoaded(HappyGhast mount,Vec3 to){return sweep(mount,mount.position(),to,.25,.25,false);}
+    BlockPos pathObstacle(HappyGhast mount){
+        if(pathBlockage==null)return BlockPos.containing(mount.position());
+        for(var shape:mc.level.getBlockCollisions(mountBlockage?mount:mc.player,pathBlockage)){
+            var box=shape.bounds();var center=box.getCenter();return BlockPos.containing(center.x,box.minY,center.z);
+        }
+        return BlockPos.containing(pathBlockage.getCenter());
+    }
+    private boolean sweep(HappyGhast mount,Vec3 from,Vec3 to,double bodyMargin,double riderMargin,boolean collision){
+        pathBlockage=null;
         var delta=to.subtract(from);var shift=from.subtract(mount.position());
         var body=mount.getBoundingBox().move(shift).inflate(bodyMargin,0,bodyMargin);
         var rider=riderSpace(mount).move(shift).inflate(riderMargin,0,riderMargin);
@@ -126,7 +143,11 @@ public final class GhastFlight {
             var offset=step.scale(i);var b=body.move(offset).expandTowards(step);var r=rider.move(offset).expandTowards(step);
             var area=b.minmax(r);
             pathLoaded=mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(area.minX,area.minY,area.minZ),net.minecraft.core.BlockPos.containing(area.maxX,area.maxY,area.maxZ));
-            if(!pathLoaded || !mc.level.noCollision(mount,b) || !mc.level.noCollision(mc.player,r))return false;
+            if(!pathLoaded)return false;
+            if(collision){
+                if(!mc.level.noCollision(mount,b)){pathBlockage=b;mountBlockage=true;return false;}
+                if(!mc.level.noCollision(mc.player,r)){pathBlockage=r;mountBlockage=false;return false;}
+            }
         }
         return true;
     }
@@ -260,9 +281,13 @@ public final class GhastFlight {
         // Braking must not probe past the requested landing plane into its supporting floor.
         step=new Vec3(step.x,Math.clamp(step.y,Math.min(0,delta.y),Math.max(0,delta.y)),step.z);
         AABB next=mount.getBoundingBox().move(step).inflate(BODY_MARGIN,0,BODY_MARGIN);
-        if(!mc.level.hasChunksAt(net.minecraft.core.BlockPos.containing(next.minX,next.minY,next.minZ),net.minecraft.core.BlockPos.containing(next.maxX,next.maxY,next.maxZ)))
-            {release();return false;}
         var rider=riderSpace(mount);var riderNext=rider.move(step).inflate(RIDER_MARGIN,0,RIDER_MARGIN);
+        var chunkArea=transit?next.minmax(riderNext):next;
+        if(!mc.level.hasChunksAt(BlockPos.containing(chunkArea.minX,chunkArea.minY,chunkArea.minZ),BlockPos.containing(chunkArea.maxX,chunkArea.maxY,chunkArea.maxZ))){
+            release();
+            if(transit)throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,"分区转场前方区块尚未加载");
+            return false;
+        }
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
             if(routeStart!=null && velocity.lengthSqr()>1e-6){
                 // The steering vector can point back at a wall while braking away from it.

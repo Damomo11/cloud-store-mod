@@ -18,6 +18,8 @@ public final class HubWarehouse {
     public Item cached;
     public JsonObject offlineRequote;
     public JsonElement statusReceipt;
+    public String activePhase="";
+    public int queuedCount;
     public Item itemByKey(String key){return cached!=null && cached.key().equals(key)?cached:null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
@@ -50,7 +52,9 @@ public final class HubWarehouse {
             }
             mutations++;success.accept(new JsonObject());return;
         }
-        if(!route.equals("/api/me"))throw new AssertionError("Unexpected request "+route);var result=new JsonObject();result.add("active",active?new JsonObject():JsonNull.INSTANCE);
+        if(!route.equals("/api/me"))throw new AssertionError("Unexpected request "+route);var result=new JsonObject();
+        var task=new JsonObject();if(!activePhase.isEmpty())task.addProperty("phase",activePhase);if(queuedCount>0)task.addProperty("queuedCount",queuedCount);
+        result.add("active",active?task:JsonNull.INSTANCE);
         if(invalidMe)result.remove("active");
         if(deferMe){delayedMe=success;delayedReply=result;}else success.accept(result);
     }

@@ -25,9 +25,12 @@ final class BuildZoneIndex {
             return switch(direction.getX()) {case 1 -> dx;case -1 -> rx;default -> direction.getZ()==1?dz:rz;};
         }
         Iterator<BlockPos> cells(ChunkPos chunk){
-            if(!hasTargets)return Collections.emptyIterator();
-            return BlockPos.betweenClosed(Math.max(chunk.x()<<4,(int)box.minX),(int)box.minY,Math.max(chunk.z()<<4,(int)box.minZ),
-                Math.min((chunk.x()<<4)+15,(int)box.maxX-1),(int)box.maxY-1,Math.min((chunk.z()<<4)+15,(int)box.maxZ-1)).iterator();
+            return cells(chunk,(int)box.minY,(int)box.maxY-1);
+        }
+        Iterator<BlockPos> cells(ChunkPos chunk,int minY,int maxY){
+            if(!hasTargets || minY<box.minY || maxY>=box.maxY)return Collections.emptyIterator();
+            return BlockPos.betweenClosed(Math.max(chunk.x()<<4,(int)box.minX),minY,Math.max(chunk.z()<<4,(int)box.minZ),
+                Math.min((chunk.x()<<4)+15,(int)box.maxX-1),maxY,Math.min((chunk.z()<<4)+15,(int)box.maxZ-1)).iterator();
         }
     }
 
@@ -65,22 +68,39 @@ final class BuildZoneIndex {
                     if(regionIndex>=chunkRegions.size()){
                         if(!chunks.hasNext())return true;
                         chunk=chunks.next();zone=BuildZoneGrid.ZoneId.of(chunk.x()<<4,chunk.z()<<4);
-                        chunkRegions=placement.getRegionsTouchingChunk(chunk.x(),chunk.z()).stream().map(regions::get).toList();
+                        chunkRegions=regionsAt(chunk);
                         regionIndex=0;
                     }
                     if(regionIndex<chunkRegions.size())cells=chunkRegions.get(regionIndex++).cells(chunk);
                 }
                 var pos=cells.next();visited++;
                 var state=chunkRegions.get(regionIndex-1).state(pos);
-                if(target(state) && !overwritten(pos))accept.accept(pos.getY(),zone,state);
+                if(target(state) && !overwritten(chunkRegions,regionIndex,pos))accept.accept(pos.getY(),zone,state);
             }
         }while(System.nanoTime()<until);
         return false;
     }
+    void forLayer(int height,BuildZoneGrid.ZoneId zone,boolean seam,java.util.function.Consumer<BlockState> accept){
+        for(int chunkZ=zone.minChunkZ();chunkZ<=zone.maxChunkZ();chunkZ++)for(int chunkX=zone.minChunkX();chunkX<=zone.maxChunkX();chunkX++){
+            var chunk=new ChunkPos(chunkX,chunkZ);var candidates=regionsAt(chunk);
+            for(int index=0;index<candidates.size();index++){
+                var region=candidates.get(index);var cells=region.cells(chunk,height,height);
+                while(cells.hasNext()){
+                    var pos=cells.next();
+                    if(seam && pos.getX()!=zone.minX() && pos.getX()!=zone.maxX() && pos.getZ()!=zone.minZ() && pos.getZ()!=zone.maxZ())continue;
+                    var state=region.state(pos);
+                    if(target(state) && !overwritten(candidates,index+1,pos))accept.accept(state);
+                }
+            }
+        }
+    }
+    private List<Region> regionsAt(ChunkPos chunk){
+        return placement.getRegionsTouchingChunk(chunk.x(),chunk.z()).stream().map(regions::get).toList();
+    }
     private static boolean target(BlockState state){return state!=null && !state.isAir() && !state.is(Blocks.STRUCTURE_VOID);}
-    private boolean overwritten(BlockPos pos){
-        for(int index=regionIndex;index<chunkRegions.size();index++){
-            var later=chunkRegions.get(index);
+    private static boolean overwritten(List<Region> candidates,int first,BlockPos pos){
+        for(int index=first;index<candidates.size();index++){
+            var later=candidates.get(index);
             if(later.box().contains(pos.getX(),pos.getY(),pos.getZ()) && !later.state(pos).is(Blocks.STRUCTURE_VOID))return true;
         }
         return false;

@@ -270,7 +270,7 @@ public final class BuildSimEngine {
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
-            if(scenario.equals("zone_layer")){
+            if(scenario.equals("zone_layer")||scenario.equals("zone_cross_supply")||scenario.equals("zone_wall_retry")){
                 check(run.activeZone!=null && run.activeZone.contains(pos),"placed outside the active zone: "+pos);
                 zonePlacements.add(new Placement((int)time,pos,held.getItem()));
             }
@@ -486,6 +486,8 @@ public final class BuildSimEngine {
         if(args[0].equals("layer_optimizations"))return;
         if(args[0].equals("all") || args[0].equals("zone_layer"))SimZoneLayerTest.run(limit);
         if(args[0].equals("zone_layer"))return;
+        if(args[0].equals("all") || args[0].equals("zone_transit_supply"))SimZoneTransitSupplyTest.run(limit);
+        if(args[0].equals("zone_transit_supply"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}

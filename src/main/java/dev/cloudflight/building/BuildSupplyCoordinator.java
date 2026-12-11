@@ -266,6 +266,16 @@ final class BuildSupplyCoordinator {
                 String example=target.map(e->" · 首个待建方块 "+net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock())+" "+e.getKey().toShortString()).orElse("");
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+session.cells.current.size()+" 个待核对目标"+example);
             }
+            if(session.plan.zoned() && !session.retryingLayer && !session.reconciling){
+                var upcoming=session.reconciler.pendingZones().stream().limit(2).toList();
+                if(!upcoming.isEmpty()){
+                    var window=new LinkedHashMap<>(session.supplyWindow);
+                    upcoming.forEach(zone->session.plan.addZoneDemand(window,session.layer,zone,session.zonePass));
+                    session.supplyWindow=window;
+                    session.recordLocal("zone_supply_window",Map.of("layer",session.layer,"zone",session.activeZone.toString(),
+                        "nextZones",upcoming.stream().map(Object::toString).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
+                }
+            }
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);
         }
         supply.tick();session.status=(session.reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();

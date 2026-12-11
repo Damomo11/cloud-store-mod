@@ -82,6 +82,12 @@ public final class GhastBuildMachineTest {
         try{move(replan,State.CHOOSE,true);throw new AssertionError("same-state planning bypassed an unresolved order");}
         catch(IllegalStateException expected){check(replan.state()==State.CHOOSE&&(long)replan.snapshot().get("sequence")==sequence,"rejected pending-order replan changed the machine");}
         check(!replan.canMove(State.PRINT,false),"planning directly enabled the printer");
+        var transit=new GhastBuildMachine();
+        for(var state:List.of(State.SCAN,State.BACK,State.PREFLIGHT,State.CHOOSE,State.CONFIRM))move(transit,state,false);
+        check(!transit.canMove(State.ZONE_TRANSIT,true),"confirmation bypassed the original order during transit");
+        move(transit,State.ZONE_TRANSIT,false);
+        check(!transit.prints(true,false) && !transit.canMove(State.ARM,false),"transit could print or skip zone scanning");
+        move(transit,State.CHOOSE,false);
         try{State.read("unknown_from_newer_version");throw new AssertionError("unknown state silently accepted");}catch(IllegalStateException expected){}
         System.out.println("Passed actual construction machine: illegal edges, normal layered work, boxed refill, collision recovery, projection repair, receipt lock, pause/resume and immutable completion");
     }

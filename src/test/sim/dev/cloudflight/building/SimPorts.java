@@ -45,6 +45,7 @@ final class GhastBuildJournal {
     final List<Map<String,?>> zones=new ArrayList<>();
     record Receipt(long tick,int layer) {}
     final List<Receipt> zoneReceipts=new ArrayList<>();
+    java.util.function.BiConsumer<String,Map<String,?>> observe=(type,data)->{};
     int deferredAtScan;
     Map<String,?> partial=Map.of(),lastDeferred=Map.of(),lastIntent=Map.of(),overflow=Map.of();
     String failure="",lastFault="";
@@ -65,6 +66,7 @@ final class GhastBuildJournal {
         if(type.equals("partial_delivery_closed"))partial=Map.copyOf(data);
         if(type.equals("placement_deferred"))lastDeferred=Map.copyOf(data);
         if(data.containsKey("faultLevel"))lastFault=type+": "+data;
+        observe.accept(type,data);
         if(Boolean.getBoolean("sim.trace") && Set.of("failure","phase","batch_planned","cruise_degraded_to_stationary","placement_deferred","paused").contains(type))System.err.println(SimClient.time+" "+type+" "+data);
     }
     public JsonObject ledger(GhastDeferredWork work){return work.header();}
