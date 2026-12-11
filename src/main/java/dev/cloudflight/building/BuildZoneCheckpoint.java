@@ -63,8 +63,9 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
         if(indexPending && (layer!=start(plan)||pass!=ZonePass.WORK||active!=null||!order.isEmpty()||!completed.isEmpty()
                 ||!seams.isEmpty()||!retryDone.isEmpty()||verified!=0||unverified!=0))throw invalid("未建索引却包含已施工进度");
     }
-    long validate(GhastProjectionPlan plan,GhastDeferredWork ledger,long total){
+    void checkOrder(GhastProjectionPlan plan){
         checkBounds(plan);
+        if(indexPending)return;
         var indexed=plan.zonesAt(layer);var ordered=new HashSet<>(order);
         if(!indexed.containsAll(completed)||!indexed.containsAll(seams)||!ordered.containsAll(retryDone)
                 || active!=null&&!ordered.contains(active))throw invalid("区号不属于该轮投影");
@@ -86,6 +87,11 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
             default -> throw invalid("未知施工轮次");
         }
         if(active!=null&&!pending.contains(active))throw invalid("活动区已经完结");
+        if(plan.unverifiedFrom(layer,completed)!=unverified)throw invalid("待核对区数不一致");
+    }
+    long validate(GhastProjectionPlan plan,GhastDeferredWork ledger,long total){
+        checkOrder(plan);
+        var indexed=plan.zonesAt(layer);
         int expectedFrontier=pass==ZonePass.RETRY?layer:layer==start(plan)?Integer.MIN_VALUE:layer-1;
         if(ledger.completedThrough()!=expectedFrontier && !(layer==plan.maxY() && completed.equals(indexed) && ledger.completedThrough()==layer))
             throw invalid("遗留账本楼层不一致");
@@ -104,9 +110,9 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
                 retryZones.add(zone);
             }
         }
-        if(pass==ZonePass.RETRY&&!retryZones.equals(ordered))throw invalid("补放区顺序与遗留账本不一致");
+        if(pass==ZonePass.RETRY&&!retryZones.equals(new HashSet<>(order)))throw invalid("补放区顺序与遗留账本不一致");
         long remaining=plan.unverifiedFrom(layer,completed);
-        if(verified<0||verified!=expected||unverified!=remaining)throw invalid("已确认格数或待核对层区与投影账本不一致");
+        if(verified<0||verified!=expected)throw invalid("已确认格数与投影账本不一致");
         return remaining;
     }
     static IllegalStateException invalid(String detail){return invalid(detail,null);}

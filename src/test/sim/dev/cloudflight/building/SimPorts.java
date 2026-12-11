@@ -89,6 +89,7 @@ final class BuildProjects {
     public static BuildProjectData.Project selected(){return null;}
     public static BuildProjectData.Project running(){return project;}
     public static BuildProjectData data(){return store;}
+    public static BuildProjectData.ZonePolicy zonePolicy(String id){return store==null?BuildProjectData.ZonePolicy.DEFAULT:store.zonePolicy(id);}
     public static Path projectRoot(BuildProjectData.Project ignored){return Path.of(".");}
     static void requestHistory(String id,boolean refresh){}
     public static String warning(){return "";}

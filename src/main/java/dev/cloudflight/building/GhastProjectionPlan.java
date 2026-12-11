@@ -256,6 +256,53 @@ public final class GhastProjectionPlan {
     void zoneVerified(){unverifiedZones--;}
     long preflightRemaining(){return targetCells-preflightMatched;}
 
+    record LayerZone(int layer,ZoneId zone) {}
+    record MaterialSlice(Map<Item,Long> demand,long scopedTargets,int selectedZones,long totalPendingZones,String summary) {}
+
+    List<LayerZone> upcomingZones(int limit,int start,ZoneId near,BuildZoneCheckpoint saved,boolean includeActive){
+        if(limit<=0)return List.of();
+        var results=new ArrayList<LayerZone>();
+        int first=saved==null?start:saved.layer();
+        for(var entry:zonesByLayer.tailMap(first,true).entrySet()){
+            int height=entry.getKey();
+            Collection<ZoneId> indexed=entry.getValue().keySet();
+            Collection<ZoneId> order;
+            if(saved!=null && height==first && !saved.indexPending()){
+                if(saved.pass()==ZonePass.RETRY)continue;
+                var remaining=new LinkedHashSet<ZoneId>();
+                if(saved.active()!=null && includeActive)remaining.add(saved.active());
+                for(var zone:saved.order())if(!saved.completed().contains(zone) && (includeActive || !zone.equals(saved.active()))
+                        && (saved.pass()!=ZonePass.WORK || !saved.seams().contains(zone)))remaining.add(zone);
+                if(saved.pass()==ZonePass.WORK && !saved.seams().isEmpty())
+                    remaining.addAll(BuildZoneGrid.orderForLayer(remaining.isEmpty()?near:remaining.getLast(),saved.seams()));
+                order=remaining;
+            }else order=BuildZoneGrid.orderForLayer(near,indexed);
+            for(var zone:order){
+                results.add(new LayerZone(height,zone));near=zone;
+                if(results.size()==limit)return results;
+            }
+        }
+        return results;
+    }
+    MaterialSlice materialSlice(int count,Integer configuredStart,BuildZoneCheckpoint saved){
+        if(!done)throw new IllegalStateException("请等待投影索引完成后再核对分块备料");
+        if(!zoned())return new MaterialSlice(Map.copyOf(previewDemand()),targets.values().stream().mapToLong(Map::size).sum(),0,0,"小投影未启用分区 · 核对整座工程总料");
+        int start=configuredStart==null?minY():configuredStart;
+        if(saved!=null)saved.checkOrder(this);
+        var selected=upcomingZones(count,start,ZoneId.of(mc.player.blockPosition()),saved,true);
+        long pending=saved==null?unverifiedFrom(start,Set.of()):unverifiedFrom(saved.layer(),saved.completed());
+        var demand=new LinkedHashMap<Item,Long>();var layers=new LinkedHashMap<Integer,Integer>();var palette=new IdentityHashMap<BlockState,long[]>();long targets=0;
+        for(var entry:selected){
+            zoneIndex.countLayerPalette(entry.layer(),entry.zone(),false,palette);
+            targets+=zoneTargets(entry.layer(),entry.zone());layers.merge(entry.layer(),1,Integer::sum);
+        }
+        palette.forEach((state,total)->addOfflineDemand(demand,state,total[0]));
+        var heights=layers.entrySet().stream().limit(3).map(entry->"Y"+entry.getKey()+"("+entry.getValue()+"区)").toList();
+        String summary=selected.isEmpty()?"没有剩余待施工层区":"接下来 "+selected.size()+" 个层区 · "+String.join("、",heights)
+            +(layers.size()>3?" 等 "+layers.size()+" 层":"")+" · 共 "+String.format(Locale.ROOT,"%,d",targets)+" 格";
+        return new MaterialSlice(Map.copyOf(demand),targets,selected.size(),pending,summary);
+    }
+
     private void indexZones(){
         boolean indexed=zoneIndex.tick((position,zone,state)->{
             if(zonesByLayer.computeIfAbsent(position.getY(),key->new LinkedHashMap<>()).merge(zone,1,Integer::sum)==1)unverifiedZones++;
@@ -280,9 +327,8 @@ public final class GhastProjectionPlan {
         route=zoningSummary();done=true;
     }
     void addZoneDemand(Map<Item,Long> demand,int height,ZoneId zone,ZonePass pass){
-        var states=new IdentityHashMap<BlockState,long[]>();
-        zoneIndex.forLayer(height,zone,pass==ZonePass.SEAM,state->states.computeIfAbsent(state,key->new long[1])[0]++);
-        states.forEach((state,count)->addOfflineDemand(demand,state,count[0]));
+        var palette=new IdentityHashMap<BlockState,long[]>();zoneIndex.countLayerPalette(height,zone,pass==ZonePass.SEAM,palette);
+        palette.forEach((state,count)->addOfflineDemand(demand,state,count[0]));
     }
     private void addOfflineDemand(Map<Item,Long> demand,BlockState state,long count){
         if(GhastPlacement.secondary(state))return;

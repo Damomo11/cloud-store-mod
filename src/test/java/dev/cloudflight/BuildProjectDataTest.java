@@ -1,7 +1,9 @@
 package dev.cloudflight;
 
 import com.google.gson.JsonObject;
+import dev.cloudflight.building.BuildCheckCache;
 import dev.cloudflight.building.BuildProjectData;
+import dev.cloudflight.building.BuildProjectData.ZonePolicy;
 import java.nio.file.*;
 
 public final class BuildProjectDataTest {
@@ -12,11 +14,28 @@ public final class BuildProjectDataTest {
         return data.create(name,scope,"minecraft:overworld",name+"|0,66,0",placement,"a".repeat(64),"");
     }
     private static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+    private static void zonePolicies(BuildProjectData data,Path file,String first,String second)throws Exception {
+        var whole=new JsonObject();whole.addProperty("materialsFresh",true);whole.addProperty("materialsComplete",true);data.check(first,whole);
+        data.setZonePolicy(first,new ZonePolicy(false,4,false,0));
+        check(BuildCheckCache.fresh(data.check(first)),"changing only the work rhythm invalidated materials");
+        var scoped=new ZonePolicy(true,256,true,256);data.setZonePolicy(first,scoped);
+        var restored=new BuildProjectData(file);
+        check(restored.zonePolicy(first).equals(scoped)&&restored.zonePolicy(second).equals(ZonePolicy.DEFAULT)&&restored.startLayer(first)==-12,"per-project policy failed round trip or changed start layer");
+        check(!BuildCheckCache.fresh(restored.check(first))&&!BuildCheckCache.matchesMaterialScope(restored.check(first),scoped),"old whole quote survived the range change");
+        for(var range:new int[][]{{0,0},{257,0},{1,-1},{1,257}}){
+            try{new ZonePolicy(true,range[0],true,range[1]);throw new AssertionError("invalid range accepted");}catch(IllegalArgumentException expected){}
+        }
+        var pending=new JsonObject();pending.addProperty("pending",true);data.action(first,pending);
+        try{data.setZonePolicy(first,ZonePolicy.DEFAULT);throw new AssertionError("policy changed during pending craft");}catch(IllegalStateException expected){}
+        check(data.zonePolicy(first).equals(scoped)&&data.action(first).equals(pending),"pending action or policy mutated");
+        data.action(first,new JsonObject());
+    }
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("build-projects-test");Path file=root.resolve("projects.json");var data=new BuildProjectData(file);
         var a=create(data,"宝塔",SCOPE);var b=create(data,"城堡",SCOPE);var other=create(data,"另一服务器",OTHER);
         data.startLayer(a.id(),-12);
         check(new BuildProjectData(file).startLayer(a.id())==-12 && new BuildProjectData(file).startLayer(b.id())==null,"start layer did not persist per project");
+        zonePolicies(data,file,a.id(),b.id());
         data.startLayer(a.id(),null);
         check(new BuildProjectData(file).startLayer(a.id())==null,"start layer could not be cleared");
         data.update(a.id(),"paused","未结清订单",123,456,72,true,"",root.resolve("run-a").toString());data.save();
@@ -26,9 +45,10 @@ public final class BuildProjectDataTest {
         var loaded=new BuildProjectData(file);
         check(loaded.warning().isEmpty(),"valid project index failed to load");
         check(loaded.interruption(a.id()).equals(stopped) && loaded.interruption(b.id())==null,"interruption context lost across restart or leaked to another building");
-        var legacy=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacy.remove("interruptions");
+        var legacy=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacy.remove("interruptions");legacy.remove("zonePolicies");
         Path legacyFile=root.resolve("legacy.json");Files.writeString(legacyFile,legacy.toString());
-        check(new BuildProjectData(legacyFile).warning().isEmpty(),"old project index without interruption metadata failed to load");
+        var oldIndex=new BuildProjectData(legacyFile);
+        check(oldIndex.warning().isEmpty()&&oldIndex.zonePolicy(a.id()).equals(ZonePolicy.DEFAULT),"legacy index did not get the default policy");
         check(loaded.get(a.id()).type()==BuildProjectData.Type.BUILDING,"old file must select ordinary building");
         loaded.type(b.id(),BuildProjectData.Type.MAP_ART);
         check(new BuildProjectData(file).get(b.id()).type()==BuildProjectData.Type.MAP_ART,"map type did not round trip");
@@ -43,6 +63,8 @@ public final class BuildProjectDataTest {
         check(loaded.selected(SCOPE).id().equals(b.id()) && loaded.selected(OTHER).id().equals(other.id()),"each server remembers its own selected building");
         var restored=loaded.get(a.id());
         check(restored.confirmed()==123 && restored.remaining()==456 && restored.layer()==72 && restored.unresolvedOrder(),"project progress and unresolved order were lost");
+        loaded.setZonePolicy(a.id(),new ZonePolicy(true,7,true,256));
+        check(new BuildProjectData(file).get(a.id()).unresolvedOrder(),"changing a policy cleared an original withdrawal");
         check(restored.journal().equals(root.resolve("run-a").toString()),"project journal association was lost");
         loaded.select(a.id());check(new BuildProjectData(file).selected(SCOPE).id().equals(a.id()),"selection must survive restart");
         loaded.update(a.id(),"scan","继续施工",0,450,72,false,"",root.resolve("run-b").toString());loaded.save();

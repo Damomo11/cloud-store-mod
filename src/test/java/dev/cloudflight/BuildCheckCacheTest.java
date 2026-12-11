@@ -44,6 +44,16 @@ public final class BuildCheckCacheTest {
         var stillCached=BuildCheckCache.preserve(saved,cancelled);
         check(BuildCheckCache.geometry(p,stillCached,scope)&&BuildCheckCache.fatal(stillCached),"UI cancellation erased good geometry or incorrectly authorized immediate construction");
         stillCached.addProperty("sceneInvalid",true);check(BuildCheckCache.geometry(p,stillCached,scope),"captured palace selection interruption could not recover its completed cache");
+        var two=new BuildProjectData.ZonePolicy(true,2,true,0);var four=new BuildProjectData.ZonePolicy(true,4,true,0);
+        check(!BuildCheckCache.stock(saved,scope,"owner-a",two),"legacy whole-build stock passed as zoned stock");
+        var zoned=saved.deepCopy();zoned.addProperty("materialScope","zones");zoned.addProperty("materialZoneCount",2);zoned.addProperty("materialScopeSummary","接下来 2 个层区");
+        check(BuildCheckCache.stock(zoned,scope,"owner-a",two)&&!BuildCheckCache.stock(zoned,scope,"owner-a",four)&&!BuildCheckCache.stock(zoned,scope,"owner-a"),"stock did not match scope and count exactly");
+        var wrongScope=zoned.deepCopy();wrongScope.addProperty("materialZoneCount",4);wrongScope.addProperty("materialsComplete",false);wrongScope.remove("materials");
+        check(!BuildCheckCache.preserve(zoned,wrongScope).has("materials"),"failed range refresh borrowed a mismatched quote");
+        var freshlyScoped=zoned.deepCopy();freshlyScoped.addProperty("materialZoneCount",4);
+        check(BuildCheckCache.stock(BuildCheckCache.preserve(zoned,freshlyScoped),scope,"owner-a",four),"new scoped query was not adopted");
+        var fallback=zoned.deepCopy();fallback.addProperty("materialScope","all");fallback.addProperty("materialScopeFallback",true);
+        check(BuildCheckCache.stock(fallback,scope,"owner-a",two)&&!BuildCheckCache.stock(fallback,scope,"owner-a",new BuildProjectData.ZonePolicy(false,2,true,0)),"small projection fallback lost its explicit request scope");
         System.out.println("Passed scene reuse, progress/source/server isolation, coherent failed-refresh preservation and stale/cancel safety");
     }
 }

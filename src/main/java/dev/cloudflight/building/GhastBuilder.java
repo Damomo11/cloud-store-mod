@@ -38,6 +38,8 @@ public final class GhastBuilder {
     List<BuildZoneGrid.ZoneId> layerZones=List.of();
     GhastProjectionPlan.ZonePass zonePass;
     boolean zoneScanned;
+    BuildProjectData.ZonePolicy zonePolicy=BuildProjectData.ZonePolicy.DEFAULT;
+    int zoneRunQuota,sessionCompletedZones,zoneCompletedAt;
     long verifiedBlocks;
     long retainedEntities;
     Integer startLayer;
@@ -245,7 +247,7 @@ public final class GhastBuilder {
     public static Map<String,Long> materialDemand(String projectId){
         var run=instance;var project=BuildProjects.running();
         if(!running||run==null||project==null||!project.id().equals(projectId)||MC.player==null||MC.level==null
-                ||MC.getConnection()!=run.connection||!run.plan.done())return null;
+                ||MC.getConnection()!=run.connection||!run.plan.done()||run.plan.zoned())return null;
         long tick=MC.player.tickCount/20;
         if(run.materialDisplayTick!=tick){
             var blocks=new LinkedHashMap<BlockPos,BlockState>();
@@ -461,7 +463,9 @@ public final class GhastBuilder {
         if(!cleanup.isEmpty())run.status+=" · 停止操作仍需核对，详见诊断";
         BuildProjects.interrupted(stop);
         run.publishProgress();
-        run.faultEvent(recoverable?LOCAL_RECOVER:FATAL_PAUSE,"paused",Map.of("reason",reason,"from",run.beforePause,"layer",run.layer,"interruption",stop,"cleanupFailures",cleanup));
+        var details=Map.of("reason",reason,"from",run.beforePause,"layer",run.layer,"interruption",stop,"cleanupFailures",cleanup);
+        if(stop.advice().manual()&&BuildFeedback.zoneQuotaPause(reason))run.recordLocal("paused",details);
+        else run.faultEvent(recoverable?LOCAL_RECOVER:FATAL_PAUSE,"paused",details);
         report(stop.advice().title()+" · "+BuildFeedback.phaseName(stop.phase())+" · "+reason+"\n"+stop.advice().next());
         if(!cleanup.isEmpty())report("停止时有操作尚未确认 · "+String.join("；",cleanup)+"。请保留现场并复制诊断。");
         checkpoint();run.journal.flush();
@@ -712,9 +716,19 @@ public final class GhastBuilder {
     }
     private void activate(){
         lastMaterialTarget=null;lastPrintMaterial=null;
+        resetZonePolicy();
         visibleBatch=mapArt()?null:WAITING_FOR_BATCH;
         running=true;
         if(visibleBatch!=null)printer.refreshProjection();
+    }
+    void resetZonePolicy(){
+        var project=BuildProjects.running();
+        zonePolicy=project==null?BuildProjectData.ZonePolicy.DEFAULT:BuildProjects.zonePolicy(project.id());
+        zoneRunQuota=zonePolicy.runQuota();sessionCompletedZones=0;
+    }
+    void zoneCompletionSaved(){
+        journal.flush();checkPersistence();
+        sessionCompletedZones++;zoneCompletedAt=ticks;stable=0;
     }
     void showBatch(Map<BlockPos,BlockState> selected){
         if(visibleBatch!=selected){visibleBatch=selected;printer.refreshProjection();}
@@ -779,6 +793,7 @@ public final class GhastBuilder {
         else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
         var lines=new ArrayList<>(List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
             BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts));
+        if(plan.zoned()&&zoneRunQuota>0)lines.add("本轮 "+sessionCompletedZones+"/"+zoneRunQuota+" 区");
         if(map==null && (plan.zoned()||cells.deferred.failures()>0||retainedEntities>0))lines.add(retainedText());
         if(!mapArt()&&motion.workRoute!=null&&!cells.current.isEmpty()&&!phase().equals("complete")&&!phase().equals("verify")){
             if(ticks-etaTick>=20){

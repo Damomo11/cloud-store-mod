@@ -353,6 +353,7 @@ final class BuildReconciler {
         if(session.cells.targets.values().stream().flatMap(row->row.keySet().stream()).anyMatch(pos->!session.cells.deferred.excluded(pos)
                 || session.zonePass==ZonePass.RETRY&&session.cells.deferred.retryScheduled(pos)))
             throw new IllegalStateException("当前分区仍有未确认的施工目标，不能切区");
+        boolean completed=false;
         if(session.zonePass==ZonePass.RETRY){
             var remaining=session.cells.targets.getOrDefault(session.layer-1,Map.of());
             session.verifiedBlocks+=session.cells.deferred.finishRetryZone(pos->session.plan.zoneObserved(pos)&&!remaining.containsKey(pos));
@@ -362,12 +363,14 @@ final class BuildReconciler {
         else{
             session.verifiedBlocks+=session.plan.zoneTargets(session.layer,session.activeZone)-session.cells.deferred.retainedIn(session.layer,session.activeZone);
             session.completedZones.add(session.activeZone);session.plan.zoneVerified();
+            completed=true;
             session.recordLocal("zone_completed",Map.of("layer",session.layer,"zone",session.activeZone.toString(),"confirmed",session.verifiedBlocks));
         }
         session.confirmed=session.verifiedBlocks;
         session.activeZone=null;session.zoneScanned=session.layerStarted=false;
         session.plan.clearZone();session.cells.loadTargets(Map.of());session.newBatch();session.motion.resetWorkRoute();
         GhastBuilder.checkpoint();
+        if(completed)session.zoneCompletionSaved();
     }
     List<ZoneId> pendingZones(){
         return session.layerZones.stream().filter(zone->!zone.equals(session.activeZone) && switch(session.zonePass){
@@ -379,6 +382,7 @@ final class BuildReconciler {
     }
     private boolean chooseZone(){
         if(session.zoneScanned)endZone();
+        if(pauseAtZoneQuota())return false;
         if(session.activeZone==null){
             var pending=pendingZones();
             if(!pending.isEmpty()){
@@ -425,6 +429,20 @@ final class BuildReconciler {
         }
         session.status="分区现场已核对 · Y"+height+" · "+session.activeZone;
         return !session.cells.current.isEmpty();
+    }
+    private boolean pauseAtZoneQuota(){
+        if(session.zoneRunQuota==0||session.sessionCompletedZones<session.zoneRunQuota||session.plan.unverifiedZones()==0||GhastBuilder.pendingOrder())return false;
+        session.printer.pause();session.flight.coast();
+        session.status="本轮分块已完成，等待乐魂停稳";
+        if(session.mount().getDeltaMovement().lengthSqr()>.001225)session.stable=0;
+        else if(++session.stable>=5){
+            String prefix="已完成本轮 "+session.sessionCompletedZones+" 个分块（";
+            GhastBuilder.pause(session.zonePolicy.continuousZones()?prefix+"当前层 Y"+session.layer+"），已按分块限额自动暂停"
+                :prefix+"单区暂停 · 当前层 Y"+session.layer+"），下次继续将进入下一分块");
+            return true;
+        }
+        if(session.ticks-session.zoneCompletedAt>=200)throw new IllegalStateException("本轮分块已完成，但乐魂未能停稳，请检查现场");
+        return true;
     }
     void confirm(){
         session.printer.pause();session.flight.coast();

@@ -19,6 +19,9 @@ public final class BuildSharedProjectsTest {
         cached.addProperty("scope",scopeA);cached.addProperty("sourceSha256",original.sourceSha256());cached.addProperty("sceneKey",BuildCheckCache.sceneKey(original));
         var exported=BuildSharedProjects.snapshot(original,cached,new JsonObject(),List.of("minecraft:stone"));
         check(HubCloudApi.flag(exported.getAsJsonObject("cache"),"scanComplete"),"valid scene cache was not exported as complete");
+        var zoned=cached.deepCopy();zoned.addProperty("materialScope","zones");zoned.addProperty("materialZoneCount",2);
+        var sharedScope=BuildSharedProjects.snapshot(original,zoned,new JsonObject(),List.of("minecraft:stone")).getAsJsonObject("cache");
+        check(!HubCloudApi.flag(sharedScope,"scanComplete")&&sharedScope.getAsJsonObject("materials").isEmpty(),"local two-zone demand was exported as a full project cache");
         for(String key:List.of("sceneInvalid","sceneKey")){
             var invalid=cached.deepCopy();if(key.equals("sceneInvalid"))invalid.addProperty(key,true);else invalid.addProperty(key,"older-progress");
             check(!HubCloudApi.flag(BuildSharedProjects.snapshot(original,invalid,new JsonObject(),List.of()).getAsJsonObject("cache"),"scanComplete"),"invalid geometry became complete when copied to another account: "+key);

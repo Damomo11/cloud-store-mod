@@ -267,13 +267,17 @@ final class BuildSupplyCoordinator {
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+session.cells.current.size()+" 个待核对目标"+example);
             }
             if(session.plan.zoned() && !session.retryingLayer && !session.reconciling){
-                var upcoming=session.reconciler.pendingZones().stream().limit(2).toList();
+                var zoning=session.zoning();int lookahead=session.zonePolicy.supplyLookahead();
+                var upcoming=session.zonePolicy.materialByZones()
+                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false)
+                    :session.reconciler.pendingZones().stream().limit(lookahead).map(zone->new GhastProjectionPlan.LayerZone(session.layer,zone)).toList();
                 if(!upcoming.isEmpty()){
                     var window=new LinkedHashMap<>(session.supplyWindow);
-                    upcoming.forEach(zone->session.plan.addZoneDemand(window,session.layer,zone,session.zonePass));
+                    upcoming.forEach(next->session.plan.addZoneDemand(window,next.layer(),next.zone(),
+                        next.layer()==session.layer && zoning.seams().contains(next.zone())?GhastProjectionPlan.ZonePass.SEAM:GhastProjectionPlan.ZonePass.ALL));
                     session.supplyWindow=window;
                     session.recordLocal("zone_supply_window",Map.of("layer",session.layer,"zone",session.activeZone.toString(),
-                        "nextZones",upcoming.stream().map(Object::toString).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
+                        "nextZones",upcoming.stream().map(next->"Y"+next.layer()+" · "+next.zone()).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
                 }
             }
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);

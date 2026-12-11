@@ -71,8 +71,43 @@ public final class BuildUiFlowTest {
    check(shell.modal==null&&(fail?shell.message.contains("未启动"):shell.message.contains("后台检查")),"create transition lost project or hid preparation failure");
    BuildProjects.job=null;
   }
-  BuildProjects.checkFails=false;BuildChecklistUiTest.run();BuildProjectionLeaseTest.run();deliveryReviewUi();stateAndDeleteUi();cameraSafety();
+  BuildProjects.checkFails=false;BuildChecklistUiTest.run();BuildProjectionLeaseTest.run();deliveryReviewUi();stateAndDeleteUi();cameraSafety();zonePolicyUi();
   System.out.println("Passed redesigned beginner-friendly building dashboard: five widths, guided workflow, deduplicated conditions, grouped materials, single-step create, and safety locks");
+ }
+ static void zonePolicyUi()throws Exception{
+  var project=BuildProjects.store.create("层区工程",BuildProjects.scope(),"minecraft:overworld","zones",new JsonObject(),"d".repeat(64),"");
+  String id=project.id();BuildProjects.selected=id;BuildProjects.job=null;BuildProjects.reusable=true;
+  BuildProjects.store.check(id,JsonParser.parseString("{\"materialScope\":\"all\",\"materialZoneCount\":4,\"materials\":{\"minecraft:stone\":64},\"materialsComplete\":true}").getAsJsonObject());
+  BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:stone","石头",64,0,0,64,"planned","","owner-a",java.util.Map.of()));
+  var shell=new HubShellScreen();var view=new BuildView();
+  view.init(shell,0,0,417,182);layout(shell,417,182);
+  check(shell.switches.getLast().checked&&button(shell,"起始层：自动(minY)").active&&!button(shell,"不限").active,"initial policy controls missing");
+  button(shell,"+").action.run();check(BuildProjects.zonePolicy(id).buildZoneLimit()==1,"plus did not save build quota");
+  shell.buttons.clear();view.init(shell,0,0,417,182);button(shell,"不限").action.run();check(BuildProjects.zonePolicy(id).buildZoneLimit()==0,"unlimited shortcut did not clear quota");
+  button(shell,"连续建造").action.run();check(!BuildProjects.zonePolicy(id).continuousZones(),"continuous toggle did not persist");
+  shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);button(shell,"按分块").action.run();
+  check(BuildProjects.zonePolicy(id).materialByZones()&&!BuildProjects.reusableCheck(id),"scope switch kept the full project cache");
+  for(var size:new int[][]{{417,182},{320,300},{720,300},{832,414}}){
+   int width=size[0],height=size[1];shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,width,height);layout(shell,width,height);
+   var canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,width,height);
+   check(canvas.texts.stream().anyMatch(text->text.text().equals("分块施工与备料策略"))&&canvas.texts.stream().anyMatch(text->text.text().equals("施工进度")),"policy or progress was clipped at "+width+"x"+height);
+   check(canvas.fills.stream().allMatch(fill->fill.bottom()<=height)&&canvas.texts.stream().allMatch(text->text.y()+9<=height),"overview rendered below footer at "+width+"x"+height);
+   button(shell,"材料").action.run();shell.buttons.clear();view.init(shell,0,0,width,height);layout(shell,width,height);
+   canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,width,height);
+   check(!buttonStartingWith(shell,"一键合成缺料").active&&shell.buttons.stream().noneMatch(control->control.tileItem!=null),"stale tiles or crafting survived a mode switch");
+  }
+  BuildProjects.job=null;
+  int refreshes=BuildProjects.refreshes;button(shell,"−").action.run();check(BuildProjects.zonePolicy(id).materialZoneCount()==3,"materials stepper did not save");
+  shell.buttons.clear();view.init(shell,0,0,832,414);button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==refreshes+1,"materials did not request a refresh for the new range");
+  BuildProjects.job=null;BuildProjects.store.check(id,JsonParser.parseString("{\"materialScope\":\"zones\",\"materialZoneCount\":3,\"materialScopeZones\":3,\"materialScopeTargets\":64,\"materialScopeSummary\":\"接下来 3 个层区 · Y64(3区)\",\"materials\":{\"minecraft:stone\":64},\"materialsComplete\":true}").getAsJsonObject());
+  shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);
+  check(buttonStartingWith(shell,"一键合成缺料").active&&shell.buttons.stream().anyMatch(control->"minecraft:stone".equals(control.tileItem)),"fresh scoped results did not unlock matching tile and craft");
+  button(shell,"列表明细").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,394,196);layout(shell,394,196);
+  var canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();shell.modal.render(canvas,0,0,0,0,0,394,196);
+  check(canvas.texts.stream().anyMatch(text->text.text().contains("范围：3 区")),"material modal did not use refreshed scope");
+  GhastBuilder.running=true;try{shell.buttons.clear();view.init(shell,0,0,417,182);check(!button(shell,"全工程").active&&!button(shell,"−").active,"busy construction left range editable");}finally{GhastBuilder.running=false;}
+  BuildProjects.store.type(id,BuildProjectData.Type.MAP_ART);shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);
+  check(shell.buttons.stream().noneMatch(control->control.label.equals("按分块")),"zone strategy controls shown for map art");
  }
  static void deliveryReviewUi(){
   BuildProjects.pending=JsonParser.parseString("{\"requestId\":\"fixture-original\",\"trackedRequest\":false,\"expected\":{\"minecraft:oak_fence\":63,\"minecraft:stone\":566},\"verifiedDelta\":{\"minecraft:stone\":566}}").getAsJsonObject();

@@ -12,7 +12,7 @@ from test_targets import TARGETS, compiled_target, production_sources
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--minecraft', choices=(*TARGETS, 'all'), default='26.3')
-parser.add_argument('--scenario', choices=('all', 'environment', 'normal', 'tricky_blocks', 'stateless_recovery', 'executor_interactions', 'mining_tools', 'fault_storm', 'supply_refill', 'supply_regressions', 'route_regressions', 'layer_optimizations', 'checkpoint_c', 'zone_layer', 'zone_transit_supply', 'zone_resume', 'trier_stress', 'redline_l3', 'fuzz'), default='all')
+parser.add_argument('--scenario', choices=('all', 'environment', 'normal', 'tricky_blocks', 'stateless_recovery', 'executor_interactions', 'mining_tools', 'fault_storm', 'supply_refill', 'supply_regressions', 'route_regressions', 'layer_optimizations', 'checkpoint_c', 'zone_layer', 'zone_transit_supply', 'zone_resume', 'zone_policy', 'trier_stress', 'redline_l3', 'fuzz'), default='all')
 parser.add_argument('--seeds', type=int, default=24)
 parser.add_argument('--max-ticks', type=int, default=25000)
 parser.add_argument('--litematic', type=Path)

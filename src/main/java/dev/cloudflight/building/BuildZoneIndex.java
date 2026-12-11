@@ -80,7 +80,7 @@ final class BuildZoneIndex {
         }while(System.nanoTime()<until);
         return false;
     }
-    void forLayer(int height,BuildZoneGrid.ZoneId zone,boolean seam,java.util.function.Consumer<BlockState> accept){
+    void countLayerPalette(int height,BuildZoneGrid.ZoneId zone,boolean seam,Map<BlockState,long[]> counts){
         for(int chunkZ=zone.minChunkZ();chunkZ<=zone.maxChunkZ();chunkZ++)for(int chunkX=zone.minChunkX();chunkX<=zone.maxChunkX();chunkX++){
             var chunk=new ChunkPos(chunkX,chunkZ);var candidates=regionsAt(chunk);
             for(int index=0;index<candidates.size();index++){
@@ -89,7 +89,7 @@ final class BuildZoneIndex {
                     var pos=cells.next();
                     if(seam && pos.getX()!=zone.minX() && pos.getX()!=zone.maxX() && pos.getZ()!=zone.minZ() && pos.getZ()!=zone.maxZ())continue;
                     var state=region.state(pos);
-                    if(target(state) && !overwritten(candidates,index+1,pos))accept.accept(state);
+                    if(target(state) && !overwritten(candidates,index+1,pos))counts.computeIfAbsent(state,key->new long[1])[0]++;
                 }
             }
         }

@@ -40,9 +40,12 @@ public final class BuildFeedback {
         return clean.length()>limit?clean.substring(0,limit-1)+"…":clean;
     }
     private static boolean has(String text,String... words){for(var word:words)if(text.contains(word))return true;return false;}
+    static boolean zoneQuotaPause(String reason){return reason.startsWith("已完成本轮 ")&&reason.contains(" 个分块（");}
     public static Advice describe(String phase,String reason,boolean pending) {
         String lower=reason.toLowerCase(Locale.ROOT),title,next;boolean manual=false;
-        if(has(reason,"玩家按","已结束本次任务","客户端退出","交还手动操作")) {
+        if(!pending&&zoneQuotaPause(reason)){
+            title="本轮分块已完成";next="已保存分块进度；点击继续自动建造，从下一分块开始新一轮。";manual=true;
+        }else if(has(reason,"玩家按","已结束本次任务","客户端退出","交还手动操作")) {
             title="已暂停";next="准备好后，在自动建造页继续所选建筑。";manual=true;
         }else if(has(reason,"区间通道")) {
             title="分区转场通道受阻";next="按报错坐标检查已建方块与乐魂通行空间；清出安全路线后回原工程继续。";
