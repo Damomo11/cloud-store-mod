@@ -1,0 +1,1785 @@
+{
+  "ok": true,
+  "owner": {
+    "uuid": "owner-a",
+    "username": "Fixture",
+    "scope": "player"
+  },
+  "requests": [
+    {
+      "itemId": "minecraft:lantern",
+      "type": 1515,
+      "name": "lantern",
+      "displayName": "灯笼",
+      "amount": 111,
+      "requestIndex": 0,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:spruce_stairs",
+      "type": 516,
+      "name": "spruce_stairs",
+      "displayName": "云杉木楼梯",
+      "amount": 274,
+      "requestIndex": 1,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:stone_bricks",
+      "type": 449,
+      "name": "stone_bricks",
+      "displayName": "石砖",
+      "amount": 8235,
+      "requestIndex": 2,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:polished_andesite",
+      "type": 7,
+      "name": "polished_andesite",
+      "displayName": "磨制安山岩",
+      "amount": 2034,
+      "requestIndex": 3,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:spruce_log",
+      "type": 164,
+      "name": "spruce_log",
+      "displayName": "云杉原木",
+      "amount": 3337,
+      "requestIndex": 4,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:black_stained_glass",
+      "type": 620,
+      "name": "black_stained_glass",
+      "displayName": "黑色染色玻璃",
+      "amount": 166,
+      "requestIndex": 5,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:white_stained_glass",
+      "type": 605,
+      "name": "white_stained_glass",
+      "displayName": "白色染色玻璃",
+      "amount": 561,
+      "requestIndex": 6,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:stone_brick_stairs",
+      "type": 494,
+      "name": "stone_brick_stairs",
+      "displayName": "石砖楼梯",
+      "amount": 2999,
+      "requestIndex": 7,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:black_stained_glass_pane",
+      "type": 636,
+      "name": "black_stained_glass_pane",
+      "displayName": "黑色染色玻璃板",
+      "amount": 354,
+      "requestIndex": 8,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:chiseled_polished_blackstone",
+      "type": 1544,
+      "name": "chiseled_polished_blackstone",
+      "displayName": "雕纹磨制黑石",
+      "amount": 46,
+      "requestIndex": 9,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:andesite_wall",
+      "type": 541,
+      "name": "andesite_wall",
+      "displayName": "安山岩墙",
+      "amount": 287,
+      "requestIndex": 10,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_bricks",
+      "type": 1545,
+      "name": "polished_blackstone_bricks",
+      "displayName": "磨制黑石砖",
+      "amount": 1281,
+      "requestIndex": 11,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:ladder",
+      "type": 408,
+      "name": "ladder",
+      "displayName": "梯子",
+      "amount": 41,
+      "requestIndex": 12,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:stone",
+      "type": 1,
+      "name": "stone",
+      "displayName": "石头",
+      "amount": 1547,
+      "requestIndex": 13,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:stone_brick_slab",
+      "type": 362,
+      "name": "stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 114,
+      "requestIndex": 14,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:white_stained_glass_pane",
+      "type": 621,
+      "name": "white_stained_glass_pane",
+      "displayName": "白色染色玻璃板",
+      "amount": 590,
+      "requestIndex": 15,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:quartz_bricks",
+      "type": 558,
+      "name": "quartz_bricks",
+      "displayName": "石英砖",
+      "amount": 1673,
+      "requestIndex": 16,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:smooth_stone_slab",
+      "type": 356,
+      "name": "smooth_stone_slab",
+      "displayName": "平滑石头台阶",
+      "amount": 1620,
+      "requestIndex": 17,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:iron_chain",
+      "type": 473,
+      "name": "iron_chain",
+      "displayName": "铁链",
+      "amount": 2,
+      "requestIndex": 18,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:quartz_slab",
+      "type": 365,
+      "name": "quartz_slab",
+      "displayName": "石英台阶",
+      "amount": 2130,
+      "requestIndex": 19,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:chiseled_stone_bricks",
+      "type": 452,
+      "name": "chiseled_stone_bricks",
+      "displayName": "雕纹石砖",
+      "amount": 92,
+      "requestIndex": 20,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:cobblestone_stairs",
+      "type": 409,
+      "name": "cobblestone_stairs",
+      "displayName": "圆石楼梯",
+      "amount": 26,
+      "requestIndex": 21,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:birch_trapdoor",
+      "type": 913,
+      "name": "birch_trapdoor",
+      "displayName": "白桦木活板门",
+      "amount": 20,
+      "requestIndex": 22,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "type": 1546,
+      "name": "polished_blackstone_brick_slab",
+      "displayName": "磨制黑石砖台阶",
+      "amount": 799,
+      "requestIndex": 23,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_stairs",
+      "type": 1547,
+      "name": "polished_blackstone_brick_stairs",
+      "displayName": "磨制黑石砖楼梯",
+      "amount": 461,
+      "requestIndex": 24,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:smooth_stone",
+      "type": 375,
+      "name": "smooth_stone",
+      "displayName": "平滑石头",
+      "amount": 162,
+      "requestIndex": 25,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:spruce_planks",
+      "type": 64,
+      "name": "spruce_planks",
+      "displayName": "云杉木板",
+      "amount": 2,
+      "requestIndex": 26,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:anvil",
+      "type": 553,
+      "name": "anvil",
+      "displayName": "铁砧",
+      "amount": 74,
+      "requestIndex": 27,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:glowstone",
+      "type": 441,
+      "name": "glowstone",
+      "displayName": "荧石",
+      "amount": 70,
+      "requestIndex": 28,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_wall",
+      "type": 548,
+      "name": "polished_blackstone_brick_wall",
+      "displayName": "磨制黑石砖墙",
+      "amount": 479,
+      "requestIndex": 29,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:chiseled_quartz_block",
+      "type": 556,
+      "name": "chiseled_quartz_block",
+      "displayName": "雕纹石英块",
+      "amount": 24,
+      "requestIndex": 30,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:spruce_fence",
+      "type": 418,
+      "name": "spruce_fence",
+      "displayName": "云杉木栅栏",
+      "amount": 74,
+      "requestIndex": 31,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:iron_bars",
+      "type": 464,
+      "name": "iron_bars",
+      "displayName": "铁栏杆",
+      "amount": 158,
+      "requestIndex": 32,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:spruce_wood",
+      "type": 204,
+      "name": "spruce_wood",
+      "displayName": "云杉木",
+      "amount": 3,
+      "requestIndex": 33,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:smooth_quartz_stairs",
+      "type": 796,
+      "name": "smooth_quartz_stairs",
+      "displayName": "平滑石英楼梯",
+      "amount": 276,
+      "requestIndex": 34,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:redstone_lamp",
+      "type": 854,
+      "name": "redstone_lamp",
+      "displayName": "红石灯",
+      "amount": 24,
+      "requestIndex": 35,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:lever",
+      "type": 839,
+      "name": "lever",
+      "displayName": "拉杆",
+      "amount": 24,
+      "requestIndex": 36,
+      "looseOnly": true
+    },
+    {
+      "itemId": "minecraft:yellow_glazed_terracotta",
+      "type": 677,
+      "name": "yellow_glazed_terracotta",
+      "displayName": "黄色带釉陶瓦",
+      "amount": 16,
+      "requestIndex": 37,
+      "looseOnly": true
+    }
+  ],
+  "notices": [],
+  "allocations": [
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:lantern|ef17aa027e86f98bc4c537d56ed2934d22101445",
+      "amount": 111,
+      "itemId": "minecraft:lantern",
+      "displayName": "灯笼",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 0,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:lantern",
+      "requestDisplayName": "灯笼"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:spruce_stairs|4acf4f55287738c9b08699719584239ac695a28e",
+      "amount": 176,
+      "itemId": "minecraft:spruce_stairs",
+      "displayName": "云杉木楼梯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 1,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_stairs",
+      "requestDisplayName": "云杉木楼梯"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:spruce_stairs|4acf4f55287738c9b08699719584239ac695a28e",
+      "itemId": "minecraft:spruce_stairs",
+      "displayName": "云杉木楼梯",
+      "amount": 98,
+      "sourceShulkerItemKey": "minecraft:shulker_box|2b3ec6f441692e49f02ee4bae0aa7d3c3d4f43c4",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":29,\"itemId\":\"minecraft:spruce_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":34,\"itemId\":\"minecraft:spruce_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:spruce_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:spruce_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":19,\"itemId\":\"minecraft:dark_oak_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dark_oak_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dark_oak_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dark_oak_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dark_oak_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":12,\"itemId\":\"minecraft:dark_oak_planks\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":12,\"itemId\":\"minecraft:dark_oak_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":48,\"itemId\":\"minecraft:dark_oak_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dark_oak_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:dark_oak_fence\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":45,\"itemId\":\"minecraft:dark_oak_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":61,\"itemId\":\"minecraft:dark_oak_trapdoor\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":20,\"itemId\":\"minecraft:deepslate_tile_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 98,
+      "reservationItemKey": "minecraft:shulker_box|2b3ec6f441692e49f02ee4bae0aa7d3c3d4f43c4",
+      "reservationAmount": 1,
+      "shulkerForItem": "云杉木楼梯",
+      "requestIndex": 1,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_stairs",
+      "requestDisplayName": "云杉木楼梯",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:stone_bricks|1d9fc800802f82c7f89d102a15b3cba7df98dbc2",
+      "amount": 8235,
+      "itemId": "minecraft:stone_bricks",
+      "displayName": "石砖",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 2,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_bricks",
+      "requestDisplayName": "石砖"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:polished_andesite|36855f5ab3ab4a90b1bf62ba467773183bb9389f",
+      "amount": 2034,
+      "itemId": "minecraft:polished_andesite",
+      "displayName": "磨制安山岩",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 3,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_andesite",
+      "requestDisplayName": "磨制安山岩"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:spruce_log|80531a971090c1d6c1fb5349c26c3c650d88f9e4",
+      "amount": 93,
+      "itemId": "minecraft:spruce_log",
+      "displayName": "云杉原木",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 4,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_log",
+      "requestDisplayName": "云杉原木"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:spruce_log|80531a971090c1d6c1fb5349c26c3c650d88f9e4",
+      "itemId": "minecraft:spruce_log",
+      "displayName": "云杉原木",
+      "amount": 3244,
+      "sourceShulkerItemKey": "minecraft:shulker_box|32347c3d7615c23ccd0c687520d238ee9fbb0484",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 2,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|32347c3d7615c23ccd0c687520d238ee9fbb0484",
+      "reservationAmount": 2,
+      "shulkerForItem": "云杉原木",
+      "requestIndex": 4,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_log",
+      "requestDisplayName": "云杉原木",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:black_stained_glass|4bc66df78248d16a505f667d45b57cc338a7c974",
+      "amount": 78,
+      "itemId": "minecraft:black_stained_glass",
+      "displayName": "黑色染色玻璃",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 5,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:black_stained_glass",
+      "requestDisplayName": "黑色染色玻璃"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:black_stained_glass|4bc66df78248d16a505f667d45b57cc338a7c974",
+      "itemId": "minecraft:black_stained_glass",
+      "displayName": "黑色染色玻璃",
+      "amount": 88,
+      "sourceShulkerItemKey": "minecraft:shulker_box|16700031933aeb0beffa678f122e654f04ed4d1c",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|16700031933aeb0beffa678f122e654f04ed4d1c",
+      "reservationAmount": 1,
+      "shulkerForItem": "黑色染色玻璃",
+      "requestIndex": 5,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:black_stained_glass",
+      "requestDisplayName": "黑色染色玻璃",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:white_stained_glass|d9b95facbb2015fe992af792ce39520cd0921b89",
+      "amount": 88,
+      "itemId": "minecraft:white_stained_glass",
+      "displayName": "白色染色玻璃",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 6,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:white_stained_glass",
+      "requestDisplayName": "白色染色玻璃"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:white_stained_glass|d9b95facbb2015fe992af792ce39520cd0921b89",
+      "itemId": "minecraft:white_stained_glass",
+      "displayName": "白色染色玻璃",
+      "amount": 473,
+      "sourceShulkerItemKey": "minecraft:shulker_box|e3f7f4eadbbf097d5544866f68016f582c726410",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1664,
+      "reservationItemKey": "minecraft:shulker_box|e3f7f4eadbbf097d5544866f68016f582c726410",
+      "reservationAmount": 1,
+      "shulkerForItem": "白色染色玻璃",
+      "requestIndex": 6,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:white_stained_glass",
+      "requestDisplayName": "白色染色玻璃",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:stone_brick_stairs|978d401868021a36ea899d62590a01e26d166f18",
+      "amount": 381,
+      "itemId": "minecraft:stone_brick_stairs",
+      "displayName": "石砖楼梯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 7,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_stairs",
+      "requestDisplayName": "石砖楼梯"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_stairs|978d401868021a36ea899d62590a01e26d166f18",
+      "itemId": "minecraft:stone_brick_stairs",
+      "displayName": "石砖楼梯",
+      "amount": 1728,
+      "sourceShulkerItemKey": "minecraft:shulker_box|11f9c41ec425131ae25e23f2566cd6d4cb5e3478",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|11f9c41ec425131ae25e23f2566cd6d4cb5e3478",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖楼梯",
+      "requestIndex": 7,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_stairs",
+      "requestDisplayName": "石砖楼梯",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_stairs|978d401868021a36ea899d62590a01e26d166f18",
+      "itemId": "minecraft:stone_brick_stairs",
+      "displayName": "石砖楼梯",
+      "amount": 890,
+      "sourceShulkerItemKey": "minecraft:shulker_box|46a1321b530285d6089db49ec19c3d27f3f5071a",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":40,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":61,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1701,
+      "reservationItemKey": "minecraft:shulker_box|46a1321b530285d6089db49ec19c3d27f3f5071a",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖楼梯",
+      "requestIndex": 7,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_stairs",
+      "requestDisplayName": "石砖楼梯",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:black_stained_glass_pane|019742e32b156f469f5ea594208369c531151d75",
+      "amount": 22,
+      "itemId": "minecraft:black_stained_glass_pane",
+      "displayName": "黑色染色玻璃板",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 8,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:black_stained_glass_pane",
+      "requestDisplayName": "黑色染色玻璃板"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:black_stained_glass_pane|019742e32b156f469f5ea594208369c531151d75",
+      "itemId": "minecraft:black_stained_glass_pane",
+      "displayName": "黑色染色玻璃板",
+      "amount": 332,
+      "sourceShulkerItemKey": "minecraft:shulker_box|f9b516384e415f2199c7a27477fabe3699ed14b2",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:black_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1645,
+      "reservationItemKey": "minecraft:shulker_box|f9b516384e415f2199c7a27477fabe3699ed14b2",
+      "reservationAmount": 1,
+      "shulkerForItem": "黑色染色玻璃板",
+      "requestIndex": 8,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:black_stained_glass_pane",
+      "requestDisplayName": "黑色染色玻璃板",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:chiseled_polished_blackstone|21b32be532297a5852981ed26444b2ab44084c33",
+      "amount": 12,
+      "itemId": "minecraft:chiseled_polished_blackstone",
+      "displayName": "雕纹磨制黑石",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 9,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:chiseled_polished_blackstone",
+      "requestDisplayName": "雕纹磨制黑石"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:chiseled_polished_blackstone|21b32be532297a5852981ed26444b2ab44084c33",
+      "itemId": "minecraft:chiseled_polished_blackstone",
+      "displayName": "雕纹磨制黑石",
+      "amount": 34,
+      "sourceShulkerItemKey": "minecraft:shulker_box|fbe286344a4842c0baf6945588b1c679d90330c3",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:red_tulip\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":52,\"itemId\":\"minecraft:firework_rocket\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":43,\"itemId\":\"minecraft:spruce_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":15,\"itemId\":\"minecraft:oak_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_deepslate\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:crafting_table\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":28,\"itemId\":\"minecraft:spruce_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":28,\"itemId\":\"minecraft:spruce_trapdoor\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":21,\"itemId\":\"minecraft:chiseled_polished_blackstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":4,\"itemId\":\"minecraft:chiseled_polished_blackstone\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_deepslate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_deepslate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_deepslate\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":18,\"itemId\":\"minecraft:spruce_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:spruce_fence_gate\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":9,\"itemId\":\"minecraft:chiseled_polished_blackstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":57,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":59,\"itemId\":\"minecraft:spruce_log\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 34,
+      "reservationItemKey": "minecraft:shulker_box|fbe286344a4842c0baf6945588b1c679d90330c3",
+      "reservationAmount": 1,
+      "shulkerForItem": "雕纹磨制黑石",
+      "requestIndex": 9,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:chiseled_polished_blackstone",
+      "requestDisplayName": "雕纹磨制黑石",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:andesite_wall|c97ba2383fe56e3f6032ee6e48b9b57396a236b6",
+      "amount": 7,
+      "itemId": "minecraft:andesite_wall",
+      "displayName": "安山岩墙",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 10,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:andesite_wall",
+      "requestDisplayName": "安山岩墙"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:andesite_wall|c97ba2383fe56e3f6032ee6e48b9b57396a236b6",
+      "itemId": "minecraft:andesite_wall",
+      "displayName": "安山岩墙",
+      "amount": 280,
+      "sourceShulkerItemKey": "minecraft:white_shulker_box|ba4d44e140bca701333b8bdfa214998786723478",
+      "sourceShulkerItemId": "minecraft:white_shulker_box",
+      "sourceShulkerDisplayName": "白色潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:andesite_wall\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1726,
+      "reservationItemKey": "minecraft:white_shulker_box|ba4d44e140bca701333b8bdfa214998786723478",
+      "reservationAmount": 1,
+      "shulkerForItem": "安山岩墙",
+      "requestIndex": 10,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:andesite_wall",
+      "requestDisplayName": "安山岩墙",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:polished_blackstone_bricks|63f037fd7b32374b09b0776b393fc8b5f05a2099",
+      "amount": 1,
+      "itemId": "minecraft:polished_blackstone_bricks",
+      "displayName": "磨制黑石砖",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 11,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_bricks",
+      "requestDisplayName": "磨制黑石砖"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:polished_blackstone_bricks|63f037fd7b32374b09b0776b393fc8b5f05a2099",
+      "itemId": "minecraft:polished_blackstone_bricks",
+      "displayName": "磨制黑石砖",
+      "amount": 1280,
+      "sourceShulkerItemKey": "minecraft:shulker_box|98267c4cfa7b9313670e8f2ef6cbd15695705d9d",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":51,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":24,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":13,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":59,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":59,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1283,
+      "reservationItemKey": "minecraft:shulker_box|98267c4cfa7b9313670e8f2ef6cbd15695705d9d",
+      "reservationAmount": 1,
+      "shulkerForItem": "磨制黑石砖",
+      "requestIndex": 11,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_bricks",
+      "requestDisplayName": "磨制黑石砖",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:ladder|d42654c18e07363e6775c92f6bb52a3b56fbce62",
+      "amount": 41,
+      "itemId": "minecraft:ladder",
+      "displayName": "梯子",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 12,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:ladder",
+      "requestDisplayName": "梯子"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:stone|3984c2432c5c909b67f93e1228217fafd5795810",
+      "amount": 21,
+      "itemId": "minecraft:stone",
+      "displayName": "石头",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 13,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone",
+      "requestDisplayName": "石头"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone|3984c2432c5c909b67f93e1228217fafd5795810",
+      "itemId": "minecraft:stone",
+      "displayName": "石头",
+      "amount": 1526,
+      "sourceShulkerItemKey": "minecraft:shulker_box|8df24aa468a58ecaa0dd4de2eb4603e43bdf2b47",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|8df24aa468a58ecaa0dd4de2eb4603e43bdf2b47",
+      "reservationAmount": 1,
+      "shulkerForItem": "石头",
+      "requestIndex": 13,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone",
+      "requestDisplayName": "石头",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "amount": 27,
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 59,
+      "sourceShulkerItemKey": "minecraft:shulker_box|fbf3049c799e059d0fb4d0d0da7b28e2884ed6fe",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:stone_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":31,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":28,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":47,\"itemId\":\"minecraft:mossy_stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":29,\"itemId\":\"minecraft:andesite\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:tuff\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:tuff\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:tuff\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:tuff\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":3,\"itemId\":\"minecraft:polished_tuff_wall\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":22,\"itemId\":\"minecraft:spruce_leaves\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":5,\"itemId\":\"minecraft:flowering_azalea\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":60,\"itemId\":\"minecraft:dead_brain_coral_block\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 59,
+      "reservationItemKey": "minecraft:shulker_box|fbf3049c799e059d0fb4d0d0da7b28e2884ed6fe",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 14,
+      "sourceShulkerItemKey": "minecraft:shulker_box|fd01a64d49912fc8a04577e6e213df208d7f5ee4",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[null,null,null,null,null,null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":12,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 14,
+      "reservationItemKey": "minecraft:shulker_box|fd01a64d49912fc8a04577e6e213df208d7f5ee4",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 11,
+      "sourceShulkerItemKey": "minecraft:shulker_box|ec61c6a3903796a66d48a354e443a83a23c70fb4",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:stone\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":29,\"itemId\":\"minecraft:stone_brick_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":24,\"itemId\":\"minecraft:stone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":22,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":11,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 11,
+      "reservationItemKey": "minecraft:shulker_box|ec61c6a3903796a66d48a354e443a83a23c70fb4",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 1,
+      "sourceShulkerItemKey": "minecraft:shulker_box|5cb48659496b0e5b7a749b87195907746acc9d55",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":11,\"itemId\":\"minecraft:cherry_leaves\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":19,\"itemId\":\"minecraft:cherry_trapdoor\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":30,\"itemId\":\"minecraft:cherry_log\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":3,\"itemId\":\"minecraft:oak_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":49,\"itemId\":\"minecraft:cherry_fence\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":30,\"itemId\":\"minecraft:cherry_trapdoor\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":5,\"itemId\":\"minecraft:oak_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":55,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":45,\"itemId\":\"minecraft:oak_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":22,\"itemId\":\"minecraft:oak_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":36,\"itemId\":\"minecraft:cobblestone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":56,\"itemId\":\"minecraft:cobblestone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":42,\"itemId\":\"minecraft:cobblestone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":27,\"itemId\":\"minecraft:cobblestone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":31,\"itemId\":\"minecraft:glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":41,\"itemId\":\"minecraft:glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:oak_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:cobblestone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glass\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:cobblestone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:cobblestone\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1,
+      "reservationItemKey": "minecraft:shulker_box|5cb48659496b0e5b7a749b87195907746acc9d55",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 1,
+      "sourceShulkerItemKey": "minecraft:shulker_box|72d4ae4587075b3ca13cefb32943d7234877980c",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":17,\"itemId\":\"minecraft:white_concrete\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:white_concrete_powder\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:gray_wool\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":3,\"itemId\":\"minecraft:flowering_azalea_leaves\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:flowering_azalea\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stone_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stone_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:quartz_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":4,\"itemId\":\"minecraft:coarse_dirt\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:sandstone_wall\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:sandstone_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":10,\"itemId\":\"minecraft:dark_oak_leaves\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stripped_mangrove_wood\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stripped_mangrove_log\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1,
+      "reservationItemKey": "minecraft:shulker_box|72d4ae4587075b3ca13cefb32943d7234877980c",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 1,
+      "sourceShulkerItemKey": "minecraft:shulker_box|8dbf1e440dab1ce131577140fc9ae645c348b095",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":6,\"itemId\":\"minecraft:oak_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:hopper\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":21,\"itemId\":\"minecraft:chest\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":56,\"itemId\":\"minecraft:oak_stairs\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":6,\"itemId\":\"minecraft:flower_pot\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":6,\"itemId\":\"minecraft:cactus\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":33,\"itemId\":\"minecraft:cherry_log\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":18,\"itemId\":\"minecraft:cobblestone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":1,\"itemId\":\"minecraft:stone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":39,\"itemId\":\"minecraft:red_carpet\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":19,\"itemId\":\"minecraft:cherry_slab\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:cobblestone\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1,
+      "reservationItemKey": "minecraft:shulker_box|8dbf1e440dab1ce131577140fc9ae645c348b095",
+      "reservationAmount": 1,
+      "shulkerForItem": "石砖台阶",
+      "requestIndex": 14,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:stone_brick_slab",
+      "requestDisplayName": "石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:white_stained_glass_pane|91d1b826cc4057b7933b21cbe007e85ed3b845a5",
+      "amount": 235,
+      "itemId": "minecraft:white_stained_glass_pane",
+      "displayName": "白色染色玻璃板",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 15,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:white_stained_glass_pane",
+      "requestDisplayName": "白色染色玻璃板"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:white_stained_glass_pane|91d1b826cc4057b7933b21cbe007e85ed3b845a5",
+      "itemId": "minecraft:white_stained_glass_pane",
+      "displayName": "白色染色玻璃板",
+      "amount": 355,
+      "sourceShulkerItemKey": "minecraft:shulker_box|3f5c3006c959e2bc20c5d7388df18446eca71dd5",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":25,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":25,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":26,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":23,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":52,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":40,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":40,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":52,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":14,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":48,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":16,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":38,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":24,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":26,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":40,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":24,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":48,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:white_stained_glass_pane\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 819,
+      "reservationItemKey": "minecraft:shulker_box|3f5c3006c959e2bc20c5d7388df18446eca71dd5",
+      "reservationAmount": 1,
+      "shulkerForItem": "白色染色玻璃板",
+      "requestIndex": 15,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:white_stained_glass_pane",
+      "requestDisplayName": "白色染色玻璃板",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:quartz_bricks|9a23593b88161b4526587cab5df25a4b8849bed4",
+      "amount": 1673,
+      "itemId": "minecraft:quartz_bricks",
+      "displayName": "石英砖",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 16,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:quartz_bricks",
+      "requestDisplayName": "石英砖"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:smooth_stone_slab|335407ec7e21decb41bd8586c3453be5a57ee697",
+      "amount": 1620,
+      "itemId": "minecraft:smooth_stone_slab",
+      "displayName": "平滑石头台阶",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 17,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:smooth_stone_slab",
+      "requestDisplayName": "平滑石头台阶"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:iron_chain|fb0bb7b3144639c42085c2be24d2b8a5610dd9a7",
+      "amount": 2,
+      "itemId": "minecraft:iron_chain",
+      "displayName": "铁链",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 18,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:iron_chain",
+      "requestDisplayName": "铁链"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:quartz_slab|e1b3bcf333dd9bef7a0d960437f123c5b61dbc6f",
+      "itemId": "minecraft:quartz_slab",
+      "displayName": "石英台阶",
+      "amount": 2130,
+      "sourceShulkerItemKey": "minecraft:shulker_box|842ceed23235c553163418aa2815c5a75db55a02",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:quartz_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 2,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|842ceed23235c553163418aa2815c5a75db55a02",
+      "reservationAmount": 2,
+      "shulkerForItem": "石英台阶",
+      "requestIndex": 19,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:quartz_slab",
+      "requestDisplayName": "石英台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:chiseled_stone_bricks|1212829dafea4f6f696a11696e0c441d98e202e6",
+      "itemId": "minecraft:chiseled_stone_bricks",
+      "displayName": "雕纹石砖",
+      "amount": 92,
+      "sourceShulkerItemKey": "minecraft:shulker_box|002917b229bfe82bb3b2f16759b9b00811e933bc",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":2,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":62,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":61,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":63,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:dripstone_block\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":32,\"itemId\":\"minecraft:dripstone_block\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":12,\"itemId\":\"minecraft:chiseled_stone_bricks\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1216,
+      "reservationItemKey": "minecraft:shulker_box|002917b229bfe82bb3b2f16759b9b00811e933bc",
+      "reservationAmount": 1,
+      "shulkerForItem": "雕纹石砖",
+      "requestIndex": 20,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:chiseled_stone_bricks",
+      "requestDisplayName": "雕纹石砖",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:cobblestone_stairs|ee73f5e67a80f3de190dff2d7911b3428a1fb538",
+      "amount": 26,
+      "itemId": "minecraft:cobblestone_stairs",
+      "displayName": "圆石楼梯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 21,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:cobblestone_stairs",
+      "requestDisplayName": "圆石楼梯"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:birch_trapdoor|862cd666c38d09b52e9bfdcd9fd426d6224bb6cf",
+      "amount": 20,
+      "itemId": "minecraft:birch_trapdoor",
+      "displayName": "白桦木活板门",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 22,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:birch_trapdoor",
+      "requestDisplayName": "白桦木活板门"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:polished_blackstone_brick_slab|8020b88cec8274afdb79a7c44a78720ec89a96a1",
+      "amount": 46,
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "displayName": "磨制黑石砖台阶",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 23,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_slab",
+      "requestDisplayName": "磨制黑石砖台阶"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:polished_blackstone_brick_slab|8020b88cec8274afdb79a7c44a78720ec89a96a1",
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "displayName": "磨制黑石砖台阶",
+      "amount": 704,
+      "sourceShulkerItemKey": "minecraft:shulker_box|723575aa074da9b1859f3fd2b0bff4844f9135d8",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 704,
+      "reservationItemKey": "minecraft:shulker_box|723575aa074da9b1859f3fd2b0bff4844f9135d8",
+      "reservationAmount": 1,
+      "shulkerForItem": "磨制黑石砖台阶",
+      "requestIndex": 23,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_slab",
+      "requestDisplayName": "磨制黑石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:polished_blackstone_brick_slab|8020b88cec8274afdb79a7c44a78720ec89a96a1",
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "displayName": "磨制黑石砖台阶",
+      "amount": 49,
+      "sourceShulkerItemKey": "minecraft:shulker_box|ac8fcb0b6377fbfef73aa5ccdb0bcbd82c022a21",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":61,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_slab\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 317,
+      "reservationItemKey": "minecraft:shulker_box|ac8fcb0b6377fbfef73aa5ccdb0bcbd82c022a21",
+      "reservationAmount": 1,
+      "shulkerForItem": "磨制黑石砖台阶",
+      "requestIndex": 23,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_slab",
+      "requestDisplayName": "磨制黑石砖台阶",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:polished_blackstone_brick_stairs|3953c560743b25cbc6b8f94b4dd964d8f33bc468",
+      "amount": 461,
+      "itemId": "minecraft:polished_blackstone_brick_stairs",
+      "displayName": "磨制黑石砖楼梯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 24,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_stairs",
+      "requestDisplayName": "磨制黑石砖楼梯"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:smooth_stone|46f9127bd0e669e6c120c897313b09310f7a1330",
+      "amount": 162,
+      "itemId": "minecraft:smooth_stone",
+      "displayName": "平滑石头",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 25,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:smooth_stone",
+      "requestDisplayName": "平滑石头"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:spruce_planks|2d8997bc51d3efb405669083ef6d7c0a0db959ef",
+      "amount": 2,
+      "itemId": "minecraft:spruce_planks",
+      "displayName": "云杉木板",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 26,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_planks",
+      "requestDisplayName": "云杉木板"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:anvil|5f1dccfc44f239fb527c26531d2976434d82ea21",
+      "amount": 74,
+      "itemId": "minecraft:anvil",
+      "displayName": "铁砧",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 27,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:anvil",
+      "requestDisplayName": "铁砧"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:glowstone|8c5272629fb565ec4f526d6f7f2382cce9dfd680",
+      "amount": 9,
+      "itemId": "minecraft:glowstone",
+      "displayName": "荧石",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 28,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:glowstone",
+      "requestDisplayName": "荧石"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:glowstone|8c5272629fb565ec4f526d6f7f2382cce9dfd680",
+      "itemId": "minecraft:glowstone",
+      "displayName": "荧石",
+      "amount": 61,
+      "sourceShulkerItemKey": "minecraft:shulker_box|e79749d0d2d5b806a00c0bf5f0f11bcc5bc3892c",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:glowstone\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|e79749d0d2d5b806a00c0bf5f0f11bcc5bc3892c",
+      "reservationAmount": 1,
+      "shulkerForItem": "荧石",
+      "requestIndex": 28,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:glowstone",
+      "requestDisplayName": "荧石",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:polished_blackstone_brick_wall|db06735ddff56232a97eaf11de21007b0bf8750e",
+      "amount": 142,
+      "itemId": "minecraft:polished_blackstone_brick_wall",
+      "displayName": "磨制黑石砖墙",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 29,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_wall",
+      "requestDisplayName": "磨制黑石砖墙"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:polished_blackstone_brick_wall|db06735ddff56232a97eaf11de21007b0bf8750e",
+      "itemId": "minecraft:polished_blackstone_brick_wall",
+      "displayName": "磨制黑石砖墙",
+      "amount": 337,
+      "sourceShulkerItemKey": "minecraft:shulker_box|2ad05d38b8e4b4d5d35f10cd0a76d7cdd6380124",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"contents\":[{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:polished_blackstone_brick_wall\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 1728,
+      "reservationItemKey": "minecraft:shulker_box|2ad05d38b8e4b4d5d35f10cd0a76d7cdd6380124",
+      "reservationAmount": 1,
+      "shulkerForItem": "磨制黑石砖墙",
+      "requestIndex": 29,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:polished_blackstone_brick_wall",
+      "requestDisplayName": "磨制黑石砖墙",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:chiseled_quartz_block|d441f9225dc18cb4b055d6185cc9d4e36976aac1",
+      "amount": 24,
+      "itemId": "minecraft:chiseled_quartz_block",
+      "displayName": "雕纹石英块",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 30,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:chiseled_quartz_block",
+      "requestDisplayName": "雕纹石英块"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:spruce_fence|b9a8d0d4e96e53e0183d5615a907415ea5e57f2b",
+      "amount": 74,
+      "itemId": "minecraft:spruce_fence",
+      "displayName": "云杉木栅栏",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 31,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_fence",
+      "requestDisplayName": "云杉木栅栏"
+    },
+    {
+      "withdrawMode": "shulker_extract",
+      "itemKey": "minecraft:iron_bars|23fce49041e843225234a14dc6dd5f8c468564e8",
+      "itemId": "minecraft:iron_bars",
+      "displayName": "铁栏杆",
+      "amount": 158,
+      "sourceShulkerItemKey": "minecraft:shulker_box|7d717d5d1e92846c87c4c0c958405e58c4eebffd",
+      "sourceShulkerItemId": "minecraft:shulker_box",
+      "sourceShulkerDisplayName": "潜影盒",
+      "sourceShulkerNbtJson": "null",
+      "sourceShulkerMetaJson": "{\"components\":[{\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}},\"type\":\"custom_data\"},{\"data\":{\"contents\":[null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":51,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":48,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":33,\"itemId\":\"minecraft:iron_bars\",\"removeComponents\":[],\"removedComponentCount\":0},null,null,null,null,null,null,null,null,{\"addedComponentCount\":0,\"components\":[],\"itemCount\":12,\"itemId\":\"minecraft:brown_terracotta\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:brown_terracotta\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:brown_terracotta\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:brown_terracotta\",\"removeComponents\":[],\"removedComponentCount\":0},{\"addedComponentCount\":0,\"components\":[],\"itemCount\":64,\"itemId\":\"minecraft:brown_terracotta\",\"removeComponents\":[],\"removedComponentCount\":0}]},\"type\":\"container\"}],\"metadata\":null}",
+      "sourceBoxCount": 1,
+      "sourceContainedAmountPerBox": 580,
+      "reservationItemKey": "minecraft:shulker_box|7d717d5d1e92846c87c4c0c958405e58c4eebffd",
+      "reservationAmount": 1,
+      "shulkerForItem": "铁栏杆",
+      "requestIndex": 32,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:iron_bars",
+      "requestDisplayName": "铁栏杆",
+      "ownerUuid": "owner-a"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:spruce_wood|7c4e2ae90ce624678b5611163fce5f7f6cec681f",
+      "amount": 3,
+      "itemId": "minecraft:spruce_wood",
+      "displayName": "云杉木",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 33,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:spruce_wood",
+      "requestDisplayName": "云杉木"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:smooth_quartz_stairs|83f5a5ae3bd54db55c7a529ee886e3012bab9b31",
+      "amount": 276,
+      "itemId": "minecraft:smooth_quartz_stairs",
+      "displayName": "平滑石英楼梯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 34,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:smooth_quartz_stairs",
+      "requestDisplayName": "平滑石英楼梯"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:redstone_lamp|916167cd6f0eb1007129908125f86f5764445072",
+      "amount": 24,
+      "itemId": "minecraft:redstone_lamp",
+      "displayName": "红石灯",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 35,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:redstone_lamp",
+      "requestDisplayName": "红石灯"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:lever|fbf6450ce0151954830845c281f9b2662eaa0210",
+      "amount": 24,
+      "itemId": "minecraft:lever",
+      "displayName": "拉杆",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 36,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:lever",
+      "requestDisplayName": "拉杆"
+    },
+    {
+      "ownerUuid": "owner-a",
+      "itemKey": "minecraft:yellow_glazed_terracotta|818f69e91bfd8f54a300f50c62803f5d3de8f89c",
+      "amount": 16,
+      "itemId": "minecraft:yellow_glazed_terracotta",
+      "displayName": "黄色带釉陶瓦",
+      "nbtJson": "null",
+      "metaJson": "{\"components\":null,\"metadata\":null}",
+      "requestIndex": 37,
+      "requestItemKey": "",
+      "requestItemId": "minecraft:yellow_glazed_terracotta",
+      "requestDisplayName": "黄色带釉陶瓦"
+    }
+  ],
+  "requested": [
+    {
+      "itemId": "minecraft:lantern",
+      "displayName": "灯笼",
+      "amount": 111
+    },
+    {
+      "itemId": "minecraft:spruce_stairs",
+      "displayName": "云杉木楼梯",
+      "amount": 274
+    },
+    {
+      "itemId": "minecraft:stone_bricks",
+      "displayName": "石砖",
+      "amount": 8235
+    },
+    {
+      "itemId": "minecraft:polished_andesite",
+      "displayName": "磨制安山岩",
+      "amount": 2034
+    },
+    {
+      "itemId": "minecraft:spruce_log",
+      "displayName": "云杉原木",
+      "amount": 3337
+    },
+    {
+      "itemId": "minecraft:black_stained_glass",
+      "displayName": "黑色染色玻璃",
+      "amount": 166
+    },
+    {
+      "itemId": "minecraft:white_stained_glass",
+      "displayName": "白色染色玻璃",
+      "amount": 561
+    },
+    {
+      "itemId": "minecraft:stone_brick_stairs",
+      "displayName": "石砖楼梯",
+      "amount": 2999
+    },
+    {
+      "itemId": "minecraft:black_stained_glass_pane",
+      "displayName": "黑色染色玻璃板",
+      "amount": 354
+    },
+    {
+      "itemId": "minecraft:chiseled_polished_blackstone",
+      "displayName": "雕纹磨制黑石",
+      "amount": 46
+    },
+    {
+      "itemId": "minecraft:andesite_wall",
+      "displayName": "安山岩墙",
+      "amount": 287
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_bricks",
+      "displayName": "磨制黑石砖",
+      "amount": 1281
+    },
+    {
+      "itemId": "minecraft:ladder",
+      "displayName": "梯子",
+      "amount": 41
+    },
+    {
+      "itemId": "minecraft:stone",
+      "displayName": "石头",
+      "amount": 1547
+    },
+    {
+      "itemId": "minecraft:stone_brick_slab",
+      "displayName": "石砖台阶",
+      "amount": 114
+    },
+    {
+      "itemId": "minecraft:white_stained_glass_pane",
+      "displayName": "白色染色玻璃板",
+      "amount": 590
+    },
+    {
+      "itemId": "minecraft:quartz_bricks",
+      "displayName": "石英砖",
+      "amount": 1673
+    },
+    {
+      "itemId": "minecraft:smooth_stone_slab",
+      "displayName": "平滑石头台阶",
+      "amount": 1620
+    },
+    {
+      "itemId": "minecraft:iron_chain",
+      "displayName": "铁链",
+      "amount": 2
+    },
+    {
+      "itemId": "minecraft:quartz_slab",
+      "displayName": "石英台阶",
+      "amount": 2130
+    },
+    {
+      "itemId": "minecraft:chiseled_stone_bricks",
+      "displayName": "雕纹石砖",
+      "amount": 92
+    },
+    {
+      "itemId": "minecraft:cobblestone_stairs",
+      "displayName": "圆石楼梯",
+      "amount": 26
+    },
+    {
+      "itemId": "minecraft:birch_trapdoor",
+      "displayName": "白桦木活板门",
+      "amount": 20
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "displayName": "磨制黑石砖台阶",
+      "amount": 799
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_stairs",
+      "displayName": "磨制黑石砖楼梯",
+      "amount": 461
+    },
+    {
+      "itemId": "minecraft:smooth_stone",
+      "displayName": "平滑石头",
+      "amount": 162
+    },
+    {
+      "itemId": "minecraft:spruce_planks",
+      "displayName": "云杉木板",
+      "amount": 2
+    },
+    {
+      "itemId": "minecraft:anvil",
+      "displayName": "铁砧",
+      "amount": 74
+    },
+    {
+      "itemId": "minecraft:glowstone",
+      "displayName": "荧石",
+      "amount": 70
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_wall",
+      "displayName": "磨制黑石砖墙",
+      "amount": 479
+    },
+    {
+      "itemId": "minecraft:chiseled_quartz_block",
+      "displayName": "雕纹石英块",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:spruce_fence",
+      "displayName": "云杉木栅栏",
+      "amount": 74
+    },
+    {
+      "itemId": "minecraft:iron_bars",
+      "displayName": "铁栏杆",
+      "amount": 158
+    },
+    {
+      "itemId": "minecraft:spruce_wood",
+      "displayName": "云杉木",
+      "amount": 3
+    },
+    {
+      "itemId": "minecraft:smooth_quartz_stairs",
+      "displayName": "平滑石英楼梯",
+      "amount": 276
+    },
+    {
+      "itemId": "minecraft:redstone_lamp",
+      "displayName": "红石灯",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:lever",
+      "displayName": "拉杆",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:yellow_glazed_terracotta",
+      "displayName": "黄色带釉陶瓦",
+      "amount": 16
+    }
+  ],
+  "allocated": [
+    {
+      "itemId": "minecraft:lantern",
+      "itemKey": "minecraft:lantern|ef17aa027e86f98bc4c537d56ed2934d22101445",
+      "displayName": "灯笼",
+      "amount": 111
+    },
+    {
+      "itemId": "minecraft:spruce_stairs",
+      "itemKey": "minecraft:spruce_stairs|4acf4f55287738c9b08699719584239ac695a28e",
+      "displayName": "云杉木楼梯",
+      "amount": 274
+    },
+    {
+      "itemId": "minecraft:stone_bricks",
+      "itemKey": "minecraft:stone_bricks|1d9fc800802f82c7f89d102a15b3cba7df98dbc2",
+      "displayName": "石砖",
+      "amount": 8235
+    },
+    {
+      "itemId": "minecraft:polished_andesite",
+      "itemKey": "minecraft:polished_andesite|36855f5ab3ab4a90b1bf62ba467773183bb9389f",
+      "displayName": "磨制安山岩",
+      "amount": 2034
+    },
+    {
+      "itemId": "minecraft:spruce_log",
+      "itemKey": "minecraft:spruce_log|80531a971090c1d6c1fb5349c26c3c650d88f9e4",
+      "displayName": "云杉原木",
+      "amount": 3337
+    },
+    {
+      "itemId": "minecraft:black_stained_glass",
+      "itemKey": "minecraft:black_stained_glass|4bc66df78248d16a505f667d45b57cc338a7c974",
+      "displayName": "黑色染色玻璃",
+      "amount": 166
+    },
+    {
+      "itemId": "minecraft:white_stained_glass",
+      "itemKey": "minecraft:white_stained_glass|d9b95facbb2015fe992af792ce39520cd0921b89",
+      "displayName": "白色染色玻璃",
+      "amount": 561
+    },
+    {
+      "itemId": "minecraft:stone_brick_stairs",
+      "itemKey": "minecraft:stone_brick_stairs|978d401868021a36ea899d62590a01e26d166f18",
+      "displayName": "石砖楼梯",
+      "amount": 2999
+    },
+    {
+      "itemId": "minecraft:black_stained_glass_pane",
+      "itemKey": "minecraft:black_stained_glass_pane|019742e32b156f469f5ea594208369c531151d75",
+      "displayName": "黑色染色玻璃板",
+      "amount": 354
+    },
+    {
+      "itemId": "minecraft:chiseled_polished_blackstone",
+      "itemKey": "minecraft:chiseled_polished_blackstone|21b32be532297a5852981ed26444b2ab44084c33",
+      "displayName": "雕纹磨制黑石",
+      "amount": 46
+    },
+    {
+      "itemId": "minecraft:andesite_wall",
+      "itemKey": "minecraft:andesite_wall|c97ba2383fe56e3f6032ee6e48b9b57396a236b6",
+      "displayName": "安山岩墙",
+      "amount": 287
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_bricks",
+      "itemKey": "minecraft:polished_blackstone_bricks|63f037fd7b32374b09b0776b393fc8b5f05a2099",
+      "displayName": "磨制黑石砖",
+      "amount": 1281
+    },
+    {
+      "itemId": "minecraft:ladder",
+      "itemKey": "minecraft:ladder|d42654c18e07363e6775c92f6bb52a3b56fbce62",
+      "displayName": "梯子",
+      "amount": 41
+    },
+    {
+      "itemId": "minecraft:stone",
+      "itemKey": "minecraft:stone|3984c2432c5c909b67f93e1228217fafd5795810",
+      "displayName": "石头",
+      "amount": 1547
+    },
+    {
+      "itemId": "minecraft:stone_brick_slab",
+      "itemKey": "minecraft:stone_brick_slab|49d2407dbc3bb11caa13368b69363278ee699241",
+      "displayName": "石砖台阶",
+      "amount": 114
+    },
+    {
+      "itemId": "minecraft:white_stained_glass_pane",
+      "itemKey": "minecraft:white_stained_glass_pane|91d1b826cc4057b7933b21cbe007e85ed3b845a5",
+      "displayName": "白色染色玻璃板",
+      "amount": 590
+    },
+    {
+      "itemId": "minecraft:quartz_bricks",
+      "itemKey": "minecraft:quartz_bricks|9a23593b88161b4526587cab5df25a4b8849bed4",
+      "displayName": "石英砖",
+      "amount": 1673
+    },
+    {
+      "itemId": "minecraft:smooth_stone_slab",
+      "itemKey": "minecraft:smooth_stone_slab|335407ec7e21decb41bd8586c3453be5a57ee697",
+      "displayName": "平滑石头台阶",
+      "amount": 1620
+    },
+    {
+      "itemId": "minecraft:iron_chain",
+      "itemKey": "minecraft:iron_chain|fb0bb7b3144639c42085c2be24d2b8a5610dd9a7",
+      "displayName": "铁链",
+      "amount": 2
+    },
+    {
+      "itemId": "minecraft:quartz_slab",
+      "itemKey": "minecraft:quartz_slab|e1b3bcf333dd9bef7a0d960437f123c5b61dbc6f",
+      "displayName": "石英台阶",
+      "amount": 2130
+    },
+    {
+      "itemId": "minecraft:chiseled_stone_bricks",
+      "itemKey": "minecraft:chiseled_stone_bricks|1212829dafea4f6f696a11696e0c441d98e202e6",
+      "displayName": "雕纹石砖",
+      "amount": 92
+    },
+    {
+      "itemId": "minecraft:cobblestone_stairs",
+      "itemKey": "minecraft:cobblestone_stairs|ee73f5e67a80f3de190dff2d7911b3428a1fb538",
+      "displayName": "圆石楼梯",
+      "amount": 26
+    },
+    {
+      "itemId": "minecraft:birch_trapdoor",
+      "itemKey": "minecraft:birch_trapdoor|862cd666c38d09b52e9bfdcd9fd426d6224bb6cf",
+      "displayName": "白桦木活板门",
+      "amount": 20
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_slab",
+      "itemKey": "minecraft:polished_blackstone_brick_slab|8020b88cec8274afdb79a7c44a78720ec89a96a1",
+      "displayName": "磨制黑石砖台阶",
+      "amount": 799
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_stairs",
+      "itemKey": "minecraft:polished_blackstone_brick_stairs|3953c560743b25cbc6b8f94b4dd964d8f33bc468",
+      "displayName": "磨制黑石砖楼梯",
+      "amount": 461
+    },
+    {
+      "itemId": "minecraft:smooth_stone",
+      "itemKey": "minecraft:smooth_stone|46f9127bd0e669e6c120c897313b09310f7a1330",
+      "displayName": "平滑石头",
+      "amount": 162
+    },
+    {
+      "itemId": "minecraft:spruce_planks",
+      "itemKey": "minecraft:spruce_planks|2d8997bc51d3efb405669083ef6d7c0a0db959ef",
+      "displayName": "云杉木板",
+      "amount": 2
+    },
+    {
+      "itemId": "minecraft:anvil",
+      "itemKey": "minecraft:anvil|5f1dccfc44f239fb527c26531d2976434d82ea21",
+      "displayName": "铁砧",
+      "amount": 74
+    },
+    {
+      "itemId": "minecraft:glowstone",
+      "itemKey": "minecraft:glowstone|8c5272629fb565ec4f526d6f7f2382cce9dfd680",
+      "displayName": "荧石",
+      "amount": 70
+    },
+    {
+      "itemId": "minecraft:polished_blackstone_brick_wall",
+      "itemKey": "minecraft:polished_blackstone_brick_wall|db06735ddff56232a97eaf11de21007b0bf8750e",
+      "displayName": "磨制黑石砖墙",
+      "amount": 479
+    },
+    {
+      "itemId": "minecraft:chiseled_quartz_block",
+      "itemKey": "minecraft:chiseled_quartz_block|d441f9225dc18cb4b055d6185cc9d4e36976aac1",
+      "displayName": "雕纹石英块",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:spruce_fence",
+      "itemKey": "minecraft:spruce_fence|b9a8d0d4e96e53e0183d5615a907415ea5e57f2b",
+      "displayName": "云杉木栅栏",
+      "amount": 74
+    },
+    {
+      "itemId": "minecraft:iron_bars",
+      "itemKey": "minecraft:iron_bars|23fce49041e843225234a14dc6dd5f8c468564e8",
+      "displayName": "铁栏杆",
+      "amount": 158
+    },
+    {
+      "itemId": "minecraft:spruce_wood",
+      "itemKey": "minecraft:spruce_wood|7c4e2ae90ce624678b5611163fce5f7f6cec681f",
+      "displayName": "云杉木",
+      "amount": 3
+    },
+    {
+      "itemId": "minecraft:smooth_quartz_stairs",
+      "itemKey": "minecraft:smooth_quartz_stairs|83f5a5ae3bd54db55c7a529ee886e3012bab9b31",
+      "displayName": "平滑石英楼梯",
+      "amount": 276
+    },
+    {
+      "itemId": "minecraft:redstone_lamp",
+      "itemKey": "minecraft:redstone_lamp|916167cd6f0eb1007129908125f86f5764445072",
+      "displayName": "红石灯",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:lever",
+      "itemKey": "minecraft:lever|fbf6450ce0151954830845c281f9b2662eaa0210",
+      "displayName": "拉杆",
+      "amount": 24
+    },
+    {
+      "itemId": "minecraft:yellow_glazed_terracotta",
+      "itemKey": "minecraft:yellow_glazed_terracotta|818f69e91bfd8f54a300f50c62803f5d3de8f89c",
+      "displayName": "黄色带釉陶瓦",
+      "amount": 16
+    }
+  ],
+  "shortages": [],
+  "craft": [],
+  "shortage": []
+}

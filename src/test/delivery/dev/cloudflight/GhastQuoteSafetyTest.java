@@ -101,7 +101,34 @@ final class GhastQuoteSafetyTest {
         source.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents").get(1).getAsJsonObject().addProperty("addedComponentCount",1);
         mixed.addProperty("sourceShulkerMetaJson",source.toString());refuseBoth(extract,quote(mixed),"普通散料");
         looseEvidence(loose);
+        sparseMixedBox(fixtures);
         System.out.println("QUOTE_SAFETY_OK 4393 full box and malformed quotes: zero intents/withdrawals at both gates; empty, dyed and 1319 extracted material: exact withdrawals");
+    }
+    private static void sparseMixedBox(Path fixtures)throws Exception{
+        var captured=read(fixtures,"quote-cathedral-sparse-mixed.json");
+        check(captured.getAsJsonArray("allocations").size()==60,"captured cathedral quote lost an allocation");
+        check(GhastStock.snapshot(captured,cloud,true).getAsJsonArray("items").size()==60,"real sparse mixed-box quote was refused");
+        var stairs=captured.getAsJsonArray("allocations").asList().stream().map(JsonElement::getAsJsonObject).filter(r->r.get("itemId").getAsString().equals("minecraft:spruce_stairs")).toList();
+        check(stairs.size()==2&&stairs.get(0).get("amount").getAsInt()==176&&stairs.get(1).get("amount").getAsInt()==98,"fixture lost actual loose/extracted274 stairs split");
+        var material=stairs.get(0).deepCopy();material.addProperty("amount",274);var split=quote(material);split.getAsJsonArray("allocations").remove(0);stairs.forEach(r->split.getAsJsonArray("allocations").add(r.deepCopy()));
+        replay(material,split,split,null,null);
+        var extract=stairs.get(1);var source=JsonParser.parseString(extract.get("sourceShulkerMetaJson").getAsString()).getAsJsonObject();var slots=source.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents");
+        check(slots.asList().stream().filter(JsonElement::isJsonNull).count()==3,"fixture no longer reproduces real empty slots");
+        for(var invalid:List.of(new JsonPrimitive("null"),new JsonPrimitive(0),new JsonArray(),new JsonObject())){
+            var badSource=source.deepCopy();badSource.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents").set(14,invalid);
+            var bad=extract.deepCopy();bad.addProperty("sourceShulkerMetaJson",badSource.toString());refuseBoth(extract,quote(bad),"普通散料");
+        }
+        for(String patch:List.of("components","removeComponents")){
+            var badSource=source.deepCopy();var slot=badSource.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents").get(1).getAsJsonObject();slot.getAsJsonArray(patch).add("minecraft:custom_name");
+            var bad=extract.deepCopy();bad.addProperty("sourceShulkerMetaJson",badSource.toString());refuseBoth(extract,quote(bad),"普通散料");
+        }
+        var absent=extract.deepCopy();var emptySource=source.deepCopy();var noItems=new JsonArray();noItems.add(JsonNull.INSTANCE);emptySource.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").add("contents",noItems);absent.addProperty("sourceShulkerMetaJson",emptySource.toString());refuseBoth(extract,quote(absent),"普通散料");
+        var holder=extract.deepCopy();var holderSource=source.deepCopy();var tag=JsonParser.parseString("{\"type\":\"minecraft:custom_data\",\"data\":{\"PublicBukkitValues\":{\"yuishulker:active_session\":\"fixture-session\"}}}").getAsJsonObject();holderSource.getAsJsonArray("components").add(tag);holder.addProperty("sourceShulkerMetaJson",holderSource.toString());replay(holder,quote(holder),quote(holder),null,null);
+        for(var malformed:List.of(JsonNull.INSTANCE,new JsonPrimitive("{}"),new JsonArray())){
+            var badSource=holderSource.deepCopy();badSource.getAsJsonArray("components").get(1).getAsJsonObject().add("data",malformed);var bad=extract.deepCopy();bad.addProperty("sourceShulkerMetaJson",badSource.toString());refuseBoth(extract,quote(bad),"普通散料");
+        }
+        var duplicate=source.deepCopy();duplicate.getAsJsonArray("components").add(duplicate.getAsJsonArray("components").get(0).deepCopy());var bad=extract.deepCopy();bad.addProperty("sourceShulkerMetaJson",duplicate.toString());refuseBoth(extract,quote(bad),"普通散料");
+        System.out.println("SPARSE_MIXED_BOX_OK actual60 allocations,176 loose+98 extracted stairs,3 null slots, exact274 order; malformed slots/custom components/no target refused at both gates");
     }
     private static void looseEvidence(JsonObject loose){
         String key=loose.get("itemKey").getAsString(),id=loose.get("itemId").getAsString();

@@ -38,12 +38,20 @@ final class GhastItemEvidence {
             var meta=compound(row,"sourceShulkerMetaJson");
             if(meta==null || !Set.of("metadata","components").containsAll(meta.keySet()))return false;
             var metadata=meta.get("metadata");if(metadata!=null && !metadata.isJsonNull() && !zero(metadata))return false;
-            var components=meta.get("components").getAsJsonArray();if(components.size()!=1)return false;
-            var container=components.get(0).getAsJsonObject();
-            if(!container.keySet().equals(Set.of("type","data")) || !Set.of("container","minecraft:container").contains(HubCloudApi.text(container,"type","")))return false;
+            JsonObject container=null;
+            for(var component:meta.get("components").getAsJsonArray()){
+                var entry=component.getAsJsonObject();if(!entry.keySet().equals(Set.of("type","data")))return false;
+                String type=HubCloudApi.text(entry,"type","");
+                if(Set.of("container","minecraft:container").contains(type)){if(container!=null)return false;container=entry;}
+                // Holder plugin data is not copied onto extracted materials; this does not permit delivery of that box.
+                else if(!Set.of("custom_data","minecraft:custom_data").contains(type) || !entry.get("data").isJsonObject())return false;
+            }
+            if(container==null)return false;
             var data=container.getAsJsonObject("data");if(!data.keySet().equals(Set.of("contents")))return false;
             String requested=HubCloudApi.text(row,"itemId","");boolean found=false;
             for(var value:data.getAsJsonArray("contents")){
+                // The server's slot-preserving container data uses JSON null for an empty slot.
+                if(value.isJsonNull())continue;
                 var inner=value.getAsJsonObject();String id=HubCloudApi.text(inner,"itemId","");if(id.isEmpty())return false;
                 if(!id.equals(requested))continue;
                 if(!INNER_FIELDS.containsAll(inner.keySet()) || HubCloudApi.number(inner,"itemCount",0)<=0

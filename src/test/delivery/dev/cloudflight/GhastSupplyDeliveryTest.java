@@ -165,7 +165,7 @@ public final class GhastSupplyDeliveryTest {
         cloud.deferMe=false;cloud.pendingCraft="";cloud.craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");
         // 26.3 loads item components from datapacks; this offline fixture needs only vanilla stack limits.
         var redBox=net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_shulker_box"));
-        for(var item:List.of(Items.STONE,Items.LANTERN,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX,redBox,Items.BLACKSTONE)){
+        for(var item:List.of(Items.STONE,Items.LANTERN,whiteConcrete,Items.OAK_SIGN,Items.SHULKER_BOX,redBox,Items.BLACKSTONE,Items.SPRUCE_STAIRS)){
             var holder=item.builtInRegistryHolder();try{
                 var bound=holder.getClass().getMethod("areComponentsBound");
                 if(!(boolean)bound.invoke(holder))holder.getClass().getMethod("bindComponents",net.minecraft.core.component.DataComponentMap.class).invoke(holder,net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,item==Items.OAK_SIGN?16:item==Items.SHULKER_BOX || item==redBox?1:64).build());
