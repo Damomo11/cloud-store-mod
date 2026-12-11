@@ -38,6 +38,7 @@ public final class GhastPlacementTest {
     private static final BlockPos target=new BlockPos(-78903,222,-37798);
     public static BlockState stateAt(BlockPos pos){return cells.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
     public static FluidState fluidAt(BlockPos pos){return stateAt(pos).getFluidState();}
+    public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();}
     private static void check(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     private static sun.misc.Unsafe memory()throws Exception{
         var f=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");f.setAccessible(true);return (sun.misc.Unsafe)f.get(null);
@@ -66,6 +67,8 @@ public final class GhastPlacementTest {
         loaded.visitCode();loaded.visitVarInsn(Opcodes.ALOAD,1);loaded.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","loadedAt","(Lnet/minecraft/core/BlockPos;)Z",false);loaded.visitInsn(Opcodes.IRETURN);loaded.visitMaxs(1,2);loaded.visitEnd();
         var clear=writer.visitMethod(Opcodes.ACC_PUBLIC,"isUnobstructed","(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/shapes/CollisionContext;)Z",null,null);
         clear.visitCode();clear.visitInsn(Opcodes.ICONST_1);clear.visitInsn(Opcodes.IRETURN);clear.visitMaxs(1,4);clear.visitEnd();
+        var environment=writer.visitMethod(Opcodes.ACC_PUBLIC,"environmentAttributes","()Lnet/minecraft/world/attribute/EnvironmentAttributeSystem;",null,null);
+        environment.visitCode();environment.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","environmentAttributes","()Lnet/minecraft/world/attribute/EnvironmentAttributeSystem;",false);environment.visitInsn(Opcodes.ARETURN);environment.visitMaxs(1,1);environment.visitEnd();
         writer.visitEnd();return (ClientLevel)memory().allocateInstance(MethodHandles.lookup().defineClass(writer.toByteArray()));
     }
     private static final class Placement extends BlockPlaceContext {
@@ -108,14 +111,16 @@ public final class GhastPlacementTest {
         check(good!=null && good.getSides().keySet().equals(Set.of(Direction.EAST)) && good.requiresSupport(),"real BlockItem trial chose a face that places the wrong log axis");
         check(GhastNativePlacement.select(player,target,wanted,new Action().setSides(Direction.DOWN))==null,"native preview repeated an impossible support click");
         check(player.getYRot()==73 && player.getXRot()==13,"placement trials moved the live camera");
-        var aim=Class.forName("dev.cloudflight.building.GhastWaterlogging").getDeclaredMethod("aimAtTarget",LocalPlayer.class,BlockPos.class,BlockState.class,boolean.class);
+        var aim=Class.forName("dev.cloudflight.building.GhastWaterlogging").getDeclaredMethod("click",LocalPlayer.class,Vec3.class,BlockPos.class,BlockState.class,net.minecraft.world.item.Item.class);
         aim.setAccessible(true);
         for(boolean fill:new boolean[]{false,true}){
             var slab=Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED,!fill);
             cells.clear();cells.put(target,slab);
-            check((boolean)aim.invoke(null,player,target,slab,fill),"a real bucket ray failed to reach the slab");
+            var bucket=fill?net.minecraft.world.item.Items.WATER_BUCKET:net.minecraft.world.item.Items.BUCKET;
+            check(aim.invoke(null,player,player.getEyePosition(),target,slab,bucket)!=null,"a real bucket ray failed to reach the slab");
             cells.put(target.above(),Blocks.STONE.defaultBlockState());
-            check(!(boolean)aim.invoke(null,player,target,slab,fill),"a bucket would pour or drain through a solid obstruction");
+            check(aim.invoke(null,player,player.getEyePosition(),target,slab,bucket)==null,"a bucket would pour or drain through a solid obstruction");
+            check(player.getYRot()==73 && player.getXRot()==13,"bucket preview moved the live camera");
         }
         var ctx=(SchematicBlockContext)memory().allocateInstance(SchematicBlockContext.class);
         field(ctx,SchematicBlockContext.class,"level",world);field(ctx,SchematicBlockContext.class,"blockPos",target);
