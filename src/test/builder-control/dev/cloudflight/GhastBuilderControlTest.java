@@ -221,7 +221,8 @@ public final class GhastBuilderControlTest {
         var mixedEcho=run(Map.of(p,Blocks.POLISHED_BLACKSTONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.FLOOR),pending,stone),false,State.CRUISE);
         call(mixedEcho,"cruise",gear);check(state(mixedEcho)==State.CHOOSE,"unconfirmed prediction hid the unsupported remainder");
         call(mixedEcho,"choose");check(current(mixedEcho).size()==1&&current(mixedEcho).containsKey(pending)&&ledger(mixedEcho).entries().size()==1,"support classification discarded an unconfirmed placement");
-        call(mixedEcho,"choose");check(state(mixedEcho)==State.CONFIRM&&get(mixedEcho,"supply")==null,"an unconfirmed placement triggered a duplicate refill");
+        check(state(mixedEcho)==State.CONFIRM&&get(mixedEcho,"supply")==null,"an unconfirmed placement triggered a duplicate refill");
+        call(mixedEcho,"confirm");check(state(mixedEcho)==State.CONFIRM&&current(mixedEcho).containsKey(pending)&&get(mixedEcho,"supply")==null,"waiting for a receipt discarded the pending placement or started another refill");
         echoes(mixedEcho).put(pending,stone);call(mixedEcho,"confirm");check(current(mixedEcho).isEmpty()&&state(mixedEcho)==State.CHOOSE,"late receipt could not leave support classification");
         blocks.clear();GhastInventory.have=Map.of();
         var realShortage=run(Map.of(p,stone),false,State.CRUISE);call(realShortage,"cruise",gear);
@@ -358,9 +359,30 @@ public final class GhastBuilderControlTest {
         move(new Vec3(-8,242.8,-8));var afterUpper=run(Map.of(p,stone),true,State.ARM);call(afterUpper,"nextStop");
         for(int i=0;i<102&&state(afterUpper)==State.FLY;i++)call(afterUpper,"prepareRepairRoute");
         check(state(afterUpper)==State.CRUISE&&current(afterUpper).size()==1&&ledger(afterUpper).entries().isEmpty(),"ordinary range-printer placement was rejected by an invented centre-ray restriction");
-        var nativeRetry=run(Map.of(p,stone),true,State.ARM);set(nativeRetry,"continuous",false);call(nativeRetry,"nextStop");
-        for(int i=0;i<102&&state(nativeRetry)==State.FLY;i++)call(nativeRetry,"prepareRepairRoute");
-        check(state(nativeRetry)==State.CHOOSE&&current(nativeRetry).isEmpty()&&ledger(nativeRetry).failed(p),"native click lost its real visibility check");
+        for(boolean canDescend:new boolean[]{false,true}){
+            move(new Vec3(-8,242.8,-8));
+            var nativeRetry=run(Map.of(p,stone),true,State.ARM);set(nativeRetry,"continuous",false);
+            var descent=(GhastFlight)get(nativeRetry,"flight");descent.clear=canDescend;call(nativeRetry,"nextStop");
+            for(int i=0;i<102&&state(nativeRetry)==State.FLY;i++)call(nativeRetry,"prepareRepairRoute");
+            var highEye=new Vec3(p.getX()+.5,client.player.getEyeY(),p.getZ()+.5);
+            check(highEye.distanceTo(Vec3.atCenterOf(p))<client.player.blockInteractionRange()
+                &&!(boolean)call(nativeRetry,"canClickFrom",p,stone,highEye),"occluded native click bypassed visibility");
+            if(canDescend){
+                check(state(nativeRetry)==State.FLY&&(boolean)get(nativeRetry,"enteringLayer")&&current(nativeRetry).containsKey(p)
+                    &&!ledger(nativeRetry).failed(p)&&!descent.points.isEmpty()&&descent.points.getLast().y<mount.getY(),"native retry did not retain its target for safe descent");
+                move(descent.points.getLast());descent.arrived=true;call(nativeRetry,"fly",gear);
+                for(int i=0;i<102&&state(nativeRetry)==State.FLY;i++)call(nativeRetry,"prepareRepairRoute");
+                var eyeOffset=client.player.getEyePosition().subtract(mount.position());
+                check(state(nativeRetry)==State.FLY&&!(boolean)get(nativeRetry,"enteringLayer")&&p.equals(get(nativeRetry,"retryTarget"))
+                    &&current(nativeRetry).containsKey(p)&&ledger(nativeRetry).entries().isEmpty()
+                    &&(boolean)call(nativeRetry,"canClickFrom",p,stone,descent.points.getLast().add(eyeOffset)),"descent did not recheck the native placement face: state="+state(nativeRetry)+", remaining="+current(nativeRetry)+", deferred="+ledger(nativeRetry).entries()+", route="+descent.points+", workY="+get(nativeRetry,"workY"));
+                move(descent.points.getLast());call(nativeRetry,"fly",gear);
+                check(state(nativeRetry)==State.PRINT&&current(nativeRetry).containsKey(p)
+                    &&(boolean)call(nativeRetry,"canClickFrom",p,stone,client.player.getEyePosition()),"native retry printed before reaching a visible placement stand");
+            }else check(state(nativeRetry)==State.CHOOSE&&current(nativeRetry).isEmpty()&&ledger(nativeRetry).failed(p),"blocked descent allowed an occluded native click");
+        }
+        move(new Vec3(-8,242.8,-8));
+        System.out.println("Passed native retry visibility: safe descent retains and rechecks the target; blocked descent preserves failure");
 
         blocks.clear();stock(Items.STONE);var partial=run(Map.of(p,stone,p.east(),stone),false,State.FLY);set(partial,"finishingLayer",true);set(partial,"retryTarget",p);blocks.put(p,stone);
         call(partial,"nextStop");check(state(partial)==State.CONFIRM,"predicted individual target was resent before acknowledgement");echoes(partial).put(p,stone);call(partial,"confirm");
@@ -381,7 +403,7 @@ public final class GhastBuilderControlTest {
             var flight=(GhastFlight)get(transfer,"flight");flight.route(List.of(new Vec3(-78959,242.86686665049098,-37850.5)));
             call(transfer,"cruise",gear);
             check(flight.speedLimit==.34,"empty travel inherited a zero or stale printing radius: "+radius+", speed="+flight.speedLimit);
-            check(flight.stopAtGoal==(block==Blocks.CHEST),"fast transfer lost the native final parking requirement");
+            check(flight.stopAtGoal,"fast transfer lost the repair target's final parking requirement");
             check(state(transfer)==State.CRUISE&&ledger(transfer).entries().isEmpty(),"speed correction changed the original work or receipt state");
         }
         blocks.clear();blocks.put(p.below(),stone);stock(Items.CHEST);move(new Vec3(0,242.8,0));
