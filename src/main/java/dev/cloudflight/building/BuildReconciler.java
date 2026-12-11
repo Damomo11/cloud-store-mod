@@ -188,7 +188,7 @@ final class BuildReconciler {
         session.printer.pause();session.flight.release();session.plan.tick();session.status="恢复工程投影并重新核对现场 · "+session.plan.progress();if(!session.plan.done())return;
         if(session.plan.unknown()>0 || session.plan.unknownCost()>0)throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+session.plan.omissions());
         BuildProjects.recordMaterials(session.plan);
-        if(BuildProjects.data().firstStart(BuildProjects.selected().id()))BuildProjects.requireCapacity(session.plan);
+        if(BuildProjects.data().firstStart(BuildProjects.running().id()))BuildProjects.requireCapacity(session.plan);
         loadScannedTargets();
         session.totalTargets=session.plan.totalTargets();
         session.seedNativeRepairs();

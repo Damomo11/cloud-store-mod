@@ -32,11 +32,18 @@ public final class BuildCheckCacheTest {
         var freshScene=BuildCheckCache.preserve(saved,progressed);
         check(freshScene.getAsJsonObject("materials").get("minecraft:dirt").getAsLong()==5&&freshScene.get("remaining").getAsLong()==5,"failed warehouse refresh reverted newly observed building progress");
         check(freshScene.getAsJsonObject("warehouseQuote").isEmpty()&&!BuildCheckCache.stock(freshScene,scope,"owner-a"),"fresh demand reused the previous larger stock/craft quote");
-        failed=failed.deepCopy();failed.addProperty("materialsComplete",false);failed.addProperty("owner","owner-b");failed.remove("materials");check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another warehouse inherited cached stock");
-        failed.addProperty("owner","owner-a");failed.addProperty("sourceSha256","d".repeat(64));check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another projection inherited cached demand");
+        failed=json("{\"materialsComplete\":false,\"owner\":\"owner-b\",\"summary\":\"cloud timeout\"}");failed.addProperty("scope",scope);failed.addProperty("sourceSha256",p.sourceSha256());var switched=BuildCheckCache.preserve(saved,failed);
+        check(BuildCheckCache.geometry(p,switched,scope)&&!BuildCheckCache.stock(switched,scope,"owner-b")&&switched.getAsJsonObject("warehouseQuote").isEmpty(),"warehouse switch lost geometry or inherited another warehouse's stock");
+        var shared=saved.deepCopy();shared.addProperty("materialsComplete",false);shared.remove("owner");failed=failed.deepCopy();var retained=BuildCheckCache.preserve(shared,failed);
+        check(BuildCheckCache.geometry(p,retained,scope)&&!BuildCheckCache.fresh(retained),"a failed first stock query erased a complete shared geometry cache");
+        failed.remove("materials");failed.addProperty("owner","owner-a");failed.addProperty("sourceSha256","d".repeat(64));check(!BuildCheckCache.preserve(saved,failed).has("materials"),"another projection inherited cached demand");
         changed=saved.deepCopy();changed.addProperty("cancelled",true);check(BuildCheckCache.fatal(changed),"cancelled check could authorize start");
         changed.add("rows",json("{\"rows\":[{\"name\":\"检测中断\",\"state\":\"未通过\"}]}").get("rows"));changed.addProperty("cancelled",false);check(BuildCheckCache.fatal(changed),"failed scan could authorize start");
         changed=saved.deepCopy();changed.addProperty("materialsFresh",true);check(BuildCheckCache.preserve(saved,changed).equals(changed),"successful refresh was replaced with old results");
+        var cancelled=json("{\"materialsComplete\":false,\"cancelled\":true,\"summary\":\"取消查询\",\"rows\":[{\"state\":\"未通过\",\"name\":\"检测中断\",\"detail\":\"所选建筑已变化，请重新检测\"}]}");cancelled.addProperty("scope",scope);cancelled.addProperty("sourceSha256",p.sourceSha256());cancelled.addProperty("owner","owner-a");
+        var stillCached=BuildCheckCache.preserve(saved,cancelled);
+        check(BuildCheckCache.geometry(p,stillCached,scope)&&BuildCheckCache.fatal(stillCached),"UI cancellation erased good geometry or incorrectly authorized immediate construction");
+        stillCached.addProperty("sceneInvalid",true);check(BuildCheckCache.geometry(p,stillCached,scope),"captured palace selection interruption could not recover its completed cache");
         System.out.println("Passed scene reuse, progress/source/server isolation, coherent failed-refresh preservation and stale/cancel safety");
     }
 }

@@ -73,7 +73,7 @@ public final class HubCloudApi {
         return exchange(restockEndpoint, body, false);
     }
     JsonObject buildRecords(String route,JsonObject body)throws IOException,InterruptedException {
-        if(!route.matches("(?:events|checkpoints|summary(?:\\?(?:user=all|player=[A-Za-z0-9_]{3,16}))?|(?:project-export|export)\\?after=[0-9]+)"))throw new IllegalArgumentException("记录接口无效");
+        if(!route.matches("(?:events|checkpoints|summary(?:\\?(?:user=all|player=[A-Za-z0-9_]{3,16}))?|(?:project-export|export)\\?after=[0-9]+|shared-buildings(?:\\?server=[a-f0-9]{24}&after=[0-9]+)?)"))throw new IllegalArgumentException("记录接口无效");
         return exchange(URI.create("https://101.42.109.219/tsl-hub/records/"+route),body,false);
     }
     private JsonObject exchange(URI target, JsonObject body, boolean warehouse) throws IOException, InterruptedException {

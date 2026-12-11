@@ -105,6 +105,7 @@ public final class GhastBuilderControlTest {
         set(client.player,"attributes",new AttributeMap(Player.createAttributes().build()));client.player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         mount=(HappyGhast)memory.allocateInstance(HappyGhast.class);set(mount,"uuid",mountId);set(mount,"deltaMovement",Vec3.ZERO);set(client.player,"vehicle",mount);move(new Vec3(0,241.8,0));
         journal=new GhastBuildJournal(Files.createTempDirectory("builder-control-"));
+        field(BuildProjects.class,"data").set(null,new BuildProjectData(Files.createTempDirectory("builder-projects-").resolve("projects.json")));
         check(field(GhastBuilder.class,"instance").get(null)==null,"test installed a live controller");
     }
     @SuppressWarnings("unchecked")
@@ -141,6 +142,7 @@ public final class GhastBuilderControlTest {
         cornerSpeed();
         waypointPreview();
         materialProgress();
+        materialQueueHandoff();
         cachedRetryMaterials();
         // Every route exit must return through a legal state, regardless of how that route started.
         for(var from:List.of(State.FLY,State.CRUISE,State.PRINT,State.ARM))for(int round:new int[]{1,3}){
@@ -881,6 +883,9 @@ public final class GhastBuilderControlTest {
         var below=new BlockPos(0,239,0);var placed=new BlockPos(0,240,0);var needed=new BlockPos(1,240,0);var future=new BlockPos(2,241,0);
         var wanted=new LinkedHashMap<BlockPos,BlockState>();for(var pos:List.of(below,placed,needed,future))wanted.put(pos,stone);
         var run=run(wanted,false,State.CHOOSE);set(run,"layer",240);blocks.put(placed,stone);
+        var costs=new HashMap<BlockPos,Map<Item,Long>>();var observed=new HashMap<BlockPos,BlockState>();
+        for(var pos:wanted.keySet()){costs.put(pos,pos.equals(placed)?Map.of():Map.of(Items.STONE,1L));observed.put(pos,pos.equals(placed)?stone:Blocks.AIR.defaultBlockState());}
+        set(get(run,"plan"),"cachedCosts",costs);set(get(run,"plan"),"observedStates",observed);
         var data=new BuildProjectData(Files.createTempDirectory("material-progress").resolve("projects.json"));
         var project=data.create("partly-built","a".repeat(24)+"/"+UUID.randomUUID(),"minecraft:overworld","fixture",new com.google.gson.JsonObject(),"b".repeat(64),"");
         var oldData=field(BuildProjects.class,"data").get(null);var oldId=field(BuildProjects.class,"runningId").get(null);
@@ -891,7 +896,12 @@ public final class GhastBuilderControlTest {
             var demand=GhastBuilder.materialDemand(project.id());
             check(demand!=null&&demand.equals(Map.of("minecraft:stone",2L)),"material display charged already built blocks or lower gaps during upward construction");
             blocks.put(needed,stone);client.player.tickCount+=20;
+            check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",2L)),"client prediction changed the cached demand before a server echo");
+            GhastBuilder.blockEcho(needed,stone);
             check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",1L)),"material display did not follow real placement progress");
+            blocks.remove(needed);GhastBuilder.blockEcho(needed,Blocks.AIR.defaultBlockState());
+            check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",2L)),"server rollback did not restore cached material demand");
+            blocks.put(needed,stone);GhastBuilder.blockEcho(needed,stone);
             ledger(run).defer(below,stone.toString(),"等待上层支撑",false);client.player.tickCount+=20;
             check(GhastBuilder.materialDemand(project.id()).equals(Map.of("minecraft:stone",2L)),"lower pending work vanished from the material list");
             ledger(run).defer(below,stone.toString(),"已补试",true);client.player.tickCount+=20;
@@ -901,5 +911,25 @@ public final class GhastBuilderControlTest {
             field(GhastBuilder.class,"instance").set(null,oldRun);field(GhastBuilder.class,"running").set(null,oldRunning);
             field(BuildProjects.class,"data").set(null,oldData);field(BuildProjects.class,"runningId").set(null,oldId);blocks.clear();
         }
+    }
+    static void materialQueueHandoff()throws Exception{
+        var previous=field(BuildProjects.class,"materialWork").get(null);var work=(BuildMaterialWork)memory.allocateInstance(BuildMaterialWork.class);set(work,"reserved",true);
+        var previousData=field(BuildProjects.class,"data").get(null);var previousId=field(BuildProjects.class,"runningId").get(null);
+        var run=run(Map.of(new BlockPos(0,240,0),Blocks.STONE.defaultBlockState()),false,State.CHOOSE);var coordinator=get(run,"stock");
+        try{
+            field(BuildProjects.class,"materialWork").set(null,work);
+            check((boolean)call(coordinator,"waitForMaterialWork")&&get(run,"supply")==null,"construction submitted a new order while another project's material queue owned the robot");
+            check((int)get(get(run,"printer"),"pauses")>0&&get(run,"status").toString().contains("其他工程"),"material handoff did not stop printing or explain the wait");
+            var original=(GhastSupply)memory.allocateInstance(GhastSupply.class);set(original,"submitted",true);set(run,"supply",original);
+            check(!(boolean)call(coordinator,"waitForMaterialWork")&&get(run,"supply")==original,"material queue interrupted or replaced the original submitted withdrawal");
+            set(run,"supply",null);set(work,"reserved",false);check(!(boolean)call(coordinator,"waitForMaterialWork"),"released material queue continued to block construction");
+            var data=new BuildProjectData(Files.createTempDirectory("deleted-order").resolve("projects.json"));var p=data.create("deleted","a".repeat(24)+"/"+UUID.randomUUID(),"minecraft:overworld","fixture",new com.google.gson.JsonObject(),"b".repeat(64),"");
+            var link=new com.google.gson.JsonObject();link.addProperty("deleted",true);data.shared(p.id(),link);field(BuildProjects.class,"data").set(null,data);field(BuildProjects.class,"runningId").set(null,p.id());
+            set(original,"ready",true);set(original,"stage","check");set(run,"supply",original);
+            try{call(coordinator,"supplyAtAnchor");throw new AssertionError("remote deletion cleared a still-pending original order");}catch(IllegalStateException expected){check(get(run,"supply")==original,"pending order was replaced during remote deletion");}
+            var plan=get(run,"plan");set(original,"submitted",false);call(coordinator,"supplyAtAnchor");
+            check(get(run,"supply")==null&&get(run,"plan")==plan,"settled deleted building started another order or resumed planning");
+        }finally{field(BuildProjects.class,"materialWork").set(null,previous);field(BuildProjects.class,"data").set(null,previousData);field(BuildProjects.class,"runningId").set(null,previousId);}
+        System.out.println("MATERIAL_HANDOFF_OK external craft queue yields construction, preserves original withdrawals and releases robot ownership");
     }
 }

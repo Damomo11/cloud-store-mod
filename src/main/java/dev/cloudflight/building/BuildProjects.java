@@ -69,12 +69,13 @@ public final class BuildProjects {
         data().interrupted(runningId,stop);dirty=true;flush();
     }
     /** Immediate conditions are rechecked at start; projection/material scanning is available through the check button. */
-    public static List<String> blockers(){return blockers(false);}
-    static List<String> blockers(boolean restoringOnBoundBack){
+    public static List<String> blockers(){var p=selected();return blockersFor(p==null?"":p.id(),false);}
+    static List<String> blockers(boolean restoringOnBoundBack){var p=running()==null?selected():running();return blockersFor(p==null?"":p.id(),restoringOnBoundBack);}
+    public static List<String> blockersFor(String id,boolean restoringOnBoundBack){
         var result=new ArrayList<String>();var mc=Minecraft.getInstance();
         if(mc.player==null || mc.level==null)return List.of("请先进入建筑所在服务器");
         if(!warning().isEmpty())result.add(warning());
-        var p=selected();var gear=GhastEquipment.read(mc.player);
+        var p=data().get(id);var gear=GhastEquipment.read(mc.player);
         if(p==null)return List.of("请先从已放置的投影中创建建筑");
         if(materialBusy())result.add("正在核对或合成建材，请在原料查询页查看进度");
         for(var other:list())if(materialPending(other.id()))result.add("建筑“"+other.name()+"”有合成结果待核对，请先到原料查询页处理");
@@ -136,10 +137,11 @@ public final class BuildProjects {
         }return List.copyOf(rows);
     }
     public static void recordMaterials(GhastProjectionPlan plan){
-        var p=Objects.requireNonNull(selected());data().materials(p.id(),plan.buildItems().stream().map(i->net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).toString()).toList());dirty=true;
+        var p=Objects.requireNonNull(GhastBuilder.active()?running():selected());recordMaterials(p.id(),plan);
     }
+    public static void recordMaterials(String id,GhastProjectionPlan plan){data().materials(id,plan.buildItems().stream().map(i->net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(i).toString()).toList());dirty=true;}
     public static void requireCapacity(GhastProjectionPlan plan)throws Exception {
-        var p=Objects.requireNonNull(selected());recordMaterials(plan);
+        var p=Objects.requireNonNull(GhastBuilder.active()?running():selected());recordMaterials(p.id(),plan);
         int capacity=(data().firstStart(p.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems()));
         int required=GhastMaterialWindow.startSlots(plan.buildItems().size());
         if(capacity<required)throw new IllegalStateException((data().firstStart(p.id())?"首次开工至少预留 "+required+" 个空格":"恢复施工至少预留 "+required+" 格空位或散装工程建材空间")+"，当前 "+capacity+" 格");
@@ -162,8 +164,6 @@ public final class BuildProjects {
     public static void select(String id)throws IOException {
         var p=data().get(id);
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
-        if(GhastBuilder.active() && !id.equals(runningId))throw new IllegalStateException("请先按 Esc 暂停当前建筑");
-        if(materialBusy()&&!id.equals(materialWork.projectId()))throw new IllegalStateException("请先等待或停止当前建筑的合成队列");
         data().select(id);
     }
     public static List<SchematicPlacement> placements(){return List.copyOf(DataManager.getSchematicPlacementManager().getAllSchematicsPlacements());}
@@ -314,7 +314,7 @@ public final class BuildProjects {
     public static void confirmPartialSupply(String id,String requestId)throws Exception {
         var saved=pendingSupply(id);
         if(saved==null||!requestId.equals(HubCloudApi.text(saved,"requestId",""))||!GhastSupply.canConfirmLegacyPartial(saved))throw new IllegalStateException("原取货单已变化，请重新打开原单明细");
-        resume(id);GhastBuilder.confirmLegacyPartial(requestId);
+        resumeThen(id,()->GhastBuilder.confirmLegacyPartial(requestId));
     }
     private static boolean pending(BuildProjectData.Project p)throws Exception {
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
@@ -331,6 +331,7 @@ public final class BuildProjects {
     }
     public static void delete(String id)throws Exception {
         requireDeletable(id);var p=Objects.requireNonNull(data().get(id));
+        var sync=FlightClient.instance().projectSync();if(sync!=null)sync.delete(p);
         data().delete(id);log(p,"project_deleted","工程已从列表移除；建筑、投影和历史日志保留",Map.of());
         if(checkJob!=null && checkJob.projectId().equals(id))checkJob=null;
     }
@@ -342,6 +343,22 @@ public final class BuildProjects {
         BuildAutoResume.disarm(id);data().shelve(id);log(data().get(id),"project_shelved","玩家主动搁置建筑，进度与原订单保留",Map.of("previousPhase",p.phase(),"buildingState",data().get(id).buildingState().label()));releaseInactiveProjection(data().get(id));
     }
     public static void resume(String id)throws Exception {
+        resumeThen(id,()->{});
+    }
+    private static void resumeThen(String id,Runnable afterStart)throws Exception {
+        if(GhastBuilder.active())throw new IllegalStateException("已有建筑正在施工，请先按 Esc 暂停");
+        var sync=FlightClient.instance().projectSync();
+        if(sync!=null&&sync.start(id,()->{try{resumeLocal(id);afterStart.run();}catch(Exception e){GhastBuilder.report("建筑未能启动 · "+FlightClient.message(e));}}))return;
+        resumeLocal(id);afterStart.run();
+    }
+    public static boolean cancelStarting(){
+        var sync=FlightClient.instance().projectSync();if(sync==null)return false;
+        String id=sync.cancelStart();if(id.isEmpty())return false;
+        var p=data().get(id);if(p!=null)log(p,"build_start_cancelled","玩家取消云端开工确认，保留工程与原单",Map.of());
+        try{BuildAutoResume.disarm(id);}catch(Exception e){GhastBuilder.report("续建取消记录保存失败 · "+FlightClient.message(e));}
+        GhastBuilder.report("开工已取消，工程与原单保留");return true;
+    }
+    private static void resumeLocal(String id)throws Exception {
         try{
             var p=data().get(id);if(p!=null&&Minecraft.getInstance().player!=null&&Minecraft.getInstance().level!=null&&p.scope().equals(scope()))log(p,"build_start_requested","玩家请求开始或恢复施工",Map.of("phase",p.phase(),"unresolvedOrder",p.unresolvedOrder()));
             resumeChecked(id);
@@ -455,9 +472,18 @@ public final class BuildProjects {
     }
     public static boolean reusableCheck(String id){return BuildCheckCache.geometry(data().get(id),data().check(id),scope());}
     public static void prepareCheck()throws Exception {
-        if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先暂停当前施工或结束合成队列");var p=Objects.requireNonNull(selected(),"请先选择建筑");
+        if(materialBusy())throw new IllegalStateException("请先等待当前合成核对结束");var p=Objects.requireNonNull(selected(),"请先选择建筑");
         if(checkJob!=null&&!checkJob.done())return;
-        checkJob=new BuildStartCheck(p);log(p,"check_started","重新核算投影与现场进度，再查询云仓材料",Map.of("reusedScene",false,"withdrawalsSubmitted",0,"craftsSubmitted",0));
+        boolean reuse=reusableCheck(p.id());
+        if(GhastBuilder.active()&&!reuse)throw new IllegalStateException("此建筑尚无完整现场缓存，请暂停后首次扫描；已有缓存可直接查询");
+        checkJob=new BuildStartCheck(p,reuse);log(p,"check_started",reuse?"复用现场缓存，仅刷新云仓库存":"首次核算投影与现场，再查询云仓材料",Map.of("reusedScene",reuse,"withdrawalsSubmitted",0,"craftsSubmitted",0));
+    }
+    public static void ensureMaterials(String id)throws Exception {
+        if(reusableCheck(id))return;
+        if(checkJob!=null&&!checkJob.done())return;
+        if(materialBusy()||GhastBuilder.active())return;
+        var p=Objects.requireNonNull(data().get(id),"建筑工程不存在");
+        checkJob=new BuildStartCheck(p);log(p,"check_started","首次建立工程现场缓存",Map.of("reusedScene",false));
     }
     public static BuildStartCheck checking(){return checkJob;}
     public static void cancelCheck(){if(checkJob!=null&&!checkJob.done())checkJob.cancel();}
@@ -477,6 +503,16 @@ public final class BuildProjects {
         try{reconcileMaterial(project,result);}catch(Exception e){GhastBuilder.report("合成原单核对失败 · "+FlightClient.message(e));}
     }
     public static boolean materialBusy(){return materialWork!=null&&!materialWork.done();}
+    public static String syncStatus(){var sync=FlightClient.instance().projectSync();return sync==null?"":sync.status();}
+    public static boolean syncStarting(String id){var sync=FlightClient.instance().projectSync();return sync!=null&&sync.starting(id);}
+    public static void synchronize(){var sync=FlightClient.instance().projectSync();if(sync!=null)sync.refresh();}
+    public static long totalActiveMillis(String id){return Math.max(metric(data().metrics(id),"activeMillis"),metric(data().shared(id),"activeMillis"));}
+    public static boolean materialOwnsRobot(){return materialBusy()&&materialWork.ownsRobot();}
+    public static boolean materialInventoryReserved(String id){
+        var active=running();if(active!=null&&!active.id().equals(id)&&GhastBuilder.active())return true;
+        return list().stream().anyMatch(p->!p.id().equals(id)&&p.unresolvedOrder());
+    }
+    public static Map<String,Long> materialInventory(String id){return materialInventoryReserved(id)?Map.of():liveInventory();}
     public static boolean materialPending(String id){var action=data().action(id);return action.has("pending")&&action.get("pending").getAsBoolean();}
     private static void observeMaterialReceipts(){
         var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return;var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn())return;
@@ -507,7 +543,7 @@ public final class BuildProjects {
         if(materialBusy()&&materialWork.projectId().equals(id))return materialWork.status();
         if(Set.of("recovery_required","failed","completion_unverified").contains(outcome)&&action.has("message"))return (outcome.equals("completion_unverified")?"原任务已返回完成回执，需查询核对 · ":"机器人合成异常 · ")+action.get("message").getAsString()+(outcome.equals("recovery_required")?"；先处理机器人恢复，再核对原单":"");
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
-        return materialPending(id)?"上次合成结果待核对，请先查询；不会自动重发":"查询只预览库存；合成与 QQ 提醒均由按钮发起";
+        return materialPending(id)?"上次合成结果待核对，请先查询；不会自动重发":reusableCheck(id)?"使用现场缓存 · 施工确认自动更新需求；刷新库存不会重扫建筑":"首次扫描后保存现场需求，后续可主动重扫";
     }
     public static List<BuildMaterialPlan.Material> materialRows(String id){
         var check=data().check(id);if(!check.has("materials")||!HubCloudApi.flag(check,"scanComplete")&&!HubCloudApi.flag(check,"materialsComplete"))return List.of();
@@ -515,19 +551,22 @@ public final class BuildProjects {
         var quote=cloud.owner().equals(HubCloudApi.text(check,"owner",""))?check.getAsJsonObject("warehouseQuote"):new JsonObject();
         var demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));var live=GhastBuilder.materialDemand(id);
         if(live!=null&&!live.equals(demand)){demand=live;quote=new JsonObject();}
-        return BuildMaterialPlan.parse(demand,liveInventory(),quote);
+        return BuildMaterialPlan.parse(demand,materialInventory(id),quote);
     }
     private static Object inventoryWorld;private static long inventoryTick=Long.MIN_VALUE;private static Map<String,Long> inventoryCounts=Map.of();
     public static Map<String,Long> liveInventory(){var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return Map.of();long tick=mc.player.tickCount;if(mc.level!=inventoryWorld||tick!=inventoryTick){inventoryWorld=mc.level;inventoryTick=tick;inventoryCounts=Map.copyOf(GhastSupply.ids(GhastInventory.counts(false)));}return inventoryCounts;}
     public static void materialQuote(BuildProjectData.Project p,JsonObject result){data().check(p.id(),result);dirty=true;flush();log(p,"materials_queried","已更新云仓材料缺口",Map.of("result",result));}
     public static void craftMaterials(String id,String onlyItem)throws Exception {
-        if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先结束当前施工或合成任务");
+        if(materialBusy())throw new IllegalStateException("已有合成队列正在运行，可继续浏览其他工程");
         if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("材料正在查询，请等待结果");
-        var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");
-        for(var other:list())if(pending(other)||materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有原订单待核对");
+        var p=Objects.requireNonNull(data().get(id));if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
+        if(p.unresolvedOrder())throw new IllegalStateException("本建筑有取货原单待核对，请先处理原单；其他建筑仍可准备材料");
+        for(var other:list())if(materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有合成结果待核对");
         var check=data().check(id);var cloud=FlightClient.instance().warehouse();
-        if(!check.has("materialsComplete")||!check.get("materialsComplete").getAsBoolean()||!BuildCheckCache.fresh(check)||!reusableCheck(id)||check.get("cancelled").getAsBoolean()||metric(check,"unknown")!=0||metric(check,"unknownCost")!=0)throw new IllegalStateException("请先完整查询工程原料，未加载区域与未知耗材不能跳过");
-        if(!p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))||!p.scope().equals(HubCloudApi.text(check,"scope",""))||!cloud.loggedIn()||!cloud.owner().equals(HubCloudApi.text(check,"owner",""))||!cloud.owner().equals(cloud.defaultOwner()))throw new IllegalStateException("投影、连接或默认仓库变化，请重新查询");
+        if(!reusableCheck(id)||metric(check,"unknown")!=0||metric(check,"unknownCost")!=0)throw new IllegalStateException("请先建立完整现场缓存；未加载区域与未知耗材不能跳过");
+        if(!cloud.loggedIn()||!cloud.owner().equals(cloud.defaultOwner()))throw new IllegalStateException("请登录并选择当前默认仓库");
+        check.addProperty("owner",cloud.owner());
+        check.addProperty("warehouseOnly",materialInventoryReserved(id));
         if(!cloud.craftPending().isEmpty())throw new IllegalStateException("已有合成回执等待核对");
         if(materialRows(id).stream().noneMatch(r->r.missing()>0&&(onlyItem.isEmpty()||onlyItem.equals(r.itemId()))))throw new IllegalStateException("当前没有缺料，无需合成");
         materialWork=new BuildMaterialWork(p,check,onlyItem);log(p,"material_queue_started","玩家发起建材合成队列",Map.of("onlyItem",onlyItem));
@@ -536,7 +575,7 @@ public final class BuildProjects {
     public static void acknowledgeMaterial(String id)throws Exception {
         var p=Objects.requireNonNull(selected());if(!p.id().equals(id))throw new IllegalStateException("所选建筑已变化");
         if(!materialPending(id))return;
-        if(GhastBuilder.active()||materialBusy())throw new IllegalStateException("请先结束当前施工或合成核对");
+        if(materialBusy())throw new IllegalStateException("请先结束当前合成核对");
         if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("材料正在查询，请等待结果");
         materialWork=BuildMaterialWork.verifyPending(p,data().check(id),true);
         log(p,"material_reconcile_requested","玩家发起原合成任务与库存核对",Map.of("requestId",HubCloudApi.text(data().action(id),"requestId","")));
@@ -597,7 +636,9 @@ public final class BuildProjects {
     public static List<String> details(String id){
         var p=Objects.requireNonNull(data().get(id));var lines=new ArrayList<String>();var metrics=data().metrics(id);
         lines.add("建筑类型 · "+p.type().label);
-        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.stateLabel());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(metric(metrics,"activeMillis")));
+        lines.add("建筑 · "+p.name());lines.add("状态 · "+p.stateLabel());lines.add("施工详情 · "+p.status());lines.add("累计施工时间 · "+BuildProjectHistory.duration(totalActiveMillis(p.id())));
+        var cached=data().check(p.id());if(cached.has("scanAt"))lines.add("现场缓存建立 · "+HubCloudApi.text(cached,"scanAt",""));if(cached.has("progressAt"))lines.add("缓存进度更新 · "+HubCloudApi.text(cached,"progressAt",""));
+        var shared=data().shared(p.id());if(!shared.isEmpty()){lines.add("QQ 建筑同步 · "+syncStatus());lines.add("最近同步账号 · "+HubCloudApi.text(shared,"writerName","")+" · "+HubCloudApi.text(shared,"updatedAt",""));}
         lines.add("累计暂停时间 · "+BuildProjectHistory.duration(metric(metrics,"pausedMillis")));lines.add("状态转换 · "+metric(metrics,"stateTransitions")+" 次 · 补货停靠 "+metric(metrics,"supplyCycles")+" 次");lines.add("未观测间隔 · "+BuildProjectHistory.duration(metric(metrics,"unobservedMillis"))+"（不计施工时间）");lines.add("位置 · "+p.dimension()+" "+p.placement().get("origin"));
         lines.add("当前层 · Y"+p.layer()+" · 最近核对待建 "+p.remaining()+" 格");lines.add("最近运行确认 · "+p.confirmed()+" 格 · 历史运行 "+p.journals().size()+" 次");
         lines.add("历史唯一确认 · "+metric(metrics,"uniqueConfirmed")+" 格 · 含修正确认 "+metric(metrics,"confirmationEvents")+" 次");
@@ -621,6 +662,13 @@ public final class BuildProjects {
             ?total.longValue()-remaining:state.get("confirmed") instanceof Number n?n.longValue():p.confirmed();
         data().update(p.id(),phase,String.valueOf(state.get("status")),confirmed,remaining,
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
+        var cached=data().check(p.id());var demand=GhastBuilder.materialDemand(p.id());
+        if(demand!=null&&cached.has("materials")&&HubCloudApi.number(cached,"unknown",1)==0&&HubCloudApi.number(cached,"unknownCost",1)==0){
+            var materials=new Gson().toJsonTree(demand);
+            if(!materials.equals(cached.get("materials"))){cached.add("materials",materials);cached.add("warehouseQuote",new JsonObject());cached.addProperty("materialsFresh",false);}
+            cached.addProperty("remaining",remaining);cached.addProperty("sceneKey",BuildCheckCache.sceneKey(data().get(p.id())));cached.addProperty("progressAt",Instant.now().toString());
+            data().check(p.id(),cached);
+        }
         FlightClient.instance().records().track(data().get(p.id()),false);
         dirty=true;if(urgent)flush();
         var updated=data().get(p.id());if(p.buildingState()!=updated.buildingState()&&Set.of(BuildProjectData.BuildingState.SHELVED,BuildProjectData.BuildingState.COMPLETE).contains(updated.buildingState()))releaseInactiveProjection(updated);

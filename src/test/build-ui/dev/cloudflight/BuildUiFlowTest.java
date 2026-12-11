@@ -50,10 +50,10 @@ public final class BuildUiFlowTest {
   var shortageStart=button(shell,"开始自动建造");check(shortageStart.active&&shortageStart.tip.contains("不足"),"known shortage blocked an otherwise ready start or lost its warning");
   button(shell,"查看缺料").action.run();check(shell.state().buildingTab==2&&shell.state().buildingOnlyMissing&&BuildProjects.refreshes==requests,"known shortage was queried again instead of shown");
   shell.state().buildingOnlyMissing=false;shell.buttons.clear();view.init(shell,0,0,560,340);
-  check(BuildProjects.refreshes==requests+1,"material tab reused old quantities instead of checking current world progress");
+  check(BuildProjects.refreshes==requests,"opening cached materials unexpectedly started another world scan");
   var tile=button(shell,"泥土");check(tile.style==HubButton.Variant.DANGER&&tile.tileItem.equals("minecraft:dirt")&&tile.tileCount==11&&tile.tilePrefix.equals("-"),"missing material tile did not show missing count/red background");
-  BuildProjects.job.done=true;shell.buttons.clear();view.init(shell,0,0,560,340);
-  button(shell,"刷新材料").action.run();check(BuildProjects.refreshes==requests+2&&BuildProjects.checks==1,"material refresh did not prepare a fresh material check");
+  if(BuildProjects.job!=null)BuildProjects.job.done=true;shell.buttons.clear();view.init(shell,0,0,560,340);
+  button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==requests+1&&BuildProjects.checks==1,"explicit stock refresh did not query independently of a full scan");
   BuildProjects.job=null;
   BuildProjects.materials=java.util.List.of(
    new BuildMaterialPlan.Material("minecraft:diamond","钻石",5,1,4,0,"sufficient","","",java.util.Map.of()),
@@ -83,6 +83,13 @@ public final class BuildUiFlowTest {
   starts=BuildProjects.starts;
   button(shell,"原单明细").action.run();check(shell.modal instanceof BuildDeliveryModal && BuildProjects.starts==starts,"opening original details restarted the order");
   check(BuildMaterialsModal.craftBlocker(project.id(),"").contains("原取货单"),"read-only material preview allowed crafting before original withdrawal reconciliation");
+  try{
+   var other=BuildProjects.store.create("另一个建筑",project.scope(),"minecraft:overworld","another",new JsonObject(),"c".repeat(64),"");
+   BuildProjects.store.check(other.id(),JsonParser.parseString("{\"materials\":{\"minecraft:stone\":8},\"unknown\":0,\"unknownCost\":0}").getAsJsonObject());BuildProjects.reusable=true;
+   var prior=BuildProjects.materials;BuildProjects.materials=java.util.List.of(new BuildMaterialPlan.Material("minecraft:stone","石头",8,0,0,8,"planned","","owner-a",java.util.Map.of()));
+   GhastBuilder.running=true;check(BuildMaterialsModal.craftBlocker(other.id(),"").isEmpty(),"another building's material preparation was globally blocked by construction or an unrelated original withdrawal");
+   GhastBuilder.running=false;BuildProjects.materials=prior;
+  }catch(Exception e){throw new AssertionError(e);}finally{GhastBuilder.running=false;}
   var modal=(BuildDeliveryModal)shell.modal;shell.buttons.clear();
   modal.init(shell,0,0,520,300);layout(shell,520,300);
   modal.render(new net.minecraft.client.gui.GuiGraphicsExtractor(),0,0,0,0,0,520,300);

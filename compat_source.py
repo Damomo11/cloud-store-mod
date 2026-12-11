@@ -75,7 +75,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     button_render = 'renderContents' if symbols.method('net.minecraft.client.gui.components.AbstractButton','renderContents') else 'renderWidget'
     for path in (source_root/'src/main/java').rglob('*.java'):
         rel = path.relative_to(source_root/'src/main/java')
-        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java','HubConstruction.java','BuildSettings.java') or rel.name.startswith(('Legacy','NativePrinter')):
+        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java','HubConstruction.java','HubProjectSync.java','BuildSettings.java') or rel.name.startswith(('Legacy','NativePrinter')):
             continue
         s = path.read_text()
         s = s.replace('GuiGraphicsExtractor','GuiGraphics').replace('extractWidgetRenderState','renderWidget').replace('extractRenderState','render').replace('extractBackground','renderBackground').replace('extractContents',button_render).replace('extractImage','renderImage')
@@ -179,6 +179,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     (building/'BuildInput.java').write_text('package dev.cloudflight.building;public class BuildInput {public static void install(){}public static boolean canShare(net.minecraft.client.KeyMapping mapping,net.minecraft.client.KeyMapping other){return false;}}')
     (java/'dev/cloudflight/HubBuildRecords.java').write_text('package dev.cloudflight;public final class HubBuildRecords {public HubBuildRecords(FlightClient app,java.nio.file.Path root){}void tick(){}}')
     (java/'dev/cloudflight/HubConstruction.java').write_text('package dev.cloudflight;public final class HubConstruction {public HubConstruction(FlightClient app){}void tick(){}}')
+    (java/'dev/cloudflight/HubProjectSync.java').write_text('package dev.cloudflight;public final class HubProjectSync {public HubProjectSync(FlightClient app,java.nio.file.Path root){}void tick(){}}')
     settings=java/'dev/cloudflight/ui/settings/BuildSettings.java'
     settings.parent.mkdir(parents=True,exist_ok=True)
     settings.write_text('package dev.cloudflight.ui.settings;import dev.cloudflight.*;import dev.cloudflight.ui.shell.*;import dev.cloudflight.ui.theme.HubTheme;import net.minecraft.client.gui.GuiGraphics;final class BuildSettings {private HubShellScreen shell;BuildSettings(FlightClient app){}void init(SettingsView settings,HubShellScreen host,int x,int y,int w,int h){shell=host;}void tick(){}void render(GuiGraphics g,int x,int y,int w,int h){HubTheme.text(g,shell.fontRenderer(),"当前客户端的自动建造暂不可用，请使用已适配的26.x与打印器",x+12,y+16,w-24,HubTheme.WARN);}}')

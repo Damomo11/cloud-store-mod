@@ -39,8 +39,8 @@ public final class BuildStartCheck {
         try{
             var mc=Minecraft.getInstance();
             if(mc.player==null || mc.level==null || !scope.equals(BuildProjects.scope()))throw new IllegalStateException("服务器或角色已变化，请重新检测");
-            if(BuildProjects.selected()==null || !BuildProjects.selected().id().equals(project.id()))throw new IllegalStateException("所选建筑已变化，请重新检测");
-            if(GhastBuilder.active())throw new IllegalStateException("已经开始施工，本次检测已结束");
+            if(BuildProjects.data().get(project.id())==null)throw new IllegalStateException("建筑已删除，检测结束");
+            if(GhastBuilder.active()&&!reuse)throw new IllegalStateException("首次现场扫描需暂停施工；缓存查询可独立进行");
             if(cloudStarted!=0 && System.currentTimeMillis()-cloudStarted>60000)throw new IllegalStateException("检测超过一分钟，尚未得到完整结果，请查看云仓状态后重试");
             if(!initialized){
                 initialized=true;rows.addAll(BuildProjects.localChecks(project.id()));
@@ -54,7 +54,7 @@ public final class BuildStartCheck {
             }
             if(!sceneReady){
                 if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
-                BuildProjects.recordMaterials(plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+(plan.map!=null?" · 按接下来 128 列核对备料":" · "+plan.omissions()));
+                BuildProjects.recordMaterials(project.id(),plan);row(plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.progress()+(plan.map!=null?" · 按接下来 128 列核对备料":" · "+plan.omissions()));
                 supportWarning(plan.unsupportedSource());
                 demand=plan.previewDemand();sceneReady=true;
                 rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems())),required=GhastMaterialWindow.startSlots(plan.buildItems().size());row(project.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格");
@@ -69,8 +69,9 @@ public final class BuildStartCheck {
             }
             if(project.unresolvedOrder())rows.add(new Row("提示","原取货单","继续时先在原乐魂背顶核对原单，本次仅预览材料，不新取货"));
             inventory=GhastInventory.counts(false);
+            if(BuildProjects.materialInventoryReserved(project.id()))inventory=Map.of();
             var cloud=FlightClient.instance().warehouse();if(!cloud.loggedIn() || !owner.equals(cloud.owner())){row(false,"云仓材料","云仓未登录或所选仓库变化，请重新选择默认仓库后检测");finish();return;}
-            JsonObject body=GhastStock.request(demand,cloud,false);
+            JsonObject body=BuildMaterialWork.request(GhastSupply.ids(demand),GhastSupply.ids(inventory),cloud);
             if(body.getAsJsonArray("items").isEmpty()){materialsComplete=true;row(true,"云仓材料","现有随身材料已覆盖剩余需求，或建筑已完成");finish();return;}
             status="正在只读查询云仓材料缺口";
             cloud.buildingRequest("/api/inventory/query",body,result->{
@@ -80,7 +81,7 @@ public final class BuildStartCheck {
                     quote=result.deepCopy();
                     if(!GhastQuote.current(HubCloudApi.array(result,"requests"),GhastSupply.ids(demand),GhastSupply.ids(inventory)))throw new IllegalStateException("云仓材料预览与当前需求不一致，请重新检测");
                     needsCraft=nonempty(result.get("shortages"))||nonempty(result.get("shortage"));
-                    var materials=BuildMaterialPlan.parse(GhastSupply.ids(demand),GhastSupply.ids(GhastInventory.counts(false)),quote);
+                    var materials=BuildMaterialPlan.parse(GhastSupply.ids(demand),BuildProjects.materialInventory(project.id()),quote);
                     needsCraft=materials.stream().anyMatch(r->r.missing()>0&&r.craftable(owner));
                     missingMaterials=materials.stream().anyMatch(r->r.missing()>0);
                     materialsComplete=true;
@@ -95,7 +96,7 @@ public final class BuildStartCheck {
     private void fail(Exception e){row(false,"检测中断",FlightClient.message(e));finish();}
     private void finish(){
         if(projection!=null){try{projection.close();}catch(Exception e){row(false,"投影状态恢复",FlightClient.message(e));}finally{projection=null;}}
-        for(String blocker:BuildProjects.blockers())if(rows.stream().noneMatch(r->r.detail().equals(blocker)))rows.add(new Row("未通过","结束前复核",blocker));
+        for(String blocker:BuildProjects.blockersFor(project.id(),false))if(rows.stream().noneMatch(r->r.detail().equals(blocker)))rows.add(new Row("未通过","结束前复核",blocker));
         done=true;boolean failed=rows.stream().anyMatch(r->r.state().equals("未通过"));status=cancelled?"检测已取消，结果未完成":failed?"检测未通过，请处理未通过项目":project.unresolvedOrder()?"基础条件已核对，原取货单需先对账":missingMaterials?"开工条件通过，有缺料警告；实际用料不足时暂停":"开工条件检测通过";
         var result=new JsonObject();result.addProperty("at",Instant.now().toString());result.addProperty("materialsQueriedAt",Instant.now().toString());result.addProperty("materialsComplete",materialsComplete&&!cancelled);result.addProperty("materialsFresh",materialsComplete&&!cancelled);result.addProperty("sceneKey",BuildCheckCache.sceneKey(project));result.addProperty("scanAt",reuse?HubCloudApi.text(cached,"scanAt",HubCloudApi.text(cached,"at","")):Instant.now().toString());result.addProperty("scanComplete",sceneReady);result.addProperty("summary",status);result.addProperty("canPrepare",!failed&&!cancelled);result.addProperty("cancelled",cancelled);result.addProperty("materialsNeedCraft",needsCraft);result.addProperty("withdrawalsSubmitted",0);result.addProperty("craftsSubmitted",0);result.add("rows",new Gson().toJsonTree(rows));result.add("warehouseQuote",quote);result.add("serverTask",serverTask);result.addProperty("sourceSha256",project.sourceSha256());result.addProperty("owner",owner);result.addProperty("scope",scope);result.add("inventoryBaseline",new Gson().toJsonTree(GhastSupply.ids(inventory)));
         if(sceneReady){

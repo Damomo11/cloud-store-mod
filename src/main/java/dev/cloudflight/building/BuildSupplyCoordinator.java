@@ -270,6 +270,11 @@ final class BuildSupplyCoordinator {
         supply.tick();session.status=(session.reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();
         if(!supply.ready())return;
         if(supply.pending())throw new IllegalStateException("原单仍未结清，禁止离开补货或重新取货");
+        var project=BuildProjects.running();
+        if(project!=null&&dev.cloudflight.HubCloudApi.flag(BuildProjects.data().shared(project.id()),"deleted")){
+            supply=null;session.refillTarget=null;session.recordLocal("deleted_project_order_reconciled",Map.of("projectId",project.id()));
+            GhastBuilder.pause("共享建筑已删除，原取货单已核对完成；历史记录保留");return;
+        }
 
         var requestedTarget=session.refillTarget;int withdrawals=supply.submissions();supply=null;session.refillTarget=null;
         if(withdrawals>0)session.layerSupplyCycles++;
@@ -455,12 +460,18 @@ final class BuildSupplyCoordinator {
         else { session.stable=0;session.localTimeout(160,"下鞍后未能站在乐魂背顶",false); }
     }
     void checkMaterials() throws Exception {
+        if(waitForMaterialWork())return;
         if(supply==null)supply=GhastSupply.direct(allDemand(),true);
         supply.tick();session.status="核料与合成 · "+supply.status();
         if(supply.ready()){supply=null;session.transition("choose","全部用料已核实，规划当前层");}
     }
     void service(GhastEquipment equipment) throws Exception {
+        if(waitForMaterialWork())return;
         if(!equipment.onBack() || !session.mountId.equals(equipment.mount()))throw new IllegalStateException("补货必须站在本任务乐魂背顶");
         supply();
+    }
+    private boolean waitForMaterialWork(){
+        if(!BuildProjects.materialOwnsRobot()||supply!=null&&supply.pending())return false;
+        session.printer.pause();session.flight.coast();session.status="等待其他工程的材料合成核对，当前施工进度保留";return true;
     }
 }

@@ -63,6 +63,8 @@ final class GhastBuildJournal {
 }
 
 final class BuildProjects {
+    // External material preparation is exercised by the material-work and real coordinator fixtures.
+    public static boolean materialOwnsRobot(){return false;}
     public static BuildProjectData.Project selected(){return null;}
     public static BuildProjectData.Project running(){return null;}
     public static String warning(){return "";}

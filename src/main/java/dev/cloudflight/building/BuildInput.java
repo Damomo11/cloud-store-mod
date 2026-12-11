@@ -104,7 +104,7 @@ public final class BuildInput {
         observedPress=key;toggleObserver();return true;
     }
     public static boolean key(int action,KeyEvent event){
-        if(action==InputConstants.PRESS&&event.key()==InputConstants.KEY_ESCAPE&&BuildAutoResume.cancelWaiting())return true;
+        if(action==InputConstants.PRESS&&event.key()==InputConstants.KEY_ESCAPE&&(BuildProjects.cancelStarting()||BuildAutoResume.cancelWaiting()))return true;
         if(event.key()==InputConstants.KEY_B && locked()){
             if(action==InputConstants.PRESS)GhastBuilder.togglePauseAfterBatch();
             return true;

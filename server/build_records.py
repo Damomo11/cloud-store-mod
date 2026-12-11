@@ -24,12 +24,118 @@ from zoneinfo import ZoneInfo
 SCHEMA = 1
 ZONE = ZoneInfo("Asia/Shanghai")
 AUTH_URL = "http://tslmc.cc.cd:25555/api/me"
+BINDING_URL = "http://127.0.0.1:6332/construction/preferences"
 TEXT_FIELDS = {"phase": 80, "step": 120, "item": 160, "clientVersion": 64, "minecraft": 32,
                "code": 80, "protocol": 80, "outcome": 80}
 NUMBER_FIELDS = {"count", "placed", "amount", "itemTypes", "elapsedMs", "receiptToPickupMs", "retry",
                  "layer", "remaining", "activeMillis", "unobservedMillis", "requestedItems", "expectedTypes"}
 NUMBER_FIELDS |= {"requestedAt", "firstItemAt", "allItemsAt", "botReceiptAt", "received"}
 ID = re.compile(r"[a-f0-9-]{36}\Z")
+
+
+class SyncConflict(ValueError):
+    pass
+
+
+def shared_owner(user):
+    qq = user.get("qq", "")
+    if not isinstance(qq, str) or not re.fullmatch(r"[1-9][0-9]{4,11}", qq):
+        raise PermissionError("请先在设置中完成 QQ 绑定，建筑仍保留在本地")
+    return hashlib.sha256(("tsl-shared-buildings-v1/" + qq).encode()).hexdigest()
+
+
+def shared_payload(body):
+    if not isinstance(body, dict):
+        raise ValueError("建筑同步内容必须是对象")
+    if type(body.get("schema")) is not int or body["schema"] != 1 or type(body.get("revision")) is not int or not 0 <= body["revision"] <= 9_007_199_254_740_991:
+        raise ValueError("建筑同步版本或修订号无效")
+    if type(body.get("active")) is not bool or "deleted" in body and type(body["deleted"]) is not bool:
+        raise ValueError("建筑施工或删除状态无效")
+    value = body.get("project", {})
+    if not isinstance(value, dict):
+        raise ValueError("建筑元数据必须是对象")
+    result = {key: label(value.get(key), limit) for key, limit in
+              (("id", 36), ("name", 48), ("serverScope", 24), ("dimension", 160), ("sourceHash", 64),
+               ("transform", 65_536), ("fileName", 180), ("phase", 20))}
+    if not ID.fullmatch(result["id"]) or str(uuid.UUID(result["id"])) != result["id"]:
+        raise ValueError("建筑编号无效")
+    if not re.fullmatch(r"[a-f0-9]{24}", result["serverScope"]) or not re.fullmatch(r"[a-f0-9]{64}", result["sourceHash"]):
+        raise ValueError("建筑来源标识无效")
+    if not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", result["dimension"]) or not result["transform"].startswith("|"):
+        raise ValueError("建筑维度或变换无效")
+    filename = result["fileName"]
+    if "/" in filename or "\\" in filename or filename in (".", "..") or not filename.lower().endswith(".litematic"):
+        raise ValueError("仅同步投影文件名，不接受文件路径或文件内容")
+    if result["phase"] not in ("ready", "paused", "complete", "shelved", "building"):
+        raise ValueError("建筑状态无效")
+    result["createdAt"] = instant(value.get("createdAt")).isoformat()
+
+    def placement(raw, relative=False):
+        if not isinstance(raw, dict):
+            raise ValueError("投影变换无效")
+        key = "pos" if relative else "origin"
+        position = raw.get(key)
+        if not isinstance(position, list) or len(position) != 3 or any(type(n) is not int for n in position):
+            raise ValueError("投影坐标无效")
+        if abs(position[0]) > 30_000_000 or abs(position[2]) > 30_000_000 or abs(position[1]) > 8192:
+            raise ValueError("投影坐标超出范围")
+        rotation, mirror = raw.get("rotation"), raw.get("mirror")
+        if rotation not in ("NONE", "CLOCKWISE_90", "CLOCKWISE_180", "COUNTERCLOCKWISE_90") or mirror not in ("NONE", "LEFT_RIGHT", "FRONT_BACK"):
+            raise ValueError("投影旋转或镜像无效")
+        output = {key: position, "rotation": rotation, "mirror": mirror}
+        for name in ("name", "ignore_entities", "enabled", "enable_render", "rendering_enabled", "render_enclosing_box", "locked", "locked_coords", "bb_color", "verifier_type"):
+            if name in raw:
+                entry = raw[name]
+                if name in ("name", "verifier_type"):
+                    entry = label(entry, 180)
+                elif name in ("locked_coords", "bb_color"):
+                    if type(entry) is not int or not 0 <= entry <= 0xFFFFFF:
+                        raise ValueError("投影显示配置无效")
+                elif type(entry) is not bool:
+                    raise ValueError("投影开关配置无效")
+                output[name] = entry
+        return output
+
+    raw = value.get("placement", {})
+    result["placement"] = placement(raw)
+    regions = raw.get("placements", [])
+    if not isinstance(regions, list) or len(regions) > 4096 or any(not isinstance(row, dict) for row in regions):
+        raise ValueError("投影子区域数量无效")
+    result["placement"]["placements"] = [{"name": label(row.get("name"), 180), "placement": placement(row.get("placement"), True)} for row in regions]
+    kind = raw.get("buildingType", "BUILDING")
+    if kind not in ("BUILDING", "MAP_ART"):
+        raise ValueError("建筑类型无效")
+    result["placement"]["buildingType"] = kind
+    if kind == "MAP_ART":
+        result["placement"]["localMapFile"] = True
+    cache = value.get("cache", {})
+    if not isinstance(cache, dict):
+        raise ValueError("建筑缓存无效")
+    clean = {}
+    for name in ("totalTargets", "remaining", "confirmed", "unknown", "unknownCost", "unsupportedSource", "layer"):
+        entry = cache.get(name, 0)
+        if type(entry) is not int or not (-8192 if name == "layer" else 0) <= entry <= (8192 if name == "layer" else 9_007_199_254_740_991):
+            raise ValueError("建筑进度数据无效")
+        clean[name] = entry
+    clean["scanComplete"] = cache.get("scanComplete") is True
+    for name in ("scanAt", "progressAt"):
+        if cache.get(name):
+            clean[name] = instant(cache[name]).isoformat()
+    materials = cache.get("materials", {})
+    if not isinstance(materials, dict) or len(materials) > 16_384:
+        raise ValueError("建筑材料缓存无效")
+    if any(not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", key) or len(key) > 160 or type(amount) is not int or not 0 < amount <= 1_000_000_000 for key, amount in materials.items()):
+        raise ValueError("材料标识或数量无效")
+    clean["materials"] = materials
+    items = cache.get("materialItems", list(materials))
+    if not isinstance(items, list) or len(items) > 16_384 or any(not isinstance(item, str) or len(item) > 160 or not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", item) for item in items):
+        raise ValueError("工程建材标识无效")
+    clean["materialItems"] = list(dict.fromkeys(items))
+    result["cache"] = clean
+    local = label(body.get("localId"), 36)
+    if not ID.fullmatch(local) or str(uuid.UUID(local)) != local:
+        raise ValueError("本机建筑编号无效")
+    return result, local
 
 
 def canonical(value):
@@ -125,6 +231,11 @@ class Archive:
               CREATE INDEX IF NOT EXISTS daily_date ON daily(user_id,day);
               CREATE TABLE IF NOT EXISTS materials(user_id TEXT NOT NULL, project_id TEXT NOT NULL, day TEXT NOT NULL,
                 item TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(user_id,project_id,day,item));
+              CREATE TABLE IF NOT EXISTS shared_buildings(owner TEXT NOT NULL,id TEXT NOT NULL,server_scope TEXT NOT NULL,
+                geometry TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL,writer TEXT NOT NULL,writer_name TEXT NOT NULL,
+                lease_until REAL NOT NULL,updated_at TEXT NOT NULL,deleted INTEGER NOT NULL,PRIMARY KEY(owner,id));
+              CREATE TABLE IF NOT EXISTS shared_members(owner TEXT NOT NULL,project_id TEXT NOT NULL,user_id TEXT NOT NULL,
+                local_id TEXT NOT NULL,PRIMARY KEY(owner,project_id,user_id,local_id));
               PRAGMA user_version=1;
             """)
         os.chmod(self.path, 0o600)
@@ -316,6 +427,58 @@ class Archive:
             rows = [dict(r) for r in db.execute("SELECT rowid cursor,id,name,server_scope,source_hash,created_at,updated_at,archived,phase FROM projects WHERE user_id=? AND rowid>? ORDER BY rowid LIMIT 400", (user["uuid"], after))]
         return {"ok": True, "schema": SCHEMA, "projects": rows, "next": rows[-1]["cursor"] if rows else after, "more": len(rows) == 400}
 
+    def shared_view(self, db, row):
+        value = {"project": json.loads(row["data"]), "revision": row["revision"], "writer": row["writer"],
+                 "writerName": row["writer_name"], "active": row["lease_until"] > time.time(),
+                 "leaseUntil": row["lease_until"], "updatedAt": row["updated_at"], "deleted": bool(row["deleted"])}
+        value["activeMillis"] = db.execute("""SELECT COALESCE(SUM(d.value),0) FROM daily d JOIN shared_members m
+          ON m.user_id=d.user_id AND m.local_id=d.project_id WHERE m.owner=? AND m.project_id=? AND d.metric='activeMillis'""",
+                                          (row["owner"], row["id"])).fetchone()[0]
+        return value
+
+    def shared_list(self, user, server, after=0):
+        owner = shared_owner(user)
+        if not re.fullmatch(r"[a-f0-9]{24}", server) or not 0 <= after <= 9_007_199_254_740_991:
+            raise ValueError("建筑同步范围无效")
+        with self.connect() as db:
+            rows = db.execute("SELECT rowid cursor,* FROM shared_buildings WHERE owner=? AND server_scope=? AND rowid>? ORDER BY rowid LIMIT 16", (owner, server, after)).fetchall()
+            projects = [self.shared_view(db, row) for row in rows]
+        return {"ok": True, "schema": 1, "owner": owner, "projects": projects, "next": rows[-1]["cursor"] if rows else after, "more": len(rows) == 16}
+
+    def shared_save(self, user, body):
+        owner = shared_owner(user)
+        project, local = shared_payload(body)
+        pid = project["id"]
+        geometry = hashlib.sha256(canonical({key: project[key] for key in ("serverScope", "dimension", "sourceHash", "transform")}).encode()).hexdigest()
+        active = body.get("active") is True
+        deleted = body.get("deleted") is True
+        now = time.time()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT * FROM shared_buildings WHERE owner=? AND id=?", (owner, pid)).fetchone()
+            if old and old["deleted"] and not deleted:
+                raise SyncConflict("此建筑已从 QQ 同步空间删除，原记录保留；需要重建时请新建建筑")
+            if not old and db.execute("SELECT 1 FROM shared_buildings WHERE owner=? AND geometry=? AND deleted=0", (owner, geometry)).fetchone():
+                raise SyncConflict("此工地已存在共享建筑，请先同步现有建筑")
+            if old and old["geometry"] != geometry:
+                raise ValueError("此建筑的工地或投影已变化，请新建建筑")
+            if old and old["writer"] != user["uuid"] and old["lease_until"] > now:
+                raise SyncConflict("此建筑正在由账号 " + old["writer_name"] + " 施工；其他建筑可独立开工")
+            if (old["revision"] if old else 0) != body["revision"]:
+                raise SyncConflict("建筑缓存已被其他账号更新，请先同步后继续")
+            if not old and db.execute("SELECT COUNT(*) FROM shared_buildings WHERE owner=?", (owner,)).fetchone()[0] >= 1024:
+                raise ValueError("QQ 建筑数量已达上限")
+            revision = (old["revision"] if old else 0) + 1
+            updated = dt.datetime.now(dt.timezone.utc).isoformat()
+            db.execute("""INSERT INTO shared_buildings VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET
+              revision=excluded.revision,data=excluded.data,writer=excluded.writer,writer_name=excluded.writer_name,
+              lease_until=excluded.lease_until,updated_at=excluded.updated_at,deleted=excluded.deleted""",
+                       (owner, pid, project["serverScope"], geometry, revision, canonical(project), user["uuid"], user["username"], now + 60 if active and not deleted else 0, updated, int(deleted)))
+            db.execute("INSERT OR IGNORE INTO shared_members VALUES(?,?,?,?)", (owner, pid, user["uuid"], local))
+            row = db.execute("SELECT * FROM shared_buildings WHERE owner=? AND id=?", (owner, pid)).fetchone()
+            result = self.shared_view(db, row)
+        return {"ok": True, "schema": 1, "owner": owner, **result}
+
 
 class Identity:
     def __init__(self):
@@ -354,6 +517,28 @@ class Identity:
             self.cache[key] = (now + 30, result)
         return result
 
+    def shared_user(self, authorization):
+        user = dict(self.verify(authorization))
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_args, **_kwargs):
+                raise PermissionError("QQ 绑定验证地址发生跳转，已停止转发凭据")
+        request = urllib.request.Request(BINDING_URL, headers={"Authorization": authorization, "Accept": "application/json"})
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
+                raw = response.read(128_001)
+                if len(raw) > 128_000:
+                    raise OSError("QQ 绑定验证响应过大")
+                preferences = json.loads(raw)
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403):
+                raise PermissionError("请先完成当前游戏账号的 QQ 绑定") from error
+            raise
+        if not preferences.get("ok") or str(preferences.get("player", "")).lower() != user["username"].lower():
+            raise PermissionError("QQ 绑定与当前游戏账号不一致")
+        user["qq"] = preferences.get("qq", "")
+        shared_owner(user)
+        return user
+
 
 def handler(archive, identity):
     limits, limit_lock = {}, threading.Lock()
@@ -374,16 +559,19 @@ def handler(archive, identity):
                 url = urlsplit(self.path)
                 if self.command == "GET" and url.path == "/health":
                     return self.reply(200, {"ok": True, "service": "tsl-build-records", "schema": SCHEMA})
-                user = identity.verify(self.headers.get("Authorization", ""))
-                stage = url.path if url.path in {"/events", "/checkpoints", "/summary", "/export", "/project-export"} else "unknown_route"
+                authorization = self.headers.get("Authorization", "")
+                user = identity.shared_user(authorization) if url.path == "/shared-buildings" else identity.verify(authorization)
+                stage = url.path if url.path in {"/events", "/checkpoints", "/summary", "/export", "/project-export", "/shared-buildings"} else "unknown_route"
                 query = parse_qs(url.query)
+                if self.command == "GET" and url.path == "/shared-buildings":
+                    return self.reply(200, archive.shared_list(user, query.get("server", [""])[0], int(query.get("after", [0])[0])))
                 if self.command == "GET" and url.path == "/summary":
                     return self.reply(200, archive.summary(user, query))
                 if self.command == "GET" and url.path == "/export":
                     return self.reply(200, archive.export(user, int(query.get("after", [0])[0])))
                 if self.command == "GET" and url.path == "/project-export":
                     return self.reply(200, archive.export_projects(user, int(query.get("after", [0])[0])))
-                if self.command == "POST" and url.path in {"/events", "/checkpoints"}:
+                if self.command == "POST" and url.path in {"/events", "/checkpoints", "/shared-buildings"}:
                     now = time.monotonic()
                     with limit_lock:
                         if len(limits) > 1000:
@@ -399,10 +587,14 @@ def handler(archive, identity):
                         return self.reply(413, {"ok": False, "error": "记录批次大小无效"})
                     self.connection.settimeout(15)
                     body = json.loads(self.rfile.read(length))
+                    if url.path == "/shared-buildings":
+                        return self.reply(200, archive.shared_save(user, body))
                     return self.reply(200, archive.ingest(user, body) if url.path == "/events" else archive.checkpoints(user, body))
                 self.reply(404, {"ok": False, "error": "记录接口不存在"})
             except PermissionError as error:
                 self.reply(403, {"ok": False, "error": str(error)})
+            except SyncConflict as error:
+                self.reply(409, {"ok": False, "error": str(error)})
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 self.reply(400, {"ok": False, "error": str(error)[:180]})
             except (OSError, sqlite3.Error, urllib.error.URLError) as error:

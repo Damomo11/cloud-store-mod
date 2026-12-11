@@ -108,7 +108,7 @@ public final class BuildAutoResume {
                         var blockers=BuildProjects.blockers();
                         if(!blockers.isEmpty()){status="重连续建 · "+blockers.getFirst();return;}
                     }
-                    BuildProjects.resume(id);wait.finish();status="已自动恢复施工";
+                    BuildProjects.resume(id);wait.finish();status=GhastBuilder.active()?"已自动恢复施工":"自动续建请求已提交，等待施工确认 · Esc取消";
                 }catch(Exception error){wait.finish();status="自动续建暂停 · "+FlightClient.message(error);GhastBuilder.report(status);}
             },reason->{if(token==generation){requested=false;status="重连续建 · 等待云仓恢复 · "+reason;}});
         }catch(Exception error){requested=false;wait.finish();status="自动续建暂停 · "+FlightClient.message(error);GhastBuilder.report(status);}

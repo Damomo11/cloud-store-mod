@@ -24,6 +24,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-update-history.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-building-material-work.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
+    subprocess.run(['python3', str(root / 'test-building-sync.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-printer-material.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-delivery.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-building-ui.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
@@ -47,6 +48,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest', 'building.BuildCellLedgerTest',
         'building.BuildProtocolCapabilityTest', 'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest', 'GhastBuildMachineTest', 'GhastRepairRouteTest', 'BuildWorkflowTest', 'GhastEmptyBoxesTest', 'GhastPackBatchTest', 'GhastWorkBatchTest', 'GhastDeferredRecoveryTest', 'GhastConstructionFrontierTest', 'GhastHorizontalRouteTest', 'GhastFlightClearanceTest',
         'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'HubConstructionTest', 'AssistantRegistryTest', 'LayerRouteTest', 'building.LayerSweepTest', 'GhastFlightTest', 'GhastWorkStopTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'GhastLayerSupportTest', 'GhastPlacementTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildCheckCacheTest', 'BuildFeedbackTest', 'BuildInventorySpaceTest', 'BuildCloudArchiveTest',
+        'BuildSharedProjectsTest',
     ):
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:

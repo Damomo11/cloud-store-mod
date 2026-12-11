@@ -81,6 +81,8 @@ public final class GhastProjectionPlan {
     GhastDeferredWork materialLedger;
     private final Map<net.minecraft.world.item.Item,Long> deferredCosts=new LinkedHashMap<>();
     private final NavigableMap<Integer,Map<BlockPos,BlockState>> targets = new TreeMap<>();
+    private Map<BlockPos,Map<net.minecraft.world.item.Item,Long>> cachedCosts;
+    private Map<BlockPos,BlockState> observedStates;
     private final List<LayerRoute.Point> firstTargets = new ArrayList<>();
     private Iterator<BlockPos> cells = Collections.emptyIterator();
     private int boxIndex = -1, firstY = Integer.MAX_VALUE;
@@ -222,6 +224,8 @@ public final class GhastProjectionPlan {
         var materials=placementCosts(wanted);
         for(var material:materials)if(!material.isEmpty())buildItems.add(material.getItem());
         var actual=world.getBlockState(p);
+        if(cachedCosts==null){cachedCosts=new HashMap<>();observedStates=new HashMap<>();}
+        cachedCosts.put(p.immutable(),Map.of());observedStates.put(p.immutable(),actual);
         if(blockTop(world,p,actual)>1 || blockTop(projected,p,wanted)>1)
             tallByLayer.computeIfAbsent(p.getY(),k->new LinkedHashSet<>()).add(p.immutable());
         boolean matched=matchesAt(p,wanted,actual);
@@ -370,6 +374,7 @@ public final class GhastProjectionPlan {
     }
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
     private void countMaterial(BlockPos pos,ItemStack material,long n){
+        if(cachedCosts!=null){var cost=new LinkedHashMap<>(cachedCosts.getOrDefault(pos,Map.of()));cost.merge(material.getItem(),n,Long::sum);cachedCosts.put(pos.immutable(),Map.copyOf(cost));}
         if(materialLedger!=null&&materialLedger.excluded(pos)){
             if(!materialLedger.failed(pos))deferredCosts.merge(material.getItem(),n,Long::sum);
         }else layers.computeIfAbsent(pos.getY(), ignored->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(material),n,Long::sum);
@@ -379,6 +384,16 @@ public final class GhastProjectionPlan {
         var needed=new LinkedHashMap<>(deferredCosts);
         layers.tailMap(first,true).values().forEach(row->row.forEach((item,n)->needed.merge(item.item().value(),n,Long::sum)));
         return needed;
+    }
+    boolean materialStateChanged(BlockPos pos,BlockState actual){return observedStates!=null&&observedStates.get(pos)!=actual;}
+    void materialObserved(BlockPos pos,BlockState actual,Map<net.minecraft.world.item.Item,Long> cost){
+        if(cachedCosts==null)return;observedStates.put(pos.immutable(),actual);cachedCosts.put(pos.immutable(),Map.copyOf(cost));
+    }
+    Map<net.minecraft.world.item.Item,Long> cachedDemand(Set<BlockPos> positions){
+        if(cachedCosts==null)return null;
+        var result=new LinkedHashMap<net.minecraft.world.item.Item,Long>();
+        for(var pos:positions)cachedCosts.getOrDefault(pos,Map.of()).forEach((item,n)->result.merge(item,n,Long::sum));
+        return result;
     }
     public long unknown() { return unknown; }
     private static boolean places(BlockState wanted,ItemStack stack){
@@ -410,7 +425,7 @@ public final class GhastProjectionPlan {
     public String fingerprint() { return map!=null?transform:placement.getSchematicFile()+"|"+transform; }
     public static String fingerprint(SchematicPlacement placement){return placement.getSchematicFile()+"|"+signature(placement);}
     public boolean current() {
-        if(map!=null){var p=BuildProjects.selected();return mc.level==world&&p!=null&&p.id().equals(mapProject.id())&&p.type()==BuildProjectData.Type.MAP_ART;}
+        if(map!=null){var p=dev.cloudflight.building.GhastBuilder.active()?BuildProjects.running():BuildProjects.selected();return mc.level==world&&p!=null&&p.id().equals(mapProject.id())&&p.type()==BuildProjectData.Type.MAP_ART;}
         return mc.level==world && DataManager.getSchematicPlacementManager().getSelectedSchematicPlacement()==placement
             && placement.isEnabled() && placement.isRenderingEnabled() && DataManager.getSchematicPlacementManager().getAllSchematicsPlacements().contains(placement)
             && placement.getEnabledRelativeSubRegionPlacements().values().stream().allMatch(p->p.isRenderingEnabled())

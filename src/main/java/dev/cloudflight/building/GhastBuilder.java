@@ -51,16 +51,19 @@ public final class GhastBuilder {
     final BuildCellLedger cells=new BuildCellLedger();
     final MapArtSession mapSession=new MapArtSession(this);
     boolean explicitRepair;
+    private boolean sharedSceneChanged;
+    public static void sharedSceneChanged(String id){var p=BuildProjects.running();if(!running&&instance!=null&&p!=null&&p.id().equals(id))instance.sharedSceneChanged=true;}
     private int lastCheckpointTick=-100;
     boolean mapArt(){return mapSession.active();}
     void rescan(){
         var previous=mapSession.beforeScan(journal);
-        var next=new GhastProjectionPlan(BuildProjects.selected(),previous);cells.pendingEvidence.forEach(next::requireEcho);
+        var next=new GhastProjectionPlan(BuildProjects.running()==null?BuildProjects.selected():BuildProjects.running(),previous);cells.pendingEvidence.forEach(next::requireEcho);
         for(var entry:cells.deferred.entries())if(cells.deferred.failed(entry.pos())){
             var pos=entry.pos();var wanted=cells.targets.getOrDefault(pos.getY(),Map.of()).get(pos);
             if(wanted==null || !hasMatchingEcho(pos,wanted))next.requireEcho(pos);
         }
         cells.echoed.clear();motion.resetWorkRoute();plan=next;
+        sharedSceneChanged=false;
         GhastPacketTrace.generation();
     }
     final GhastFlight flight=new GhastFlight();
@@ -214,11 +217,10 @@ public final class GhastBuilder {
                 while(it.hasNext()){
                     var e=it.next();var pos=e.getKey();
                     if(run.cells.deferred.failed(pos)){it.remove();continue;}
-                    if(!MC.level.hasChunkAt(pos))return null;
-                    if(run.plan.matchesAt(pos,e.getValue(),MC.level.getBlockState(pos)))it.remove();
                 }
             }
-            run.materialDisplay=Map.copyOf(GhastSupply.ids(run.stock.layerDemand(blocks)));run.materialDisplayTick=tick;
+            var cached=run.mapArt()?null:run.plan.cachedDemand(blocks.keySet());
+            run.materialDisplay=Map.copyOf(GhastSupply.ids(cached==null?run.stock.layerDemand(blocks):cached));run.materialDisplayTick=tick;
         }
         return run.materialDisplay;
     }
@@ -254,7 +256,7 @@ public final class GhastBuilder {
             instance.journal.close();instance=null;
         }
         if(instance!=null && instance.phase().equals("paused")) {
-            if(MC.getConnection()==instance.connection && instance.plan.current() && instance.mountId.equals(initialGear.mount())){instance.resume();return;}
+            if(!instance.sharedSceneChanged && MC.getConnection()==instance.connection && instance.plan.current() && instance.mountId.equals(initialGear.mount())){instance.resume();return;}
             if(instance.stock.supply!=null && instance.stock.supply.pending() && !instance.mountId.equals(initialGear.mount()))
                 throw new IllegalStateException("原乐魂有未结清订单，需先核对，不能更换绑定");
             var prior=GhastEquipment.read(MC.player);
@@ -749,6 +751,9 @@ public final class GhastBuilder {
         }
         var layer=run.plan.targets().get(p.getY());
         boolean matches=run.plan.matchesAt(p,expected,state);
+        if(run.plan.materialStateChanged(p,state)&&MC.level.hasChunkAt(p)&&MC.level.getBlockState(p)==state){
+            run.plan.materialObserved(p,state,matches?Map.of():run.stock.layerDemand(Map.of(p,expected)));run.materialDisplayTick=Long.MIN_VALUE;
+        }
         var receipt=run.cells.receive(p,expected,state,matches);
         if(run.cells.observeProtocolReceipt(p,expected,state,matches,2))
             record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",expected.toString(),

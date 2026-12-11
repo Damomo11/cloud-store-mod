@@ -9,6 +9,7 @@ public final class BuildMaterialWorkTest {
         file=Files.createTempDirectory("material-work").resolve("projects.json");BuildProjects.store=new BuildProjectData(file);BuildProjects.project=BuildProjects.store.create("Fixture","a".repeat(24)+"/11111111-1111-4111-8111-111111111111","minecraft:overworld","fixture",json("{}"),"a".repeat(64),"");
         var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.submitted.clear();cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
         cloud.meFailures=cloud.planFailures=cloud.stockFailures=0;cloud.readRoutes.clear();cloud.readError="云仓连接失败：request timed out";
+        GhastBuilder.active=GhastBuilder.pending=false;
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
     }
     static void steps(BuildMaterialWork work,int n){for(int i=0;i<n;i++)work.tick();}
@@ -56,9 +57,24 @@ public final class BuildMaterialWorkTest {
         cloud.active=false;cloud.quote=quote(0);poll.setLong(longOrder,0);steps(longOrder,3);
         check(longOrder.done()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"idle task with delivered stock required a chat receipt or replayed the order");
         manualReconciliation();
+        backgroundPreparation();
         BuildMaterialVerificationTest.run();
         BuildMaterialDependenciesTest.run();
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");
+    }
+    static void backgroundPreparation()throws Exception {
+        var cloud=FlightClient.instance().cloud;
+        var waiting=start();GhastBuilder.active=true;GhastBuilder.pending=true;steps(waiting,3);
+        check(cloud.commands==0&&!waiting.ownsRobot()&&!waiting.done()&&cloud.readRoutes.isEmpty(),"background queue took a robot before the original construction delivery settled");
+        GhastBuilder.pending=false;steps(waiting,2);check(cloud.commands==1&&waiting.ownsRobot(),"background queue could not acquire the idle robot");
+        cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);steps(waiting,4);check(waiting.done()&&!waiting.ownsRobot()&&cloud.commands==1,"completed queue retained robot ownership or duplicated the craft");
+        start();GhastBuilder.pending=true;GhastInventory.have=Map.of("minecraft:stone",64L);
+        var independent=new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"warehouseOnly\":true}"),"");
+        cloud.changeDuringQuote=true;steps(independent,2);check(cloud.commands==1&&cloud.craftedAmount==8,"another building consumed reserved backpack material or was blocked by its paused original order");
+        GhastInventory.have=Map.of("minecraft:stone",32L);cloud.complete("合成完成：石头 ×8");cloud.quote=quote(0);steps(independent,4);
+        check(independent.done()&&cloud.commands==1,"unrelated pickup interrupted another building's warehouse-only preparation");
+        GhastBuilder.active=GhastBuilder.pending=false;
+        System.out.println("BACKGROUND_MATERIALS_OK pending-order wait, robot handoff, independent warehouse-only demand, changing backpack and exact-once craft");
     }
     static void manualReconciliation()throws Exception {
         var cloud=FlightClient.instance().cloud;

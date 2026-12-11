@@ -10,6 +10,8 @@ public final class BuildMaterialWork {
     private final BuildProjectData.Project project;
     private final String owner,scope,onlyItem;
     private final Map<String,Long> demand,baseline;
+    private final boolean warehouseOnly;
+    private boolean reserved;
     private final Set<String> completedItems=new HashSet<>();
     private final BuildCraftDependencies dependencies=new BuildCraftDependencies();
     private Map<String,Long> plannedInputs=Map.of(),missingBefore=Map.of();
@@ -21,7 +23,8 @@ public final class BuildMaterialWork {
     private JsonElement serverTask=JsonNull.INSTANCE;
     public BuildMaterialWork(BuildProjectData.Project project,JsonObject check,String onlyItem){
         this.project=project;this.onlyItem=onlyItem;owner=HubCloudApi.text(check,"owner","");scope=project.scope();
-        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=Map.copyOf(GhastSupply.ids(GhastInventory.counts(false)));
+        warehouseOnly=HubCloudApi.flag(check,"warehouseOnly");
+        demand=BuildMaterialPlan.counts(check.getAsJsonObject("materials"));baseline=warehouseOnly?Map.of():Map.copyOf(GhastSupply.ids(GhastInventory.counts(false)));
         deadline=System.currentTimeMillis()+300000;
     }
     public String projectId(){return project.id();}
@@ -48,6 +51,7 @@ public final class BuildMaterialWork {
         work.status="正在查询本人任务并核对原合成库存";return work;
     }
     public boolean done(){return done;}
+    public boolean ownsRobot(){return reserved&&!done;}
     public String status(){return status;}
     public void stop(){stopRequested=true;if(intent==null)end("合成队列已停止");else status="正在核对当前合成；核对后停止，不再提交下一项";}
     public void tick(){
@@ -55,6 +59,10 @@ public final class BuildMaterialWork {
         try{
             var cloud=FlightClient.instance().warehouse();long now=System.currentTimeMillis();
             if(!scope.equals(BuildProjects.scope())||!cloud.loggedIn()||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("连接或默认仓库已变化");
+            if(!reserved){
+                if(GhastBuilder.active()&&GhastBuilder.pendingOrder()){status="等待施工当前取货单核对完成，再准备本建筑材料";deadline=now+300000;return;}
+                reserved=true;
+            }
             var notice=cloud.lastCraftNotice();
             if(intent!=null&&notice.sequence()>observedReceipt&&notice.item().equals(item)&&notice.owner().equals(owner)){
                 observedReceipt=notice.sequence();BuildProjects.log(project,"material_craft_receipt",notice.message(),Map.of("itemId",item,"intent",intent));
@@ -69,7 +77,7 @@ public final class BuildMaterialWork {
                 }
             }
             if(now>deadline)throw new IllegalStateException("五分钟内未能确认任务结果");
-            if(intent==null&&!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
+            if(intent==null&&!sameInventory())throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
             if(requested||cloud.busy()||now<nextPoll)return;
             if(stage.equals("receipt")){
                 stage="me";
@@ -125,7 +133,7 @@ public final class BuildMaterialWork {
                     completedItems.remove(row.itemId());BuildProjects.log(project,"material_recipe_consumed","后续配方正常消耗建材，重新计入缺口",Map.of("consumer",item,"itemId",row.itemId(),"missingIncrease",increase,"plannedInputLimit",budget));
                 }
             }
-            if(stopRequested||!onlyItem.isEmpty()||!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false)))){end("当前任务已核对，队列停止");return;}
+            if(stopRequested||!onlyItem.isEmpty()||!sameInventory()){end("当前任务已核对，队列停止");return;}
         }
         for(var row:rows)if(row.missing()>0&&completedItems.contains(row.itemId())){
             long limit=plannedInputs.getOrDefault(row.itemId(),0L);String reason="建材缺口超出配方范围 · "+row.name()+" 缺 "+row.missing()+"（本次配方消耗上限 "+limit+"）；请刷新材料核对，未循环合成";
@@ -138,7 +146,7 @@ public final class BuildMaterialWork {
         }
         var next=dependencies.next(rows,owner,onlyItem);
         if(next==null){end(rows.stream().anyMatch(r->r.missing()>0)?"能合成的项目已处理；仍有材料需补货，请查看缺口或发送 QQ 提醒":"材料需求已覆盖");return;}
-        if(!sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false))))throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
+        if(!sameInventory())throw new IllegalStateException("查询期间随身建材发生变化，请重新查询");
         item=next.itemId();long amount=Math.min(next.missing(),1_000_000);
         plannedInputs=BuildCraftDependencies.inputs(quote,item);var deficits=new HashMap<String,Long>();for(var row:rows)deficits.put(row.itemId(),row.missing());missingBefore=Map.copyOf(deficits);
         var nextIntent=BuildMaterialReply.intent(project,owner,item,amount,"material-page");
@@ -159,7 +167,8 @@ public final class BuildMaterialWork {
         String phase=received?"已收到完成回执，库存核对未完成":intent==null&&!lastVerifiedItem.isEmpty()?"本单已核对完成，后续材料规划已暂停":"合成已停止";
         end(phase+" · "+FlightClient.message(e)+(intent==null?"":"；原任务结果待核对，没有重发"));
     }
-    private void end(String text){if(done)return;done=true;status=text;FlightClient.instance().warehouse().buildingStopped();BuildProjects.log(project,"material_queue_stopped",text,Map.of("pending",intent!=null));GhastBuilder.report(text);}
+    private boolean sameInventory(){return warehouseOnly||sameMaterials(demand,baseline,GhastSupply.ids(GhastInventory.counts(false)));}
+    private void end(String text){if(done)return;done=true;status=text;if(!GhastBuilder.active())FlightClient.instance().warehouse().buildingStopped();BuildProjects.log(project,"material_queue_stopped",text,Map.of("pending",intent!=null));GhastBuilder.report(text);}
     public static boolean sameMaterials(Map<String,Long> demand,Map<String,Long> a,Map<String,Long> b){return demand.keySet().stream().allMatch(id->Objects.equals(a.getOrDefault(id,0L),b.getOrDefault(id,0L)));}
     public static JsonObject request(Map<String,Long> demand,Map<String,Long> carried,HubWarehouse cloud){
         var body=new JsonObject();body.addProperty("ownerUuid",cloud.owner());body.addProperty("targetUsername",cloud.selfName());var items=new JsonArray();

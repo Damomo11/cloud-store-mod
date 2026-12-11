@@ -94,17 +94,18 @@ def main():
             if text.count(marker) != 1:
                 raise RuntimeError("Expected existing route anchor not found")
             text = text.replace(marker, route + marker)
-        with tempfile.NamedTemporaryFile(dir=caddy.parent, suffix=".caddy", delete=False) as file:
-            config = Path(file.name)
-            file.write(text.encode())
-        try:
-            run("caddy", "validate", "--config", str(config), "--adapter", "caddyfile")
-            os.chmod(config, 0o644)
-            os.replace(config, caddy)
-            caddy_changed = True
-            run("systemctl", "reload", "caddy")
-        finally:
-            config.unlink(missing_ok=True)
+        if text.encode() != original:
+            with tempfile.NamedTemporaryFile(dir=caddy.parent, suffix=".caddy", delete=False) as file:
+                config = Path(file.name)
+                file.write(text.encode())
+            try:
+                run("caddy", "validate", "--config", str(config), "--adapter", "caddyfile")
+                os.chmod(config, 0o644)
+                os.replace(config, caddy)
+                caddy_changed = True
+                run("systemctl", "reload", "caddy")
+            finally:
+                config.unlink(missing_ok=True)
         run("systemctl", "enable", "--now", "tsl-build-records-backup.timer")
         run("systemctl", "start", "tsl-build-records-backup.service")
     except BaseException:
