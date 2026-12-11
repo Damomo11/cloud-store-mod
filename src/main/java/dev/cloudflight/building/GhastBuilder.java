@@ -120,6 +120,12 @@ public final class GhastBuilder {
         return instance.executor.dispatching?net.minecraft.world.InteractionResult.PASS:net.minecraft.world.InteractionResult.FAIL;
     }
     public static boolean active(){return running;}
+    public static void sentUse(net.minecraft.network.protocol.Packet<?> packet){
+        if(!running || instance==null || !MC.isSameThread())return;
+        if(packet instanceof net.minecraft.network.protocol.game.ServerboundUseItemOnPacket use && MinecraftCompat.hand(use)==net.minecraft.world.InteractionHand.MAIN_HAND)
+            instance.executor.sentUse(MinecraftCompat.hit(use));
+        else if(packet instanceof net.minecraft.network.protocol.game.ServerboundUseItemPacket)instance.executor.sentUse(null);
+    }
     static boolean mergingInventory(){var run=instance;return running && run!=null && run.stock.inventory.merging();}
     public static boolean pendingOrder(){return instance!=null && instance.stock.supply!=null && instance.stock.supply.pending();}
     public static JsonObject pendingSupply(){return pendingOrder()?instance.stock.supply.checkpoint():null;}
@@ -257,7 +263,7 @@ public final class GhastBuilder {
         instance=run;
         try {
             run.printer=new GhastPrinter();
-            run.motion.continuous=run.printer.continuous();run.flight.fixedCamera(run.motion.continuous);
+            run.configureDriving();
             GhastPacketTrace.install();
             run.activate();
             if(run.reconciling){
@@ -284,7 +290,7 @@ public final class GhastBuilder {
         observeMount();
         resumeLayer=layer;if(workHeightKnown)resumeHeight=motion.workY;
         motion.repairTarget=null;motion.repairSearch=null;motion.blockedDeparture=null;motion.rejectedHeadings.clear();motion.liftingDeparture=false;motion.liftedDepartureTarget=null;
-        printer=new GhastPrinter();motion.continuous=printer.continuous();flight.fixedCamera(motion.effectiveContinuous());continuousFailures=0;cells.clearBatchExecution();
+        printer=new GhastPrinter();configureDriving();continuousFailures=0;cells.clearBatchExecution();
         printerPermitted=false;GhastPacketTrace.generation();GhastPacketTrace.install();activate();
         String next=stock.supply!=null && stock.supply.pending()?"supply":"scan";
         if(next.equals("supply"))resumeOriginalSupply();
@@ -460,7 +466,7 @@ public final class GhastBuilder {
     }
     public static Vec3 cameraMotion() {
         var run=instance;
-        if(!running || run==null || !run.motion.effectiveContinuous() || run.stock.inventory.active() || MC.player==null
+        if(!running || run==null || run.observedMount==null || run.stock.inventory.active() || MC.player==null
                 || MC.player.getVehicle()!=run.observedMount || MC.getConnection()!=run.connection)return null;
         return run.phase().equals("cruise") || run.phase().equals("fly") || run.phase().equals("settle")
             ?run.observedMount.getDeltaMovement():null;
@@ -485,7 +491,7 @@ public final class GhastBuilder {
                     && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && emptyHandSlot(MC.player)>=0)return false;
         }
         if(wanted!=null && MC.isSameThread() && run.phase().equals("print") && run.mount().getDeltaMovement().lengthSqr()>.0004
-                && !GhastPlacement.rangeOnly(run.motion.continuous,nativePlacement(p,wanted),MC.level.getBlockState(p)))return false;
+                && !run.usesAirProtocol(p,wanted))return false;
         if(wanted!=null && MC.isSameThread() && !run.mapSession.allowed(p,wanted,run.phase().equals("strip")))return false;
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted))
             && !(run.motion.continuous && run.phase().equals("cruise")
@@ -585,7 +591,7 @@ public final class GhastBuilder {
     boolean newBatch(){
         flightRecoveryWaits=continuousFailures=0;
         if(motion.continuous && motion.stationaryFallback && motion.fallbackProgress){
-            motion.stationaryFallback=false;flight.fixedCamera(motion.continuous);
+            motion.stationaryFallback=false;
             faultEvent(LOCAL_RECOVER,"cruise_restored",Map.of("layer",layer,"confirmed",confirmed));
             return true;
         }
@@ -836,21 +842,28 @@ public final class GhastBuilder {
     static final class NoSupplySpace extends IllegalStateException {
         NoSupplySpace(String message){super(message);}
     }
-    boolean canClickFrom(BlockPos p,BlockState wanted,Vec3 eye){
-        return clickTest(p,wanted,MC.level.getBlockState(p),nativePlacement(p,wanted)).test(eye);
+    void configureDriving(){motion.continuous=printer.continuous() && !cells.shouldRejectAirProtocol();flight.fixedCamera(true);}
+    boolean usesAirProtocol(BlockPos pos,BlockState wanted){
+        var actual=MC.level.getBlockState(pos);
+        return motion.continuous && actual.canBeReplaced() && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD && !nativePlacement(pos,wanted)
+            && !(mapArt() && mapSession.needsMapFace(pos,wanted));
     }
-    java.util.function.Predicate<Vec3> clickTest(BlockPos pos,BlockState wanted,BlockState actual,boolean nativeClick){
+    boolean canClickFrom(BlockPos pos,BlockState wanted,Vec3 eye){
+        return clickTest(pos,wanted).test(eye);
+    }
+    java.util.function.Predicate<Vec3> clickTest(BlockPos pos,BlockState wanted){
+        if(usesAirProtocol(pos,wanted))return eye->true;
+        var actual=MC.level.getBlockState(pos);
         double reach=MC.player.blockInteractionRange()-.15;
-        if(!actual.canBeReplaced())return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,pos,null,reach)!=null;
-        if(nativeClick || !motion.continuous){
-            var stack=stock.requiredItem(pos,wanted);
-            if(stack.getItem() instanceof BlockItem item)return eye->GhastNativePlacement.click(MC.player,eye,pos,wanted,item,stack)!=null;
+        var item=GhastBuildTools.adjustmentItem(wanted,actual);
+        if(!actual.canBeReplaced() || item!=null){
+            if(item==Items.WATER_BUCKET || item==Items.BUCKET)return eye->GhastWaterlogging.click(MC.player,eye,pos,actual,item)!=null;
+            if(item instanceof BlockItem block && item==actual.getBlock().asItem())
+                return eye->executor.stackHit(eye,pos,wanted,actual,block,item.getDefaultInstance(),reach)!=null;
+            return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,pos,null,reach)!=null;
         }
-        var side=GhastPlacement.supportAt(MC.level,pos,wanted);
-        if(side==null)return eye->mapSession.realFace(pos,eye)!=null;
-        var support=pos.relative(side);
-        return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,support,side.getOpposite(),reach)!=null
-            || GhastPlacement.lanternSideHit(MC.player,eye,pos,wanted,reach)!=null;
+        var stack=stock.requiredItem(pos,wanted);
+        return eye->stack.getItem() instanceof BlockItem block && GhastNativePlacement.click(MC.player,eye,pos,wanted,block,stack)!=null;
     }
     private boolean hasMatchingEcho(BlockPos pos,BlockState wanted){
         var echo=cells.echoed.get(pos);
@@ -918,7 +931,7 @@ public final class GhastBuilder {
         }
         int reopened=cells.deferred.reopenLegacySearchFailures(e->{
             var wanted=cells.targets.get(e.pos().getY()).get(e.pos());
-            return GhastPlacement.rangeOnly(motion.continuous,nativePlacement(e.pos(),wanted),MC.level.getBlockState(e.pos()));
+            return usesAirProtocol(e.pos(),wanted);
         });
         if(reopened>0)recordLocal("legacy_range_failures_reopened",Map.of("count",reopened,"layer",cells.deferred.completedThrough()-1));
         cells.targets.headMap(cells.deferred.completedThrough(),true).values().forEach(row->row.forEach((pos,state)->{

@@ -43,6 +43,9 @@ public final class BuildSimEngine {
     boolean v3Supported=true,interceptScreens;
     final Set<BlockPos> silentV3Cells=new HashSet<>();
     int silentRejects,openedScreens;
+    int sequence,vetoes;
+    boolean vetoUse;
+    BlockHitResult lastUse;
     int mining,buckets,candles,walls;
     final Map<BlockPos,BlockState> wall=new HashMap<>();
     final String original="00000000-0000-4000-8000-000000000001";
@@ -53,7 +56,7 @@ public final class BuildSimEngine {
         machine=(GhastBuildMachine)field(GhastBuilder.class,"machine").get(run);
         reset(new Vec3(-2,65.8,0));
         inventory=new SimInventory(this);
-        set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.motion.continuous=true;run.flight.fixedCamera(true);
+        set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.configureDriving();
         set(run,"observedMount",ghast);set(run,"mountHealth",ghast.getHealth());set(run,"connection",mc.getConnection());
         field(GhastBuilder.class,"instance").set(null,run);
         field(GhastBuilder.class,"running").set(null,true);
@@ -196,6 +199,8 @@ public final class BuildSimEngine {
     }
     InteractionResult use(BlockHitResult hit,InteractionHand hand){
         if(GhastBuilder.beforeUse(rider,mc.level,hand,hit)==InteractionResult.FAIL)return InteractionResult.FAIL;
+        if(vetoUse){vetoes++;return InteractionResult.FAIL;}
+        rider.connection.send(new net.minecraft.network.protocol.game.ServerboundUseItemOnPacket(hand,hit,++sequence));
         var held=rider.getItemInHand(hand);int heldSlot=rider.getInventory().getSelectedSlot();var clicked=hit.getBlockPos();var actual=World.getBlockState(clicked);
         if(interceptScreens && !rider.isSecondaryUseActive() && opensMenu(actual,clicked)){
             send(()->interceptScreen(clicked));return InteractionResult.SUCCESS;
@@ -215,7 +220,7 @@ public final class BuildSimEngine {
         if(ctx==null || !ctx.canPlace())return InteractionResult.PASS;
         var pos=ctx.getClickedPos();
         if(!inFlight.add(pos))return InteractionResult.PASS;
-        attempts++;GhastBuilder.record("place_packet",Map.of());
+        attempts++;
         send(()->{
             inFlight.remove(pos);if(random.nextDouble()<loss){drops++;return;}
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
@@ -249,7 +254,7 @@ public final class BuildSimEngine {
             if(!hit.getBlockPos().equals(pos) || !serverState(pos).canBeReplaced()){nativeClicks++;return state;}
             state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
                 new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
-            if(state!=null && !scenario.equals("litematic")){
+            if(state!=null && !scenario.equals("litematic") && !scenario.equals("v3_golden")){
                 if(block.getBlock() instanceof StairBlock)state=state.cycle(StairBlock.FACING);
                 if(block.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
             }

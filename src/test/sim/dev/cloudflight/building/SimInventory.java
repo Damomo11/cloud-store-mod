@@ -17,6 +17,7 @@ final class SimInventory {
     final InventoryMenu menu=new InventoryMenu(slots,false,rider);
     private final EmbeddedChannel wire=new EmbeddedChannel(GhastPacketTrace.handler(GhastBuilder::active));
     final List<Integer> clicks=new ArrayList<>();
+    int lastSwapTick=-1,swaps;
     Fault fault=Fault.NONE;
     boolean predict;
     private int serverWindow;
@@ -25,6 +26,8 @@ final class SimInventory {
     void stock(int index,ItemStack stack){slots.setItem(index,stack.copy());rider.getInventory().setItem(index,stack.copy());}
     void swap(int slot,int hotbar){
         check(!sim.run.stock.inventory.merging(),"material switch during merge");
+        check(lastSwapTick!=sim.run.ticks,"#444/#445: second SWAP at tick "+lastSwapTick+" into slot "+hotbar);
+        lastSwapTick=sim.run.ticks;swaps++;
         swap(rider.inventoryMenu,slot,hotbar);sim.send(()->swap(menu,slot,hotbar));
     }
     private void swap(InventoryMenu window,int slot,int hotbar){

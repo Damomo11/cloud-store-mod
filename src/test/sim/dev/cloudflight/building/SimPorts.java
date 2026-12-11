@@ -22,7 +22,7 @@ final class GhastPrinter {
     public void pause(){enabled=false;}
     public void close(){pause();}
     public void layer(int height){pause();}
-    public boolean continuous(){return true;}
+    public boolean continuous(){return GhastPlacement.clientAllowsV3();}
     public void refreshProjection(){}
     public void refreshProjection(BlockPos pos){}
     public static boolean requiresLook(BlockState state){return state.getBlock() instanceof ChestBlock || state.hasProperty(BedBlock.PART) || state.getBlock() instanceof DoorBlock;}
@@ -38,12 +38,13 @@ record GhastEquipment(UUID mount,boolean driver,boolean onBack,boolean harness,b
 
 final class GhastBuildJournal {
     final Map<String,Integer> events=new HashMap<>();
-    Map<String,?> partial=Map.of(),lastDeferred=Map.of();
+    Map<String,?> partial=Map.of(),lastDeferred=Map.of(),lastIntent=Map.of();
     String failure="",lastFault="";
     public String failure(){return failure;}
     public Path directory(){return Path.of(".");}
     public void event(String type,Map<String,?> data){
         events.merge(type,1,Integer::sum);
+        if(type.equals("place_intent"))lastIntent=Map.copyOf(data);
         if(type.equals("partial_delivery_closed"))partial=Map.copyOf(data);
         if(type.equals("placement_deferred"))lastDeferred=Map.copyOf(data);
         if(data.containsKey("faultLevel"))lastFault=type+": "+data;

@@ -18,9 +18,9 @@ import net.minecraft.world.level.block.state.properties.*;
 /** Native support clicks and camera alignment are separate placement requirements. */
 public final class GhastPlacement {
     private GhastPlacement(){}
-    static boolean serverSupportsV3(){
-        return net.minecraft.client.Minecraft.getInstance().isLocalServer() || fi.dy.masa.litematica.data.EntityDataManager.getInstance().hasServuxServer()
-            || fi.dy.masa.litematica.data.DataManager.hasServuxServer();
+    static boolean clientAllowsV3(){
+        var protocol=fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL.getOptionListValue();
+        return protocol==fi.dy.masa.litematica.util.EasyPlaceProtocol.AUTO || protocol==fi.dy.masa.litematica.util.EasyPlaceProtocol.V3;
     }
     /** Doors, tall plants and beds create their other cell in the same placement. */
     public static boolean secondary(BlockState state){

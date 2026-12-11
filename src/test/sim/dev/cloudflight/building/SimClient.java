@@ -16,6 +16,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.*;
 import net.minecraft.world.entity.*;
@@ -160,7 +162,10 @@ public final class SimClient {
     public static final class Connection {
         public static net.minecraft.network.HashedPatchMap.HashGenerator decoratedHashOpsGenenerator(){return Object::hashCode;}
         public static void send(Packet<?> packet){
-            if(packet instanceof net.minecraft.network.protocol.game.ServerboundContainerClickPacket click)BuildSimEngine.active.inventory.click(click);
+            if(packet instanceof ServerboundUseItemOnPacket use){
+                GhastBuilder.sentUse(use);BuildSimEngine.active.lastUse=dev.cloudflight.compat.MinecraftCompat.hit(use);GhastBuilder.record("place_packet",Map.of());
+            }else if(packet instanceof ServerboundUseItemPacket)GhastBuilder.sentUse(packet);
+            else if(packet instanceof net.minecraft.network.protocol.game.ServerboundContainerClickPacket click)BuildSimEngine.active.inventory.click(click);
             else if(packet instanceof ServerboundPlayerInputPacket input){
                 inputPackets++;BuildSimEngine.active.send(()->serverInput=input.input());
             }else if(packet instanceof ServerboundMovePlayerPacket move && move.hasRotation())
@@ -173,6 +178,7 @@ public final class SimClient {
             set(rider,"vehicle",ghast);position(ghast.position());return InteractionResult.SUCCESS;
         }
         public static InteractionResult useItem(Player player,InteractionHand hand){
+            rider.connection.send(new ServerboundUseItemPacket(hand,++BuildSimEngine.active.sequence,rider.getYRot(),rider.getXRot()));
             var stack=player.getItemInHand(hand);if(!(stack.getItem() instanceof BucketItem))throw new AssertionError("unexpected item use");
             var eye=player.getEyePosition();var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
                 net.minecraft.world.level.ClipContext.Block.OUTLINE,stack.is(Items.BUCKET)?net.minecraft.world.level.ClipContext.Fluid.SOURCE_ONLY:net.minecraft.world.level.ClipContext.Fluid.NONE,player));

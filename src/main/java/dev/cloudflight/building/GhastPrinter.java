@@ -31,7 +31,6 @@ public final class GhastPrinter {
     private final int layer,below;
     private final boolean follow;
     private boolean closed;
-    private final boolean continuous;
 
     public GhastPrinter() throws Exception {
         try {
@@ -41,7 +40,6 @@ public final class GhastPrinter {
         for(String key:List.of("allowed","refill","selection")) {var f=PrinterGate.class.getDeclaredField(key);f.setAccessible(true);gate.put(f,f.get(null));}
         var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();below=r.getLayerBelow();follow=r.shouldFollowPlayer();
         try {
-            continuous=GhastPlacement.serverSupportsV3();
             bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
             option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
@@ -66,7 +64,7 @@ public final class GhastPrinter {
     boolean enabled;
     public void print(){enabled=true;Configs.Core.WORK_SWITCH.setBooleanValue(false);}
 
-    public boolean continuous(){return continuous;}
+    public boolean continuous(){return GhastPlacement.clientAllowsV3();}
     public void pause(){enabled=false;Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
     public void close() {
         if(closed)return;closed=true;

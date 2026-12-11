@@ -17,7 +17,7 @@ final class BuildCellLedger {
     static final int RECEIPT_WINDOW=12,MAX_SILENT_V3=3;
     private record ProtocolIntent(BlockState wanted,int tick,int attempts){}
     private final Map<BlockPos,ProtocolIntent> protocolIntents=new HashMap<>();
-    private long v3Confirmed;
+    long v3Confirmed;
     private final Set<BlockPos> consecutiveSilentV3Cells=new HashSet<>();
     final Map<BlockPos,BlockState> adjustmentBefore=new HashMap<>(),lastNativeFailure=new HashMap<>();
     final Set<BlockPos> nativePlacement=new HashSet<>(),missed=new LinkedHashSet<>(),localTried=new HashSet<>();
@@ -43,7 +43,10 @@ final class BuildCellLedger {
         if(actual.isAir())return false;
         var intent=protocolIntents.remove(pos);
         if(intent==null || intent.wanted()!=wanted)return false;
-        if(matches){v3Confirmed++;consecutiveSilentV3Cells.clear();return false;}
+        if(matches){
+            if(BuildProtocol.encode(pos,wanted).x!=pos.getX()){v3Confirmed++;consecutiveSilentV3Cells.clear();}
+            return false;
+        }
         return GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD
             && rememberNative(pos,wanted,threshold);
     }
@@ -56,7 +59,7 @@ final class BuildCellLedger {
         protocolIntents.remove(pos);rememberNative(pos,wanted,samples);
         consecutiveSilentV3Cells.add(pos.immutable());return true;
     }
-    boolean shouldRejectAirProtocol(){return v3Confirmed==0 || consecutiveSilentV3Cells.size()>=3;}
+    boolean shouldRejectAirProtocol(){return consecutiveSilentV3Cells.size()>=3;}
     boolean rememberNative(BlockPos pos,BlockState wanted,int threshold){
         if(!nativePlacementStates.contains(wanted)){
             var samples=nativeEvidence.computeIfAbsent(wanted,key->new HashSet<>());

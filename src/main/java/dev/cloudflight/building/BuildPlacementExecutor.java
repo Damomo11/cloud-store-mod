@@ -15,24 +15,32 @@ final class BuildPlacementExecutor {
     private final GhastBuilder run;
     private final Minecraft mc=Minecraft.getInstance();
     private BlockPos breaking;
-    private int miningSince;
+    private int miningSince,switchedTick=-1;
     boolean dispatching;
+    private BlockHitResult dispatchHit;
+    private boolean packetSent;
 
     BuildPlacementExecutor(GhastBuilder run){this.run=run;}
     boolean mining(){return breaking!=null;}
     void stopMining(){if(breaking!=null){breaking=null;if(mc.gameMode!=null)mc.gameMode.stopDestroyBlock();}}
 
-    static boolean selectSlot(Minecraft mc,Item item){
-        if(GhastBuilder.mergingInventory())return false;
+    private int candidateSlot(Item item){
+        if(GhastBuilder.mergingInventory())return -1;
         var player=mc.player;var inv=player.getInventory();
-        if(player.containerMenu!=player.inventoryMenu || !player.containerMenu.getCarried().isEmpty())return false;
-        if(matches(player.getMainHandItem(),item))return true;
-        for(int slot=0;slot<36;slot++)if(matches(inv.getItem(slot),item)){
-            if(slot<9)inv.setSelectedSlot(slot);
-            else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId,slot,inv.getSelectedSlot(),ContainerInput.SWAP,player);
-            return matches(player.getMainHandItem(),item);
-        }
-        return false;
+        if(player.containerMenu!=player.inventoryMenu || !player.containerMenu.getCarried().isEmpty())return -1;
+        if(matches(player.getMainHandItem(),item))return inv.getSelectedSlot();
+        if(switchedTick==run.ticks)return -1;
+        for(int slot=0;slot<36;slot++)if(matches(inv.getItem(slot),item))return slot;
+        return -1;
+    }
+    boolean selectSlot(Item item){
+        int slot=candidateSlot(item);if(slot<0)return false;
+        var player=mc.player;var inv=player.getInventory();
+        if(slot==inv.getSelectedSlot())return true;
+        switchedTick=run.ticks;
+        if(slot<9)inv.setSelectedSlot(slot);
+        else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId,slot,inv.getSelectedSlot(),ContainerInput.SWAP,player);
+        return matches(player.getMainHandItem(),item);
     }
     private static boolean matches(ItemStack stack,Item item){return item==Items.AIR?stack.isEmpty():stack.is(item)
         && (stack.isDamageableItem() || ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()));}
@@ -81,16 +89,17 @@ final class BuildPlacementExecutor {
                 var item=GhastBuildTools.adjustmentItem(wanted,actual);
                 if(item==Items.FIRE_CHARGE && run.stock.toolHeld(Items.FLINT_AND_STEEL))item=Items.FLINT_AND_STEEL;
                 if(item==null){run.deferUnchanged(pos,"没有安全的状态交互");continue;}
-                if(!selectSlot(mc,item))continue;
+                int slot=candidateSlot(item);if(slot<0)continue;
                 if(kind==GhastBlockInteraction.Kind.FLUID){
-                    var result=GhastWaterlogging.use(mc,pos,actual,item);
-                    if(result==GhastWaterlogging.Result.SENT)intent(pos,actual);
-                    else if(result==GhastWaterlogging.Result.BLOCKED)run.deferUnchanged(pos,"水桶未瞄准可交互表面");
+                    var click=GhastWaterlogging.click(player,eye,pos,actual,item);
+                    if(click==null){run.deferUnchanged(pos,"水桶未瞄准可交互表面");continue;}
+                    if(!selectSlot(item))continue;
+                    useAimed(pos,actual,click,item,true);
                 }else{
                     var hit=item instanceof BlockItem block && item==actual.getBlock().asItem()
-                        ?stackHit(pos,wanted,actual,block,reach):GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);
-                    if(hit==null)continue;
-                    use(pos,actual,hit);
+                        ?stackHit(eye,pos,wanted,actual,block,player.getInventory().getItem(slot),reach):GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);
+                    if(hit==null || !selectSlot(item))continue;
+                    use(pos,actual,hit,item,false,false);
                 }
                 return;
             }
@@ -99,32 +108,37 @@ final class BuildPlacementExecutor {
                 if(!GhastMiningGuard.safe(pos))continue;
                 var hit=GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);if(hit==null)continue;
                 if(actual.getDestroySpeed(mc.level,pos)<0){run.deferUnchanged(pos,"错误方块不可破坏");continue;}
-                intent(pos,null);if(mc.gameMode.startDestroyBlock(pos,hit.getDirection())){breaking=pos;miningSince=run.ticks;}
+                if(mc.gameMode.startDestroyBlock(pos,hit.getDirection())){run.cells.recordIntent(pos,run.ticks,null,false);breaking=pos;miningSince=run.ticks;}
                 return;
             }
             var stack=run.stock.requiredItem(pos,wanted);if(stack.isEmpty())continue;
-            var item=stack.getItem();if(GhastBuilder.waitingForMaterialSwitch(actual,new Item[]{item}) || !selectSlot(mc,item))continue;
-            if(run.mapArt() && !run.mapSession.allowAttempt(pos,wanted,actual))continue;
-            if(run.motion.continuous && !GhastBuilder.nativePlacement(pos,wanted) && GhastBuilder.mapSupport(pos)==null){
-                use(pos,null,new BlockHitResult(BuildProtocol.encode(pos,wanted),Direction.UP,pos,false),true);
+            var item=stack.getItem();if(GhastBuilder.waitingForMaterialSwitch(actual,new Item[]{item}))continue;
+            int slot=candidateSlot(item);if(slot<0)continue;
+            if(run.mapArt() && !run.mapSession.canAttempt(pos,wanted,actual))continue;
+            if(run.usesAirProtocol(pos,wanted)){
+                var hit=BuildProtocol.hit(pos,wanted);
+                if(!selectSlot(item) || !use(pos,null,hit,item,true,false))continue;
             }else if(item instanceof BlockItem block){
-                var click=GhastNativePlacement.click(player,pos,wanted,block);
+                var click=GhastNativePlacement.click(player,eye,pos,wanted,block,player.getInventory().getItem(slot));
                 if(click==null){
-                    if(GhastPlacement.onlyInteractiveSupports(player,pos))run.deferUnchanged(pos,"仅有会触发交互的支撑面，不发送右键");
+                    boolean interactive=GhastPlacement.onlyInteractiveSupports(player,pos);
+                    String reason=interactive?"仅有会触发交互的支撑面，不发送右键":"当前工位没有可见且能生成目标状态的支撑面与朝向";
+                    run.recordLocal("native_click_unavailable",Map.of("target",pos.toShortString(),"wanted",wanted.toString(),"eye",eye.toString(),"reason",reason));
+                    if(interactive)run.deferUnchanged(pos,reason);
                     continue;
                 }
-                float yaw=player.getYRot(),pitch=player.getXRot();
-                try{look(click.yaw(),click.pitch());use(pos,null,click.hit());}finally{look(yaw,pitch);}
+                if(!selectSlot(item) || !useAimed(pos,null,click,item,false))continue;
             }else continue;
+            if(run.mapArt())run.mapSession.attempted(pos);
             run.lastMaterialTarget=pos;run.lastPrintMaterial=item;
             if(++sent==4)return;
         }
     }
-    private BlockHitResult stackHit(BlockPos pos,BlockState wanted,BlockState actual,BlockItem item,double reach){
+    BlockHitResult stackHit(Vec3 eye,BlockPos pos,BlockState wanted,BlockState actual,BlockItem item,ItemStack stack,double reach){
         var player=mc.player;
         for(var face:Direction.values()){
-            var hit=GhastPlacement.placementHit(mc.level,player,player.getEyePosition(),pos,face,reach,candidate->{
-                var context=item.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(player,InteractionHand.MAIN_HAND,player.getMainHandItem(),candidate));
+            var hit=GhastPlacement.placementHit(mc.level,player,eye,pos,face,reach,candidate->{
+                var context=item.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,candidate));
                 if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())return null;
                 var next=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
                 return next!=null && GhastBlockInteraction.advanced(wanted,actual,next)?candidate:null;
@@ -137,12 +151,26 @@ final class BuildPlacementExecutor {
         var player=mc.player;player.setYRot(yaw);player.setXRot(pitch);
         player.connection.send(new ServerboundMovePlayerPacket.Rot(yaw,pitch,player.onGround(),player.horizontalCollision));
     }
-    private void intent(BlockPos pos,BlockState before){run.cells.recordIntent(pos,run.ticks,before,false);}
-    private void use(BlockPos pos,BlockState before,BlockHitResult hit){
-        use(pos,before,hit,false);
+    private boolean useAimed(BlockPos pos,BlockState before,GhastNativePlacement.Click click,Item item,boolean bucket){
+        var player=mc.player;float yaw=player.getYRot(),pitch=player.getXRot();
+        try{look(click.yaw(),click.pitch());return use(pos,before,click.hit(),item,false,bucket);}finally{look(yaw,pitch);}
     }
-    private void use(BlockPos pos,BlockState before,BlockHitResult hit,boolean protocol){
-        run.cells.recordIntent(pos,run.ticks,before,protocol);dispatching=true;
-        try{mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);}finally{dispatching=false;}
+    void sentUse(BlockHitResult hit){if(dispatching && hit==dispatchHit)packetSent=true;}
+    private boolean use(BlockPos pos,BlockState before,BlockHitResult hit,Item item,boolean protocol,boolean bucket){
+        int slot=mc.player.getInventory().getSelectedSlot();
+        dispatchHit=bucket?null:hit;packetSent=false;dispatching=true;
+        try{
+            if(bucket)mc.gameMode.useItem(mc.player,InteractionHand.MAIN_HAND);
+            else mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
+        }finally{dispatching=false;dispatchHit=null;}
+        if(!packetSent)return false;
+        int attempt=run.cells.recordIntent(pos,run.ticks,before,protocol);
+        if(run.mapSession.sampleIntent(attempt)){
+            var point=hit.getLocation();
+            run.recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),"face",hit.getDirection().name(),
+                "hit",List.of(point.x,point.y,point.z),"inside",hit.isInside(),"nativePlacement",!protocol,"slot",slot,
+                "item",net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString(),"attempt",attempt,"tick",run.ticks));
+        }
+        return true;
     }
 }

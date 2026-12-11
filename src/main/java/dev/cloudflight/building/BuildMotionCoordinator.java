@@ -47,11 +47,10 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     public int nextStopIndex(){return stop;}
     public int activeLegIndex(){return activeLeg;}
     public BlockPos approachTarget(){return retryTarget;}
-    public boolean continuousMode(){return continuous;}
     boolean effectiveContinuous(){return continuous && !stationaryFallback;}
     void degradeCruise(String reason){
         if(!effectiveContinuous())return;
-        stationaryFallback=true;fallbackProgress=false;discardApproach();session.flight.fixedCamera(false);
+        stationaryFallback=true;fallbackProgress=false;discardApproach();
         session.faultEvent(LOCAL_RECOVER,"cruise_degraded_to_stationary",Map.of("reason",reason,"layer",session.layer,"confirmed",session.confirmed));
     }
     void rejectAirProtocol(BlockPos pos,BlockState wanted){
@@ -246,7 +245,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             && !session.freshIntent(e.getKey()) && session.stock.inspectWork(e,have)==GhastBuilder.Work.READY
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
             && placementClears(e.getKey(),e.getValue(),session.mount().position())
-            && (GhastPlacement.rangeOnly(continuous,GhastBuilder.nativePlacement(e.getKey(),e.getValue()),MC.level.getBlockState(e.getKey()))||session.canClickFrom(e.getKey(),e.getValue(),eye)))
+            && session.canClickFrom(e.getKey(),e.getValue(),eye))
             .min(Comparator.comparingDouble(e->eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))));
         if(neighbor.isEmpty())return false;
         session.liveTarget=retryTarget=neighbor.get().getKey();session.priorityTarget=null;session.lastProgress=session.ticks;return true;
@@ -292,7 +291,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var eye=MC.player.getEyePosition();var ghast=session.mount();var wanted=session.cells.current.get(best);
         var stopEye=eye.add(ghast.getDeltaMovement().scale(10));double reach=MC.player.blockInteractionRange()-.4;
         if(session.phase().equals("cruise") && eye.distanceTo(Vec3.atCenterOf(best))<reach && stopEye.distanceTo(Vec3.atCenterOf(best))<reach
-                && GhastPlacement.rangeOnly(continuous,GhastBuilder.nativePlacement(best,wanted),MC.level.getBlockState(best))
+                && session.usesAirProtocol(best,wanted)
                 && placementClears(best,wanted,ghast.position())){
             repairTarget=null;retryTarget=best;session.lastProgress=session.ticks;
             session.transition("print","滑停时补齐交互范围内的普通方块");session.printer.print();
@@ -318,7 +317,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         if(session.retryingLayer||session.finishingLayer){
             if(retryTarget!=null && session.cells.current.containsKey(retryTarget)){
                 var wanted=session.cells.current.get(retryTarget);
-                if(BuildTime.now()-session.lastPlace<300){session.printer.pause();session.flight.coast();session.status="等待当前目标放置回执";return;}
+                if(session.freshIntent(retryTarget)){session.printer.pause();session.flight.coast();session.status="等待当前目标放置回执";return;}
                 if(session.plan.matchesAt(retryTarget,wanted,MC.level.getBlockState(retryTarget))){
                     session.printer.pause();session.flight.coast();session.transition("confirm","当前目标已放置，等待服务端确认");return;
                 }
@@ -521,9 +520,8 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             var point=LayerSweep.detour(eyePoint(),session.liveTarget!=null?next:null,LayerWorkRoute.point(repairTarget),safe);
             if(missedFaceTarget==null)repairSearch.prefer(new Vec3(point.x()-eyeOffset.x,workY,point.z()-eyeOffset.z));
         }
-        var actual=MC.level.getBlockState(repairTarget);boolean nativeClick=GhastBuilder.nativePlacement(repairTarget,wanted);
-        boolean rangeOnly=GhastPlacement.rangeOnly(continuous,nativeClick,actual);
-        var click=rangeOnly?null:session.clickTest(repairTarget,wanted,actual,nativeClick);
+        boolean rangeOnly=session.usesAirProtocol(repairTarget,wanted);
+        var click=session.clickTest(repairTarget,wanted);
         repairSearch.tick((from,to)->{
             if(rejectedExit(from,to))return false;
             boolean clear=session.flight.clearPath(ghast,from,to);if(!session.flight.pathLoaded())repairUnloaded=true;return clear;
@@ -531,7 +529,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(!MC.level.hasChunkAt(BlockPos.containing(stand))){repairUnloaded=true;return false;}
             if(missedFaceTarget!=null && stand.distanceToSqr(missedFaceStand)<.4*.4)return false;
             var eye=stand.add(eyeOffset);if(eye.distanceToSqr(target)>reach*reach)return false;
-            return placementClears(repairTarget,wanted,stand) && (rangeOnly || click.test(eye));
+            return placementClears(repairTarget,wanted,stand) && click.test(eye);
         },(from,to)->{
             if(rejectedExit(from,to))return false;
             boolean clear=session.flight.clearEntry(ghast,to);if(!session.flight.pathLoaded())repairUnloaded=true;return clear;
@@ -592,7 +590,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     }
     public boolean stationaryPlacement(BlockPos pos,BlockState wanted){
         var actual=MC.level.getBlockState(pos);
-        return GhastPlacement.stationary(wanted,actual,GhastBuilder.nativePlacement(pos,wanted));
+        return GhastPlacement.stationary(wanted,actual,!session.usesAirProtocol(pos,wanted));
     }
     double recoverCruiseSpeed(double wanted){
         if(cruiseLimitTick<0)cruiseLimit=wanted;
@@ -639,7 +637,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             retryTarget=null;var eye=MC.player.getEyePosition();double reach=MC.player.blockInteractionRange()-.35;var loose=GhastInventory.counts(false);
             boolean local=session.nearby(eye,null,reach).anyMatch(e->eye.distanceTo(Vec3.atCenterOf(e.getKey()))<reach && session.placeable(e.getKey(),e.getValue())
                 && !session.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && session.stock.hasWorkMaterial(e,loose)
-                && (GhastPlacement.rangeOnly(continuous,GhastBuilder.nativePlacement(e.getKey(),e.getValue()),MC.level.getBlockState(e.getKey()))||session.mapSession.realFace(e.getKey())!=null));
+                && session.canClickFrom(e.getKey(),e.getValue(),eye));
             if(local && !session.flight.movingBetweenStops()){session.lastProgress=session.ticks;session.transition("print","在已核实工位继续处理附近余项");session.printer.print();return;}
             session.printer.pause();session.flight.coast();nextStop();return;
         }
@@ -797,15 +795,20 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         double reach=MC.player.blockInteractionRange()-.25;
         var eye=MC.player.getEyePosition();
-        var local=session.nearby(eye,null,reach).filter(e->session.placeable(e.getKey(),e.getValue())
+        var nearby=session.nearby(eye,null,reach).filter(e->session.placeable(e.getKey(),e.getValue())
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
-            && !session.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())) && toggleVisible(e,eye)).toList();
+            && !session.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey()))).toList();
+        var local=nearby.stream().filter(entry->toggleVisible(entry,eye)).toList();
         var loose=GhastInventory.counts(false);
         if(session.stock.dueRefill(MC.player.getEyePosition(),reach,loose))return;
+        if(local.isEmpty()){
+            if(session.executor.mining() || session.cells.pendingEvidence.stream().anyMatch(session::freshIntent))return;
+            if(!nearby.isEmpty())session.recordLocal("print_no_click_face",Map.of("eye",eye.toString(),"targets",nearby.stream().limit(8).map(entry->entry.getKey().toShortString()).toList()));
+        }
         // A parked mount may settle just outside a usable face even when its planned stand was valid.
         var wanted=retryTarget==null?null:session.cells.current.get(retryTarget);
         if(wanted!=null && !retryTarget.equals(missedFaceTarget) && !session.freshIntent(retryTarget)
-                && MC.level.getBlockState(retryTarget).canBeReplaced() && GhastBuilder.nativePlacement(retryTarget,wanted)
+                && MC.level.getBlockState(retryTarget).canBeReplaced() && !session.usesAirProtocol(retryTarget,wanted)
                 && session.stock.hasWorkMaterial(Map.entry(retryTarget,wanted),loose) && !session.canClickFrom(retryTarget,wanted,eye)){
             missedFaceTarget=repairTarget=retryTarget;missedFaceStand=session.mount().position();retryTarget=null;repairSearch=null;
             session.printer.pause();session.flight.coast();session.transition("fly","停稳后放置面受遮挡，换到相邻可用工位");return;
@@ -818,14 +821,14 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(session.hasSelectedBatch()){session.printer.pause();session.transition("choose","本批缺料位置合并到下次取货");return;}
             session.stock.supply=null;session.stock.back("supply");return;
         }
-        if(local.isEmpty() && BuildTime.now()-session.lastPlace>300) {moveAfterPrint(equipment);return;}
+        if(local.isEmpty()){moveAfterPrint(equipment);return;}
         if(session.executor.mining() && session.ticks-session.lastProgress<400)return;
         if(session.ticks-session.lastProgress>80) {
             session.recordLocal("print_stalled",Map.of("layer",session.layer,"localRemaining",local.size(),"targets",local.stream().map(e->e.getKey().toShortString()).toList(),
                 "details",local.stream().limit(8).map(e->Map.of("position",e.getKey().toShortString(),"wanted",e.getValue().toString(),
                     "actual",MC.level.getBlockState(e.getKey()).toString(),"hasMaterial",session.stock.hasWorkMaterial(e,loose),
                     "hasSupport",GhastProjectionPlan.hasSupport(MC.level,e.getKey(),e.getValue()),
-                    "attempts",session.cells.placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",GhastBuilder.nativePlacement(e.getKey(),e.getValue()))).toList()));
+                    "attempts",session.cells.placeAttempts.getOrDefault(e.getKey(),0),"nativePlacement",!session.usesAirProtocol(e.getKey(),e.getValue()))).toList()));
             // A stalled stand does not prove every nearby target failed placement.
             // Keep untried blocks available at the next stand; route and per-block limits remain authoritative.
             // A failed special stop must advance, rather than resume and immediately stop at the same target.
@@ -834,10 +837,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
     }
     boolean toggleVisible(Map.Entry<BlockPos,BlockState> e,Vec3 eye){
-        var actual=MC.level.getBlockState(e.getKey());
-        if(actual.canBeReplaced() && GhastBuilder.nativePlacement(e.getKey(),e.getValue()))return session.canClickFrom(e.getKey(),e.getValue(),eye);
-        return !actual.is(e.getValue().getBlock()) || GhastBuildTools.adjustmentItem(e.getValue(),actual)!=Items.AIR
-            || session.canClickFrom(e.getKey(),e.getValue(),eye);
+        return session.canClickFrom(e.getKey(),e.getValue(),eye);
     }
     boolean raiseForPlacement(GhastEquipment equipment) {
         if(session.retryingLayer)return false;

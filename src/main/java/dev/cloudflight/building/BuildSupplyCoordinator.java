@@ -20,7 +20,6 @@ final class BuildSupplyCoordinator {
         int nextStopIndex();
         int activeLegIndex();
         BlockPos approachTarget();
-        boolean continuousMode();
         boolean stationaryPlacement(BlockPos pos,BlockState wanted);
         void discardApproach();
     }
@@ -387,8 +386,7 @@ final class BuildSupplyCoordinator {
                 continue;
             }
             if(!due)continue;
-            if(!GhastPlacement.rangeOnly(site.continuousMode(),GhastBuilder.nativePlacement(p,state),MC.level.getBlockState(p))
-                    && !session.canClickFrom(p,state,eye))continue;
+            if(!session.canClickFrom(p,state,eye))continue;
             session.refillTarget=p;
             session.recordLocal("in_range_refill",Map.of("position",p.toShortString(),"layer",session.layer,"replacement",session.cells.replacements.contains(p)));
             back("supply");

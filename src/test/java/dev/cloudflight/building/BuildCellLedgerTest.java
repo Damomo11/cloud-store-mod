@@ -42,6 +42,7 @@ public final class BuildCellLedgerTest {
         check(!cells.observeProtocolReceipt(first,stone,air,false,2) && cells.observeProtocolReceipt(first,stone,wrong,false,2),"early air snapshot masked a later V3 wrong-block receipt");
         cells.recordIntent(second,14,null,true);
         check(!cells.observeProtocolReceipt(second,stone,wrong,true,2),"accepted equivalent state trained a rejection");
+        check(cells.v3Confirmed==0,"a plain stone echo is not evidence of property decoding");
         cells.recordIntent(second,15,null,false);
         check(!cells.observeProtocolReceipt(second,stone,wrong,false,2),"non-V3 action trained a rejection");
         int sent=15;
@@ -65,6 +66,20 @@ public final class BuildCellLedgerTest {
         check(cells.queueShortage(first)==BuildCellLedger.Shortage.EXHAUSTED && cells.current.containsKey(first) && cells.nextBatch.isEmpty(),"exhausted cell re-funded or lost before deferral");
         cells.retire(first);cells.reopenCell(first,stone,true);
         check(cells.queueShortage(first)==BuildCellLedger.Shortage.QUEUED,"retired cell retained shortage history");
+        var log=Blocks.OAK_LOG.defaultBlockState();var logPos=second.east();cells.current.put(logPos,log);
+        cells.recordIntent(logPos,200,null,false);cells.observeProtocolReceipt(logPos,log,log,true,1);
+        check(cells.v3Confirmed==0,"native oriented placement proved V3");
+        cells.recordIntent(logPos,201,null,true);cells.observeProtocolReceipt(logPos,log,log,true,1);
+        cells.observeProtocolReceipt(logPos,log,log,true,1);
+        check(cells.v3Confirmed==1,"oriented V3 echo missing or counted twice");
+        cells.current.put(second,stone);
+        for(int index=0;index<3;index++){
+            var pos=first.north(index+1);cells.current.put(pos,stone);
+            for(int attempt=0;attempt<3;attempt++)cells.recordIntent(pos,210+12*attempt,null,true);
+            check(cells.learnSilentProtocol(pos,stone,air,246,3) && cells.nativePlacement.contains(pos),"silent cell not learned");
+            cells.recordIntent(second,247,null,true);cells.observeProtocolReceipt(second,stone,stone,true,1);
+            check(cells.shouldRejectAirProtocol()==(index==2),"global degradation needs three distinct silent positions since proof");
+        }
         System.out.println("Passed atomic ledger transitions, printer identity, late evidence, rollback and layer boundaries");
     }
 }

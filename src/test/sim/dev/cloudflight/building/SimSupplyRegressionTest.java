@@ -146,7 +146,7 @@ final class SimSupplyRegressionTest {
                 if(before<0 && !sim.inventory.clicks.isEmpty())before=sim.quotes;
                 if(sim.run.stock.inventory.merging()){
                     check(before==sim.quotes && sim.orders.isEmpty(),"disputed slot funded an order: "+fault);
-                    check(!BuildPlacementExecutor.selectSlot(mc,Items.BEDROCK) && GhastBuilder.waitingForMaterialSwitch(Blocks.AIR.defaultBlockState(),new net.minecraft.world.item.Item[]{Items.DIRT}),"material switch during dispute: "+fault);
+                    check(!sim.run.executor.selectSlot(Items.BEDROCK) && GhastBuilder.waitingForMaterialSwitch(Blocks.AIR.defaultBlockState(),new net.minecraft.world.item.Item[]{Items.DIRT}),"material switch during dispute: "+fault);
                 }
             }
             check(before>=0 && !GhastBuilder.active(),"merge did not finish: "+fault+" "+sim.journal.lastFault);

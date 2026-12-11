@@ -68,11 +68,12 @@ final class MapArtSession {
         if(now<nextMapPacketSample)return false;
         nextMapPacketSample=now+5000;return true;
     }
-    boolean allowAttempt(BlockPos pos,BlockState wanted,BlockState actual){
-        if(needsMapFace(pos,wanted) && actual.canBeReplaced() && realFace(pos)==null)return false;
+    boolean canAttempt(BlockPos pos,BlockState wanted,BlockState actual){
+        return !actual.canBeReplaced() || !needsMapFace(pos,wanted) || realFace(pos)!=null;
+    }
+    void attempted(BlockPos pos){
         run.plan.map.attempted(pos);
         if(!provenAir && !airProbeRejected && run.motion.continuous && airProbe==null && noNeighbor(pos))airProbe=pos.immutable();
-        return true;
     }
     boolean allowed(BlockPos pos,BlockState wanted,boolean printingStrip){
         if(!active())return true;
@@ -193,7 +194,7 @@ final class MapArtSession {
         for(var side:Direction.values())if(!MC.level.hasChunkAt(p.relative(side))||!MC.level.getBlockState(p.relative(side)).canBeReplaced())return false;
         return true;
     }
-    private boolean needsMapFace(BlockPos p,BlockState wanted){
+    boolean needsMapFace(BlockPos p,BlockState wanted){
         if(!run.motion.continuous||airProbeRejected||nativePlacement(p,wanted))return true;
         return !provenAir && (!noNeighbor(p) || airProbe!=null&&!airProbe.equals(p));
     }

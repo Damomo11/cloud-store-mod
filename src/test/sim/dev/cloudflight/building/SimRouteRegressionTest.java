@@ -20,6 +20,7 @@ import static dev.cloudflight.building.SimClient.*;
 
 final class SimRouteRegressionTest {
     static void run(int limit)throws Throwable{
+        SimCheckpointATest.run(limit);
         unsupportedProtocol(limit);
         locallySilentProtocol(limit);
         interruptedProtocol(limit);
@@ -32,10 +33,11 @@ final class SimRouteRegressionTest {
     private static void unsupportedProtocol(int limit)throws Throwable{
         var sim=new BuildSimEngine("v3_silent",1,limit);sim.v3Supported=false;sim.minDelay=1;sim.maxDelay=4;
         var first=new BlockPos(0,64,0);var stone=Blocks.STONE.defaultBlockState();
-        for(int layer=0;layer<2;layer++)blueprint.put(first.above(layer),layer==0?stone:Blocks.OAK_LOG.defaultBlockState());
+        var layers=List.of(Blocks.STONE,Blocks.OAK_LOG,Blocks.DIRT,Blocks.COBBLESTONE);
+        for(int layer=0;layer<layers.size();layer++)blueprint.put(first.above(layer),layers.get(layer).defaultBlockState());
         blocks.put(first.below(),stone);sim.execute();
-        check(sim.silentRejects==BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==2 && sim.count("printer_protocol_silent")==1
-            && sim.count("cruise_degraded_to_stationary")==1 && !sim.run.motion.continuous && sim.delivered==2,"silent V3 did not fall back across layers: "+sim.journal.events);
+        check(sim.silentRejects==3*BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==4 && sim.count("printer_protocol_silent")==1
+            && sim.count("printer_protocol_silent_cell")==2 && sim.count("cruise_degraded_to_stationary")==1 && !sim.run.motion.continuous && sim.delivered==4,"silent V3 did not fall back across layers: "+sim.journal.events);
     }
     private static void locallySilentProtocol(int limit)throws Throwable{
         var sim=new BuildSimEngine("v3_silent_cell",1,limit);sim.minDelay=1;sim.maxDelay=4;
@@ -47,11 +49,11 @@ final class SimRouteRegressionTest {
     }
     private static void interruptedProtocol(int limit)throws Throwable{
         var sim=new BuildSimEngine("v3_silent_streak",1,limit);var first=new BlockPos(0,64,0);
-        var layers=List.of(Blocks.STONE,Blocks.OAK_LOG,Blocks.DIRT,Blocks.STONE,Blocks.COBBLESTONE,Blocks.ANDESITE,Blocks.GRANITE,Blocks.STONE);
+        var layers=List.of(Blocks.STONE,Blocks.OAK_LOG,Blocks.DIRT,Blocks.BIRCH_LOG,Blocks.COBBLESTONE,Blocks.ANDESITE,Blocks.GRANITE,Blocks.STONE);
         blocks.put(first.below(),Blocks.STONE.defaultBlockState());
         for(int layer=0;layer<layers.size();layer++){
             var pos=first.above(layer);var block=layers.get(layer);blueprint.put(pos,block.defaultBlockState());
-            if(block!=Blocks.STONE)sim.silentV3Cells.add(pos);
+            if(block!=Blocks.STONE && block!=Blocks.BIRCH_LOG)sim.silentV3Cells.add(pos);
         }
         sim.execute();
         check(sim.silentRejects==5*BuildCellLedger.MAX_SILENT_V3 && sim.nativeClicks==6 && sim.count("printer_protocol_silent_cell")==4

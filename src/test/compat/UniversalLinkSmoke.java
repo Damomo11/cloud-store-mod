@@ -53,6 +53,10 @@ public final class UniversalLinkSmoke {
    if(Arrays.stream(input.getDeclaredMethods()).noneMatch(m->m.getName().contains("flightConsole$build")))throw new AssertionError("Building input lock missing: "+name);
   }
   boolean printerSupported=(boolean)Class.forName("dev.cloudflight.compat.PrinterCapabilities",true,loader).getMethod("supported").invoke(null);
+  if(game.equals("26.1.2")||game.equals("26.3")){
+   boolean sendHook=Arrays.stream(nativeClass.apply("net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl").getDeclaredMethods()).anyMatch(method->method.getName().contains("flightConsole$sentUse"));
+   if(sendHook!=printerSupported)throw new AssertionError("Wrong placement send hook selection: "+game);
+  }
   if(!printerSupported && (game.equals("26.1.2") || game.equals("26.3"))) {
    var controls=Class.forName("dev.cloudflight.building.BuildInput",true,loader);
    var background=controls.getDeclaredField("background");background.setAccessible(true);boolean previous=background.getBoolean(null);
