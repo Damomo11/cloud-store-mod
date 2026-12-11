@@ -53,7 +53,7 @@ public final class GhastPrinter {
             bool(Configs.Placement.PRINT_USE_PACKET,false);
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
             integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));
-            integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,2);
+            integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,1);
             PrinterGate.install(()->usesEmt() && GhastBuilder.permits(),(items,count)->false,pos -> pos instanceof BlockPos p && GhastBuilder.contains(p));
         }catch(RuntimeException | LinkageError error){
             try{close();}catch(RuntimeException restore){error.addSuppressed(restore);}
@@ -66,7 +66,7 @@ public final class GhastPrinter {
     public void refreshProjection(){fi.dy.masa.litematica.util.SchematicWorldRefresher.INSTANCE.updateAll();}
     public void refreshProjection(BlockPos pos){fi.dy.masa.litematica.util.SchematicWorldRefresher.INSTANCE.markSchematicChunkForRenderUpdate(pos);}
     public void layer(int y) {
-        pause();Configs.Placement.PLACE_SAME_ITEM_FIRST.setBooleanValue(GhastBuilder.stripActive());
+        pause();Configs.Placement.PLACE_SAME_ITEM_FIRST.setBooleanValue(true);
         var range=DataManager.getRenderLayerRange();range.setAxis(Direction.Axis.Y);range.setLayerMode(LayerMode.ALL_BELOW);
         if(range.shouldFollowPlayer())range.toggleShouldFollowPlayer();range.setLayerBelow(y);
     }

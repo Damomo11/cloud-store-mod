@@ -2,9 +2,11 @@ package dev.cloudflight.building;
 
 import dev.cloudflight.mixin.NativePrinterBlockItemAccessor;
 import java.util.*;
+import java.util.function.Supplier;
 import me.aleksilassila.litematica.printer.printer.action.Action;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.*;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -15,18 +17,33 @@ import net.minecraft.world.phys.*;
 public final class GhastNativePlacement {
     private GhastNativePlacement(){}
     record Click(BlockHitResult hit,float yaw,float pitch){}
+    private static void look(LocalPlayer player,float yaw,float pitch,float headYaw){
+        player.setYRot(yaw);player.setXRot(pitch);player.setYHeadRot(headYaw);
+    }
+    private static void sendLook(LocalPlayer player,float yaw,float pitch){
+        player.connection.send(new ServerboundMovePlayerPacket.Rot(yaw,pitch,player.onGround(),player.horizontalCollision));
+    }
+    public static <T> T useAimed(LocalPlayer player,float yaw,float pitch,Supplier<T> action){
+        float originalYaw=player.getYRot(),originalPitch=player.getXRot(),originalHead=player.getYHeadRot();
+        try{
+            look(player,yaw,pitch,yaw);sendLook(player,yaw,pitch);
+            return action.get();
+        }finally{
+            look(player,originalYaw,originalPitch,originalHead);sendLook(player,originalYaw,originalPitch);
+        }
+    }
     static Click click(LocalPlayer player,BlockPos pos,BlockState wanted,BlockItem item){
         return click(player,player.getEyePosition(),pos,wanted,item,player.getMainHandItem());
     }
     static Click click(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,BlockItem item,ItemStack stack){
         var world=player.level();var reach=player.blockInteractionRange();
-        float yaw=player.getYRot(),pitch=player.getXRot();
+        float yaw=player.getYRot(),pitch=player.getXRot(),head=player.getYHeadRot();
         try{
             int looks=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16)?28:20;
             java.util.function.Function<BlockHitResult,Click> tryHit=hit->{
                 for(int pose=-1;pose<looks;pose++){
-                    player.setYRot(pose<0?yaw:pose<12?pose%4*90:looks==28?(pose-12)*22.5f:(pose-12)*45+22.5f);
-                    player.setXRot(pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80);
+                    float aim=pose<0?yaw:pose<12?pose%4*90:looks==28?(pose-12)*22.5f:(pose-12)*45+22.5f;
+                    look(player,aim,pose<0?pitch:pose<4||pose>=12?0:pose<8?80:-80,aim);
                     var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
                     if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
                     var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
@@ -35,6 +52,12 @@ public final class GhastNativePlacement {
                 }
                 return null;
             };
+            var actual=world.getBlockState(pos);
+            if(!actual.isAir() && actual.canBeReplaced() && (!GhastPlacement.interactiveSupport(player,pos) || GhastPlacement.bypassesSupport(player)))
+                for(var face:Direction.values()){
+                    var click=GhastPlacement.placementHit(world,player,eye,pos,face,reach,tryHit);
+                    if(click!=null)return click;
+                }
             java.util.function.Function<Direction,Click> trySide=side->GhastPlacement.placementHit(world,player,eye,pos.relative(side),side.getOpposite(),reach,tryHit);
             var interactive=EnumSet.noneOf(Direction.class);
             for(var side:Direction.values()){
@@ -53,7 +76,7 @@ public final class GhastNativePlacement {
             if(lantern!=null){var click=tryHit.apply(lantern);if(click!=null)return click;}
             if(GhastPlacement.bypassesSupport(player))for(var side:interactive){var click=trySide.apply(side);if(click!=null)return click;}
             return null;
-        }finally{player.setYRot(yaw);player.setXRot(pitch);}
+        }finally{look(player,yaw,pitch,head);}
     }
     public static Action select(LocalPlayer player,BlockPos pos,BlockState wanted,Action action){
         var items=action.getRequiredItems(wanted.getBlock());
@@ -75,7 +98,7 @@ public final class GhastNativePlacement {
         if(sides.isEmpty())return blocked?null:action;
         sides.sort(Comparator.comparing(side->GhastPlacement.interactiveSupport(player,pos.relative(side))));
         var offsets=new EnumMap<Direction,Vec3>(action.getSides());
-        float yaw=player.getYRot(),pitch=player.getXRot();
+        float yaw=player.getYRot(),pitch=player.getXRot(),head=player.getYHeadRot();
         try{
             // First test the guide unchanged. Then try the four horizontal directions and vertical camera angles.
             boolean rotation=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16);
@@ -87,7 +110,7 @@ public final class GhastNativePlacement {
                     action.setLookDirection(facing,pose<4?facing:pose<8?Direction.UP:Direction.DOWN);
                 }
                 var look=action.getPlayerLook();
-                player.setYRot(look==null?yaw:look.yaw());player.setXRot(look==null?pitch:look.pitch());
+                if(look==null)look(player,yaw,pitch,head);else look(player,look.yaw(),look.pitch(),look.yaw());
                 for(var side:sides){
                     var facing=look==null?side.getOpposite():Direction.fromYRot(look.yaw());
                     float turn=(facing.toYRot()+90f)%360f;
@@ -106,6 +129,6 @@ public final class GhastNativePlacement {
                 }
             }
             return null;
-        }finally{player.setYRot(yaw);player.setXRot(pitch);}
+        }finally{look(player,yaw,pitch,head);}
     }
 }

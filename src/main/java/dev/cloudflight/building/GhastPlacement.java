@@ -163,8 +163,12 @@ public final class GhastPlacement {
         return support(state)!=null && (!(state.getBlock() instanceof FaceAttachedHorizontalDirectionalBlock)
             || state.getValue(BlockStateProperties.ATTACH_FACE)==AttachFace.WALL);
     }
+    public static boolean stationary(BlockState actual){
+        return !actual.isAir() && !actual.canBeReplaced();
+    }
+    /** Stop requirement for native callers without per-click aim. The cruise coordinator tests the actual cell instead. */
     public static boolean stationary(BlockState wanted,BlockState actual,boolean nativePlacement){
-        return !actual.isAir() && !actual.canBeReplaced() || nativePlacement && !faceOnly(wanted);
+        return stationary(actual) || nativePlacement && !faceOnly(wanted);
     }
     /** EMT's ordinary V3 air placement queues a ranged click, without a mouse-ray requirement. */
     public static boolean rangeOnly(boolean continuous,boolean nativePlacement,BlockState actual){

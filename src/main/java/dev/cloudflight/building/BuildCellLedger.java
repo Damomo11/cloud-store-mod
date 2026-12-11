@@ -53,11 +53,12 @@ final class BuildCellLedger {
     boolean awaitingProtocol(BlockPos pos,int tick){
         var intent=protocolIntents.get(pos);return intent!=null && tick-intent.tick()<RECEIPT_WINDOW;
     }
-    boolean learnSilentProtocol(BlockPos pos,BlockState wanted,BlockState actual,int tick,int samples){
+    boolean learnSilentProtocol(BlockPos pos,BlockState wanted,BlockState actual,int tick){
         var intent=protocolIntents.get(pos);
         if(!actual.isAir() || intent==null || intent.wanted()!=wanted || intent.attempts()<MAX_SILENT_V3 || awaitingProtocol(pos,tick))return false;
-        protocolIntents.remove(pos);rememberNative(pos,wanted,samples);
-        consecutiveSilentV3Cells.add(pos.immutable());return true;
+        var cell=pos.immutable();
+        protocolIntents.remove(cell);nativePlacement.add(cell);
+        consecutiveSilentV3Cells.add(cell);return true;
     }
     boolean shouldRejectAirProtocol(){return consecutiveSilentV3Cells.size()>=3;}
     boolean rememberNative(BlockPos pos,BlockState wanted,int threshold){

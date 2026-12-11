@@ -51,10 +51,11 @@ public final class BuildCellLedgerTest {
             for(int attempt=1;attempt<=BuildCellLedger.MAX_SILENT_V3;attempt++){
                 sent+=BuildCellLedger.RECEIPT_WINDOW;cells.recordIntent(second,sent,null,true);
                 cells.receive(second,state,air,false);
-                check(!cells.learnSilentProtocol(second,state,air,sent+1,1) && cells.awaitingProtocol(second,sent+1),"early air trained twice or skipped receipt grace");
-                check(cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW,1)==(attempt==BuildCellLedger.MAX_SILENT_V3),"wrong silent rejection threshold");
+                check(!cells.learnSilentProtocol(second,state,air,sent+1) && cells.awaitingProtocol(second,sent+1),"early air trained twice or skipped receipt grace");
+                check(cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW)==(attempt==BuildCellLedger.MAX_SILENT_V3),"wrong silent rejection threshold");
             }
-            check(!cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW,1) && cells.nativePlacementStates.contains(state),"silent evidence reused or not learned");
+            check(!cells.learnSilentProtocol(second,state,air,sent+BuildCellLedger.RECEIPT_WINDOW) && cells.nativePlacement.contains(second)
+                && !cells.nativePlacementStates.contains(state),"silence did not stay local to the cell");
             check(!cells.shouldRejectAirProtocol(),"reopened states at one position counted as distinct silent cells");
             cells.confirmCell(second);
         }
@@ -76,9 +77,10 @@ public final class BuildCellLedgerTest {
         for(int index=0;index<3;index++){
             var pos=first.north(index+1);cells.current.put(pos,stone);
             for(int attempt=0;attempt<3;attempt++)cells.recordIntent(pos,210+12*attempt,null,true);
-            check(cells.learnSilentProtocol(pos,stone,air,246,3) && cells.nativePlacement.contains(pos),"silent cell not learned");
+            check(cells.learnSilentProtocol(pos,stone,air,246) && cells.nativePlacement.contains(pos),"silent cell not learned");
             cells.recordIntent(second,247,null,true);cells.observeProtocolReceipt(second,stone,stone,true,1);
             check(cells.shouldRejectAirProtocol()==(index==2),"global degradation needs three distinct silent positions since proof");
+            check(!cells.nativePlacementStates.contains(stone),"silence counted as wrong-state echo evidence");
         }
         System.out.println("Passed atomic ledger transitions, printer identity, late evidence, rollback and layer boundaries");
     }

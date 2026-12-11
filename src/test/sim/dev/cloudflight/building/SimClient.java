@@ -7,6 +7,7 @@ import fi.dy.masa.litematica.world.WorldSchematic;
 import java.lang.invoke.*;
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.client.*;
 import net.minecraft.client.multiplayer.*;
@@ -43,6 +44,7 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.Type;
 
 public final class SimClient {
+    static final double MEASURED_FLYING_SPEED=Math.sqrt(.03348227/(3.9*5/3));
     static Minecraft mc;
     static LocalPlayer rider;
     static HappyGhast ghast;
@@ -61,6 +63,7 @@ public final class SimClient {
     private static float sentYaw,sentPitch;
     private static Input serverInput=Input.EMPTY;
     static int inputPackets,collisions;
+    static Consumer<Packet<?>> packetProbe;
     static float health;
     private static WorldBorder border;
     private static LevelLightEngine daylight;
@@ -163,6 +166,7 @@ public final class SimClient {
     public static final class Connection {
         public static net.minecraft.network.HashedPatchMap.HashGenerator decoratedHashOpsGenenerator(){return Object::hashCode;}
         public static void send(Packet<?> packet){
+            if(packetProbe!=null)packetProbe.accept(packet);
             if(packet instanceof ServerboundUseItemOnPacket use){
                 GhastBuilder.sentUse(use);BuildSimEngine.active.lastUse=dev.cloudflight.compat.MinecraftCompat.hit(use);GhastBuilder.record("place_packet",Map.of());
             }else if(packet instanceof ServerboundUseItemPacket)GhastBuilder.sentUse(packet);
@@ -256,6 +260,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        packetProbe=null;
         set(screenOwner,"screen",null);
         blockEntities.clear();frames.clear();
         for(var level:List.of(mc.level,projection))level.getRandom().setSeed(0L);
@@ -269,7 +274,7 @@ public final class SimClient {
         });
         rider.containerMenu=new net.minecraft.world.inventory.InventoryMenu(rider.getInventory(),true,rider);set(rider,"inventoryMenu",rider.containerMenu);
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
-        rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
+        rider.setYRot(0);rider.setXRot(0);rider.setYHeadRot(0);ghast.setYRot(0);position(start);
     }
     static void position(Vec3 foot){
         boolean driving=rider.getVehicle()==ghast;

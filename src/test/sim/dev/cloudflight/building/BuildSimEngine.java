@@ -46,7 +46,7 @@ public final class BuildSimEngine {
     double loss;
     boolean drifted,stockLost,dismounted;
     boolean v3Supported=true,interceptScreens;
-    final Set<BlockPos> silentV3Cells=new HashSet<>();
+    final Set<BlockPos> silentV3Cells=new HashSet<>(),dropNextPlacement=new HashSet<>();
     int silentRejects,openedScreens;
     int sequence,vetoes;
     boolean vetoUse;
@@ -262,7 +262,7 @@ public final class BuildSimEngine {
         if(!inFlight.add(pos))return InteractionResult.PASS;
         attempts++;
         send(()->{
-            inFlight.remove(pos);if(random.nextDouble()<loss){drops++;return;}
+            inFlight.remove(pos);if(dropNextPlacement.remove(pos) || random.nextDouble()<loss){drops++;return;}
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
@@ -281,17 +281,18 @@ public final class BuildSimEngine {
         });return InteractionResult.SUCCESS;
     }
     private BlockState serverPlacement(BlockItem block,ItemStack stack,InteractionHand hand,BlockHitResult hit,BlockPos pos){
-        float yaw=rider.getYRot(),pitch=rider.getXRot();
+        float yaw=rider.getYRot(),pitch=rider.getXRot(),head=rider.getYHeadRot();
         try{
-            readingServer=true;rider.setYRot(serverYaw);rider.setXRot(serverPitch);
+            readingServer=true;rider.setYRot(serverYaw);rider.setXRot(serverPitch);rider.setYHeadRot(serverYaw);
             var clicked=hit.getBlockPos();var support=serverState(clicked);
             if(interceptScreen(clicked))return null;
-            if((!v3Supported || silentV3Cells.contains(pos)) && clicked.equals(pos) && support.isAir()){silentRejects++;return null;}
+            var wanted=blueprint.get(pos);boolean protocol=wanted!=null && BuildProtocol.isEncoded(hit,pos,wanted);
+            if((!v3Supported || silentV3Cells.contains(pos)) && protocol && support.isAir()){silentRejects++;return null;}
             var ctx=block.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(rider,hand,stack,hit));
             if(ctx==null || !ctx.canPlace() || !pos.equals(ctx.getClickedPos()))return null;
             var state=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)block).flightConsole$placementState(ctx);
             if(state==null)return null;
-            if(!hit.getBlockPos().equals(pos) || !serverState(pos).canBeReplaced()){nativeClicks++;return state;}
+            if(!protocol || !serverState(pos).canBeReplaced()){nativeClicks++;return state;}
             state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
                 new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
             if(state!=null && !scenario.equals("litematic") && !scenario.equals("v3_golden")){
@@ -299,7 +300,7 @@ public final class BuildSimEngine {
                 if(block.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
             }
             return state;
-        }finally{readingServer=false;rider.setYRot(yaw);rider.setXRot(pitch);}
+        }finally{readingServer=false;rider.setYRot(yaw);rider.setXRot(pitch);rider.setYHeadRot(head);}
     }
     private boolean interceptScreen(BlockPos clicked){
         if(!interceptScreens || serverInputSneaking() || !canInteract(clicked) || !opensMenu(serverState(clicked),clicked))return false;

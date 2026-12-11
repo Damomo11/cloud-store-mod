@@ -136,6 +136,7 @@ public final class GhastBuilder {
         var click=run.emtClick(hit);
         if(click==null)return InteractionResult.FAIL;
         var pos=click.pos();
+        if(!run.motion.allowsPlacementMotion(pos,click.before()))return InteractionResult.FAIL;
         if(GhastBlockInteraction.difference(click.wanted(),click.before())==GhastBlockInteraction.Kind.USE && run.freshIntent(pos)
                 || run.cells.awaitingProtocol(pos,run.ticks))return InteractionResult.FAIL;
         if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){
@@ -156,7 +157,8 @@ public final class GhastBuilder {
         if(wanted==null || plan.matchesAt(pos,wanted,before) || !onPass(pos) || !placeable(pos,wanted)
                 || player.isPassenger() && !pos.equals(hit.getBlockPos()) && GhastPlacement.interactiveSupport(player,hit.getBlockPos())
                 || mapArt() && !mapSession.canAttempt(pos,wanted,before))return null;
-        return new EmtClick(pos.immutable(),wanted,before,pos.equals(hit.getBlockPos()) && usesAirProtocol(pos,wanted),held,hit,player.getInventory().getSelectedSlot(),ticks);
+        boolean protocol=usesAirProtocol(pos,wanted) && BuildProtocol.isEncoded(hit,pos,wanted);
+        return new EmtClick(pos.immutable(),wanted,before,protocol,held,hit,player.getInventory().getSelectedSlot(),ticks);
     }
     public static boolean active(){return running;}
     public static void sentUse(net.minecraft.network.protocol.Packet<?> packet){
@@ -559,19 +561,14 @@ public final class GhastBuilder {
         var wanted=run.targetAt(p);
         if(wanted!=null && MC.isSameThread()){
             var actual=MC.level.getBlockState(p);
-            if(run.plan.matchesAt(p,wanted,actual))return false;
+            if(run.plan.matchesAt(p,wanted,actual) || !run.motion.allowsPlacementMotion(p,actual))return false;
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(!run.mapArt() && (kind==GhastBlockInteraction.Kind.CONTEXT || kind==GhastBlockInteraction.Kind.FLUID))return false;
             if(!run.mapArt() && kind==GhastBlockInteraction.Kind.USE && run.phase().equals("print")
                     && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && emptyHandSlot(MC.player)>=0)return false;
         }
-        if(wanted!=null && MC.isSameThread() && run.phase().equals("print") && run.mount().getDeltaMovement().lengthSqr()>.0004
-                && !run.usesAirProtocol(p,wanted))return false;
         if(wanted!=null && MC.isSameThread() && !run.mapSession.allowed(p,wanted,run.phase().equals("strip")))return false;
-        return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted))
-            && !(run.motion.continuous && run.phase().equals("cruise")
-                && (nativePlacement(p,wanted) && !GhastPlacement.faceOnly(wanted)
-                    || MC.isSameThread() && run.motion.stationaryPlacement(p,wanted)));
+        return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted));
     }
     BlockState targetAt(BlockPos p) {
         return cells.current.get(p);
@@ -610,9 +607,6 @@ public final class GhastBuilder {
                 || run.cells.current.get(p)!=wanted || run.freshIntent(p) || MC.level.getBlockState(p)!=actual
                 || MC.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(p))>=Math.pow(MC.player.blockInteractionRange()-.35,2))return;
         run.deferUnchanged(p,reason);
-    }
-    private boolean rememberNative(BlockPos pos,BlockState wanted) {
-        return cells.rememberNative(pos,wanted,mapArt()?3:1);
     }
     public static void observeWorkItems(BlockPos pos,BlockState actual,Item[] items) {
         var run=instance;if(!permits() || run==null || run.targetAt(pos)==null)return;
@@ -756,7 +750,7 @@ public final class GhastBuilder {
         var layer=run.plan.targets().get(p.getY());
         boolean matches=run.plan.matchesAt(p,expected,state);
         var receipt=run.cells.receive(p,expected,state,matches);
-        if(run.cells.observeProtocolReceipt(p,expected,state,matches,1))
+        if(run.cells.observeProtocolReceipt(p,expected,state,matches,2))
             record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",expected.toString(),
                 "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
         if(receipt.expected()){
@@ -914,7 +908,6 @@ public final class GhastBuilder {
         cells.targets.values().forEach(row->row.forEach((p,state)->{
             var actual=MC.level.getBlockState(p);
             if(GhastProjectionPlan.requiresRepair(state,actual))cells.replacements.add(p.immutable());
-            if(GhastPrinter.protocolRejected(state,actual))rememberNative(p,state);
         }));
     }
     static final class NoSupplySpace extends IllegalStateException {

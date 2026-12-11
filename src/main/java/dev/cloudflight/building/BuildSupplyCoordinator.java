@@ -20,7 +20,7 @@ final class BuildSupplyCoordinator {
         int nextStopIndex();
         int activeLegIndex();
         BlockPos approachTarget();
-        boolean stationaryPlacement(BlockPos pos,BlockState wanted);
+        boolean stationaryPlacement(BlockPos pos);
         void discardApproach();
     }
     private final Worksite site;
@@ -353,7 +353,7 @@ final class BuildSupplyCoordinator {
         if(leg<=first||leg>=points.size())return -1;
         var a=leg<2?site.sweep().start:points.get(leg-2);var b=points.get(leg-1);
         boolean natural=LayerSweep.turn(a,b,points.get(leg))>1 || site.sweep().batches.get(leg-1).stream()
-            .anyMatch(q->session.cells.current.containsKey(q)&&site.stationaryPlacement(q,session.cells.current.get(q)));
+            .anyMatch(q->session.cells.current.containsKey(q)&&site.stationaryPlacement(q));
         return natural && b.distance(LayerWorkRoute.point(target))<=site.sweep().radiusAt(leg)+3 ? leg-1 : -1;
     }
     boolean refillAtStop(Map<Item,Long> loose){

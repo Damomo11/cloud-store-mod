@@ -12,12 +12,12 @@ import static dev.cloudflight.building.BuildSimEngine.check;
 import static dev.cloudflight.building.SimClient.*;
 
 final class SimLayerOptimizationTest {
-    private static final double MEASURED_RIDE_ACCELERATION=.03348227;
     static void run(int limit)throws Throwable{
         supportBeforeWork(limit);
         flyToStand(limit,false);flyToStand(limit,true);
         for(int delay=0;delay<=3;delay++)descend(limit,delay);
         heightPlans();
+        SimDirectionalCruiseTest.run(limit);
     }
 
     private static void supportBeforeWork(int limit)throws Throwable{
@@ -84,7 +84,7 @@ final class SimLayerOptimizationTest {
         var start=new Vec3(0,66,0);var goal=start.add(0,0,35);
         var flyingSpeed=ghast.getAttribute(Attributes.FLYING_SPEED);
         double originalSpeed=flyingSpeed.getBaseValue();
-        flyingSpeed.setBaseValue(Math.sqrt(MEASURED_RIDE_ACCELERATION/(3.9*5/3)));
+        flyingSpeed.setBaseValue(MEASURED_FLYING_SPEED);
         position(start);
         if(wide)sim.run.flight.route(List.of(goal));else sim.run.flight.followPass(start,goal);
         double cruise=0,furthest=start.z;

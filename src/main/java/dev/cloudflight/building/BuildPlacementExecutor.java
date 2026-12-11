@@ -3,7 +3,6 @@ package dev.cloudflight.building;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
@@ -114,7 +113,7 @@ final class BuildPlacementExecutor {
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             var manual=run.plan.manualPlacementReason(pos,wanted,actual);
             if(manual!=null){if(!companion)run.deferUnchanged(pos,manual);continue;}
-            if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks,run.mapArt()?3:1)){
+            if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks)){
                 if(run.cells.shouldRejectAirProtocol()){run.motion.rejectAirProtocol(pos,wanted);return;}
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
@@ -195,13 +194,8 @@ final class BuildPlacementExecutor {
         }
         return null;
     }
-    private void look(float yaw,float pitch){
-        var player=mc.player;player.setYRot(yaw);player.setXRot(pitch);
-        player.connection.send(new ServerboundMovePlayerPacket.Rot(yaw,pitch,player.onGround(),player.horizontalCollision));
-    }
     private boolean useAimed(BlockPos pos,BlockState before,GhastNativePlacement.Click click,Item item,boolean bucket){
-        var player=mc.player;float yaw=player.getYRot(),pitch=player.getXRot();
-        try{look(click.yaw(),click.pitch());return use(pos,before,click.hit(),item,false,bucket);}finally{look(yaw,pitch);}
+        return GhastNativePlacement.useAimed(mc.player,click.yaw(),click.pitch(),()->use(pos,before,click.hit(),item,false,bucket));
     }
     void sentUse(BlockHitResult hit){if(dispatching && hit==dispatchHit)packetSent=true;}
     private boolean use(BlockPos pos,BlockState before,BlockHitResult hit,Item item,boolean protocol,boolean bucket){

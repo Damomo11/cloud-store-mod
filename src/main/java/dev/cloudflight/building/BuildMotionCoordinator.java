@@ -162,7 +162,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             var ghast=session.mount();var offset=driverOffset();
             var from=new LayerRoute.Point(ghast.getX()+offset.x,ghast.getZ()+offset.z);
             var parked=new HashSet<BlockPos>();
-            if(effectiveContinuous())session.cells.current.forEach((p,state)->{if(stationaryPlacement(p,state))parked.add(p);});
+            if(effectiveContinuous())for(var pos:session.cells.current.keySet())if(!session.freshIntent(pos) && stationaryPlacement(pos))parked.add(pos);
             var body=ghast.getBoundingBox();
             double clearance=Math.hypot(body.getXsize()/2+.8,body.getZsize()/2+.8)+offset.horizontalDistance();
             double upper=tallCells.isEmpty()?radius:Math.min(radius,radiusAt(upperWorkY));
@@ -270,7 +270,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             var center=LayerWorkRoute.point(p);
             if(next!=null){
                 var window=LayerSweep.window(from,next,center,radius);
-                if(window!=null && (from.distance(center)>radius || duringLeg && !stationaryPlacement(p,wanted)
+                if(window!=null && (from.distance(center)>radius || duringLeg && !stationaryPlacement(p)
                         && window.leave()*from.distance(next)>session.mount().getDeltaMovement().horizontalDistance()*10+.5))continue;
             }
             candidates.add(p);
@@ -544,7 +544,10 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(!MC.level.hasChunkAt(BlockPos.containing(stand))){repairUnloaded=true;return false;}
             if(missedFaceTarget!=null && stand.distanceToSqr(missedFaceStand)<.4*.4)return false;
             var eye=stand.add(eyeOffset);if(eye.distanceToSqr(target)>reach*reach)return false;
-            return placementClears(repairTarget,wanted,stand) && click.test(eye);
+            if(!placementClears(repairTarget,wanted,stand) || !click.test(eye))return false;
+            double margin=GhastFlight.ARRIVAL_RADIUS;
+            return missedFaceTarget==null || rangeOnly || click.test(eye.add(margin,0,0)) && click.test(eye.add(-margin,0,0))
+                && click.test(eye.add(0,0,margin)) && click.test(eye.add(0,0,-margin));
         },(from,to)->{
             if(rejectedExit(from,to))return false;
             boolean clear=session.flight.clearEntry(ghast,to);if(!session.flight.pathLoaded())repairUnloaded=true;return clear;
@@ -603,11 +606,18 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         session.transition("settle",reason+" · 先停稳");
     }
     boolean stationaryPlacement(Map.Entry<BlockPos,BlockState> target){
-        return stationaryPlacement(target.getKey(),target.getValue());
+        return stationaryPlacement(target.getKey());
     }
-    public boolean stationaryPlacement(BlockPos pos,BlockState wanted){
-        var actual=MC.level.getBlockState(pos);
-        return GhastPlacement.stationary(wanted,actual,!session.usesAirProtocol(pos,wanted));
+    public boolean stationaryPlacement(BlockPos pos){
+        return stationaryPlacement(pos,MC.level.getBlockState(pos));
+    }
+    private boolean stationaryPlacement(BlockPos pos,BlockState actual){
+        return GhastPlacement.stationary(actual) || session.cells.placeAttempts.getOrDefault(pos,0)>0
+            || session.cells.missed.contains(pos) || session.retryingLayer || session.finishingLayer;
+    }
+    boolean allowsPlacementMotion(BlockPos pos,BlockState actual){
+        return !stationaryPlacement(pos,actual) || !(continuous && session.phase().equals("cruise")
+            || session.phase().equals("print") && session.mount().getDeltaMovement().lengthSqr()>.0004);
     }
     double recoverCruiseSpeed(double wanted){
         if(cruiseLimitTick<0)cruiseLimit=wanted;
@@ -635,7 +645,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(!incoming && exit==null)continue;
             if(!MC.level.hasChunkAt(p))return 0;
             if(session.plan.matchesAt(p,state,MC.level.getBlockState(p)))continue;
-            if(incoming && (exit==null || stationaryPlacement(p,state)))return 0;
+            if(incoming && (exit==null || stationaryPlacement(p)))return 0;
             // Work that stays in reach after the turn has a later placement window on the straight.
             if(exit!=null && exit.leave()*length<=LayerSweep.TURN_ZONE)
                 room=Math.min(room,Math.max(0,radius-LayerSweep.segmentGap(target,bend,onward)));
@@ -706,7 +716,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach).toList();
         boolean refillStop=!session.hasSelectedBatch() && session.stock.refillLeg>=0 && activeLeg==session.stock.refillLeg && session.plannedShortage!=null && session.cells.current.containsKey(session.plannedShortage);
         boolean stopAtGoal=!session.flight.movingBetweenStops() && (session.liveTarget!=null || refillStop || GhastFlight.workAtGoal(goal,eyeOffset,
-            ready.stream().filter(this::stationaryPlacement).filter(e->toggleVisible(e,eyeAtGoal))
+            ready.stream().filter(e->!session.freshIntent(e.getKey()) && stationaryPlacement(e) && toggleVisible(e,eyeAtGoal))
                 .map(e->Vec3.atCenterOf(e.getKey())).toList(),reach));
         if(moving.isEmpty())session.localVisibleSince=0;else if(session.localVisibleSince==0)session.localVisibleSince=session.ticks;
         if(!moving.isEmpty() && session.ticks-Math.max(session.lastProgress,session.localVisibleSince)>40) {
@@ -792,7 +802,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
                     "targets",ready.stream().filter(this::stationaryPlacement).map(e->e.getKey().toShortString()).toList()));
                 // glide(stopAtGoal=true) already verified five stable ticks and the coasting endpoint.
                 session.lastProgress=session.ticks;
-                session.transition("print","已停稳，集中放置需要原生交互或修正状态的方块");session.printer.print();
+                session.transition("print","已停稳，处理修正或补放");session.printer.print();
             }
             else if(!session.stock.refillAtStop(loose))nextStop();
         }

@@ -6,8 +6,11 @@ import fi.dy.masa.litematica.util.EasyPlaceProtocol;
 import java.util.*;
 import me.aleksilassila.litematica.printer.config.Configs;
 import me.aleksilassila.litematica.printer.printer.ActionManager;
+import me.aleksilassila.litematica.printer.printer.PlayerLook;
 import me.aleksilassila.litematica.printer.utils.*;
 import net.minecraft.core.*;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.world.*;
 import net.minecraft.world.item.*;
@@ -31,6 +34,7 @@ public final class EmtBackendTest {
             protocol.setOptionListValue(original);Configs.Print.EASY_PLACE_PROTOCOL.setBooleanValue(true);
             Configs.Placement.PRINT_USE_PACKET.setBooleanValue(true);Configs.Print.BREAK_WRONG_BLOCK.setBooleanValue(false);
             Configs.Print.BREAK_WRONG_STATE_BLOCK.setBooleanValue(false);
+            Configs.Placement.PLACE_SAME_ITEM_FIRST.setBooleanValue(false);Configs.Placement.ITEM_SWITCH_INTERVAL.setIntegerValue(2);
             Configs.Core.WORK_SWITCH.setBooleanValue(true);
             var range=fi.dy.masa.litematica.data.DataManager.getRenderLayerRange();var mode=range.getLayerMode();var axis=range.getAxis();int below=range.getLayerBelow();
             var gates=new LinkedHashMap<java.lang.reflect.Field,Object>();
@@ -48,11 +52,14 @@ public final class EmtBackendTest {
             printer.print();check(Configs.Core.WORK_SWITCH.getBooleanValue(),"EMT never enabled");
             queue();printer.pause();check(empty() && !Configs.Core.WORK_SWITCH.getBooleanValue(),"pause did not clear queue/switch");
             printer.disableProtocol();check(!Configs.Print.EASY_PLACE_PROTOCOL.getBooleanValue(),"disableProtocol");
-            printer.layer(64);printer.print();queue();set(BreakUtils.INSTANCE,"breakPos",POS);
+            printer.layer(64);
+            check(Configs.Placement.PLACE_SAME_ITEM_FIRST.getBooleanValue() && Configs.Placement.ITEM_SWITCH_INTERVAL.getIntegerValue()==1,"layer lost material batching");
+            printer.print();queue();set(BreakUtils.INSTANCE,"breakPos",POS);
             check(printer.mining(),"missing real EMT destroy target");printer.close();printer.close();
             check(!printer.mining() && empty() && !Configs.Core.WORK_SWITCH.getBooleanValue(),"close left EMT running");
             check(protocol.getOptionListValue()==original && Configs.Print.EASY_PLACE_PROTOCOL.getBooleanValue() && Configs.Placement.PRINT_USE_PACKET.getBooleanValue()
                 && !Configs.Print.BREAK_WRONG_BLOCK.getBooleanValue() && !Configs.Print.BREAK_WRONG_STATE_BLOCK.getBooleanValue(),"prior configs not restored");
+            check(!Configs.Placement.PLACE_SAME_ITEM_FIRST.getBooleanValue() && Configs.Placement.ITEM_SWITCH_INTERVAL.getIntegerValue()==2,"material configs not restored");
             check(range.getLayerMode()==mode && range.getAxis()==axis && range.getLayerBelow()==below,"render range not restored");
             for(var gate:gates.entrySet())check(gate.getKey().get(null)==gate.getValue(),"gate not restored: "+gate.getKey());
         }
@@ -65,7 +72,7 @@ public final class EmtBackendTest {
         check(GhastBuilder.usesEmt() && GhastBuilder.permits(),"parked EMT not permitted");return sim;
     }
     private static void bridge()throws Exception{
-        var sim=fixture(Blocks.STONE);var run=sim.run;var air=hit(POS,Direction.DOWN);var support=POS.below();
+        var sim=fixture(Blocks.STONE);var run=sim.run;var air=BuildProtocol.hit(POS,blueprint.get(POS));var support=POS.below();
         check(ConfigUtils.isPrinterEnable(),"ownership denied permitted EMT");
         run.chunkWait="wait";check(!ConfigUtils.isPrinterEnable(),"EMT allowed while not permitted");run.chunkWait="";
         System.setProperty("tslhub.nativeExecutor","true");
@@ -83,12 +90,56 @@ public final class EmtBackendTest {
         blocks.remove(POS);run.ticks+=BuildCellLedger.RECEIPT_WINDOW;
         var face=hit(support,Direction.UP);GhastBuilder.sentUse(packet(face));
         check(run.cells.placeAttempts.get(POS)==2 && !run.cells.awaitingProtocol(POS,run.ticks),"direct neighbor packet fallback");
-        for(int attempt=3;attempt<=8;attempt++){check(before(face)==InteractionResult.PASS,"bounded retry "+attempt);GhastBuilder.sentUse(packet(face));}
+        var direct=hit(POS,Direction.UP);check(before(direct)==InteractionResult.PASS,"vanilla same-cell click rejected");
+        GhastBuilder.sentUse(packet(direct));check(!run.cells.awaitingProtocol(POS,run.ticks),"vanilla same-cell click counted as V3");
+        for(int attempt=4;attempt<=8;attempt++){check(before(face)==InteractionResult.PASS,"bounded retry "+attempt);GhastBuilder.sentUse(packet(face));}
         check(before(face)==InteractionResult.FAIL && "CELL_DEFER".equals(sim.journal.lastDeferred.get("faultLevel")) && sim.count("place_intent")==8,"ninth attempt did not defer");
         run.printer.close();
         sim=fixture(Blocks.STRIPPED_OAK_LOG);run=sim.run;blocks.put(POS,Blocks.OAK_LOG.defaultBlockState());sim.inventory.stock(0,new ItemStack(Items.IRON_AXE));
         check(before(air)==InteractionResult.PASS,"axe click incorrectly redirected");GhastBuilder.sentUse(packet(air));
         check(run.cells.placeAttempts.containsKey(POS),"missing in-place axe intent");run.printer.close();
+    }
+    private static void directionalClick(boolean protocol,boolean fail)throws Exception{
+        var sim=new BuildSimEngine("v3_golden",1,1000);sim.minDelay=sim.maxDelay=0;
+        var wanted=(protocol?Blocks.OAK_STAIRS:Blocks.CHEST).defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING,Direction.EAST);
+        var support=POS.below();blueprint.put(POS,wanted);blocks.put(support,Blocks.STONE.defaultBlockState());
+        var item=wanted.getBlock().asItem();sim.inventory.stock(0,new ItemStack(item,16));BackendTestFixture.cruise(sim,64);
+        check(GhastBuilder.contains(POS),"new directional target was excluded from cruise");
+        var manager=ActionManager.INSTANCE;var aim=new PlayerLook(Direction.WEST.toYRot(),7);
+        float yaw=47,pitch=-9;
+        rider.setYRot(yaw);rider.setXRot(pitch);rider.setYHeadRot(22);ghast.setYRot(32);ghast.setXRot(4);
+        var velocity=ghast.getDeltaMovement();
+        check(manager.queueClick(protocol?POS:support,Direction.UP,new Vec3(.2,0,.3),false,1,new Item[]{item},ActionManager.ActionSource.PRINT,false),"failed to queue real EMT click");
+        if(protocol){manager.hitModifier=LitematicaUtils.usePrecisionPlacement(POS,wanted);manager.useProtocol=true;
+            check(BuildProtocol.encode(POS,wanted).equals(manager.hitModifier),"EMT V3 hit differs from backend encoder");}
+        manager.setLook(aim);
+        check(manager.look==null,"queued aim leaked to EMT packet override");
+        BackendTestFixture.rotation(new ServerboundMovePlayerPacket.Rot(yaw,pitch,rider.onGround(),rider.horizontalCollision),yaw,pitch);
+        if(!protocol){set(manager,"needWaitModifyLook",true);time++;position(ghast.position().add(.85,0,0));}
+        var packets=new ArrayList<Packet<?>>();var failure=new IllegalStateException("test click failure");long sendTick=time;
+        packetProbe=packet->{
+            if(packet instanceof ServerboundMovePlayerPacket.Rot || packet instanceof ServerboundUseItemOnPacket)packets.add(packet);
+            if(packet instanceof ServerboundUseItemOnPacket){
+                check(time==sendTick && rider.getYRot()==aim.yaw() && rider.getXRot()==aim.pitch() && rider.getYHeadRot()==aim.yaw()
+                    && manager.look==null,"EMT use did not see isolated same-tick aim");
+                if(fail)throw failure;
+            }
+        };
+        try{check(manager.sendQueue(rider).isSent() && !fail,"EMT wait/stale guard dropped aimed click");}
+        catch(IllegalStateException error){if(!fail || error!=failure)throw error;}
+        finally{packetProbe=null;}
+        check(packets.size()==3 && packets.get(1) instanceof ServerboundUseItemOnPacket,"wrong EMT click sequence: "+packets);
+        BackendTestFixture.rotation(packets.getFirst(),aim.yaw(),aim.pitch());BackendTestFixture.rotation(packets.getLast(),yaw,pitch);
+        check(time==sendTick && rider.getYRot()==yaw && rider.getXRot()==pitch && rider.getYHeadRot()==22 && manager.look==null
+            && ghast.getYRot()==32 && ghast.getXRot()==4 && ghast.getDeltaMovement().equals(velocity),"aim changed rider or mount heading");
+        if(!fail){
+            if(!protocol)check(sim.lastUse.getLocation().distanceTo(Vec3.atCenterOf(support).add(0,.5,0).add(new Vec3(.2,0,.3).yRot(180f).scale(.5)))<1e-6,
+                "isolating look changed native hit offset: "+sim.lastUse.getLocation());
+            check(empty() && sim.run.cells.awaitingProtocol(POS,sim.run.ticks)==protocol,"real EMT send was not classified correctly");
+            sim.drain();check(sim.serverState(POS)==wanted && serverYaw==yaw && serverPitch==pitch,"wrong server placement or restored aim");
+        }
+        sim.run.printer.close();
+        System.out.println("EMT_ATOMIC_LOOK_OK v3="+protocol+" exception="+fail+" packets="+packets.size());
     }
     private static void fallback()throws Exception{
         var sim=fixture(Blocks.STONE,Blocks.DIRT,Blocks.COBBLESTONE);var run=sim.run;
@@ -123,7 +174,9 @@ public final class EmtBackendTest {
         check(run.cells.placeAttempts.getOrDefault(POS,0)==1 && run.cells.adjustmentBefore.get(POS)==closed && sim.count("place_intent")==1,"empty hand did not record exactly one send");run.printer.close();
     }
     public static void main(String[] args)throws Exception{
-        BackendTestFixture.start();Class.forName(Configs.class.getName());settings();bridge();fallback();companion();
+        BackendTestFixture.start();Class.forName(Configs.class.getName());settings();bridge();
+        directionalClick(false,false);directionalClick(true,false);directionalClick(false,true);
+        fallback();companion();
         System.out.println("EMT config lifecycle, ownership, mounted shift, send ledger, retry, silent V3 and mining PASS");
     }
 }

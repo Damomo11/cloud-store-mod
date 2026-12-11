@@ -12,6 +12,9 @@ final class BuildProtocol {
     static Vec3 encode(BlockPos pos,BlockState wanted){
         return BuildProtocolEncoder.apply(pos,wanted,Vec3.atLowerCornerOf(pos));
     }
+    static boolean isEncoded(BlockHitResult hit,BlockPos pos,BlockState wanted){
+        return pos.equals(hit.getBlockPos()) && hit.getLocation().equals(encode(pos,wanted));
+    }
     static Direction face(BlockState wanted){
         var support=GhastPlacement.support(wanted);
         if(support!=null)return support.getOpposite();
