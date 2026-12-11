@@ -424,6 +424,8 @@ public final class BuildSimEngine {
         if(args.length==4){replay(Path.of(args[3]),limit);return;}
         if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
         if(args[0].equals("environment"))return;
+        if(args[0].equals("all") || args[0].equals("checkpoint_c"))SimCheckpointCTest.run(limit);
+        if(args[0].equals("checkpoint_c"))return;
         if(args[0].equals("all") || args[0].equals("supply_regressions"))SimSupplyRegressionTest.run(limit);
         if(args[0].equals("supply_regressions"))return;
         if(args[0].equals("all") || args[0].equals("route_regressions"))SimRouteRegressionTest.run(limit);

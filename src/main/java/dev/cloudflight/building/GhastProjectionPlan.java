@@ -12,8 +12,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
+import net.minecraft.world.item.StandingAndWallBlockItem;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -67,6 +69,7 @@ public final class GhastProjectionPlan {
         }
     }
     private final Set<BlockPos> obstructed=new HashSet<>();
+    final Set<BlockPos> manualTargets=new LinkedHashSet<>();
     private final GhastTargetWorld targetWorld;
     private final fi.dy.masa.litematica.world.WorldSchematic projected;
     private final List<Bounds> boxes;
@@ -116,9 +119,7 @@ public final class GhastProjectionPlan {
         var obstacles=otherBounds();
         if(blocks.keySet().stream().anyMatch(p->obstacles.stream().anyMatch(b->b.contains(p))))throw new IllegalStateException("地图画当前施工段与其他投影重叠");
         for(var state:new LinkedHashSet<>(blocks.values())){
-            var items=costs.computeIfAbsent(state,v->List.copyOf(MaterialCache.getInstance().getItems(v)));
-            if(items.isEmpty()||items.stream().allMatch(ItemStack::isEmpty))throw new IllegalStateException("地图画方块没有已知放置材料 · "+state);
-            for(var stack:items)if(!stack.isEmpty())buildItems.add(stack.getItem());
+            for(var stack:placementCosts(state))buildItems.add(stack.getItem());
         }
         targetWorld.window(blocks);targets.clear();blocks.forEach((p,b)->targets.computeIfAbsent(p.getY(),k->new LinkedHashMap<>()).put(p,b));
     }
@@ -241,8 +242,7 @@ public final class GhastProjectionPlan {
             return;
         }
         missing++;
-        addTarget(p);
-        if(GhastPlacement.secondary(wanted) || manualPlacementReason(p,wanted,actual)!=null)return;
+        if(!addTarget(p) || GhastPlacement.secondary(wanted))return;
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
@@ -251,16 +251,18 @@ public final class GhastProjectionPlan {
         if(!known)unknownCost++;
     }
 
-    private void addTarget(BlockPos p) {
+    private boolean addTarget(BlockPos p) {
         targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
         var wanted=projected.getBlockState(p);var actual=world.getBlockState(p);
-        if(manualPlacementReason(p,wanted,actual)==null)GhastBuildTools.consumables(wanted,actual,(item,n)->{
+        if(manualPlacementReason(p,wanted,actual)!=null){manualTargets.add(p.immutable());return false;}
+        GhastBuildTools.consumables(wanted,actual,(item,n)->{
             buildItems.add(item);
             long included=actual.is(wanted.getBlock())?0:costs.getOrDefault(wanted,List.of()).stream().filter(stack->stack.is(item)).mapToLong(ItemStack::getCount).sum();
             if(n>included)countMaterial(p,new ItemStack(item),n-included);
         });
         if(p.getY()<firstY) { firstY=p.getY(); firstTargets.clear(); }
         if(p.getY()==firstY) firstTargets.add(new LayerRoute.Point(p.getX()+.5,p.getZ()+.5));
+        return true;
     }
 
     private void finish() {
@@ -379,15 +381,17 @@ public final class GhastProjectionPlan {
         return needed;
     }
     public long unknown() { return unknown; }
+    private static boolean places(BlockState wanted,ItemStack stack){
+        return !stack.isEmpty() && stack.getItem() instanceof BlockItem item && (item.getBlock()==wanted.getBlock()
+            || item instanceof StandingAndWallBlockItem && Item.BY_BLOCK.get(wanted.getBlock())==item);
+    }
     List<ItemStack> placementCosts(BlockState wanted){
         return costs.computeIfAbsent(wanted,state->{
-            var cache=MaterialCache.getInstance();var parts=cache.getItems(state);
-            boolean composite=state.getBlock() instanceof CandleCakeBlock || state.getBlock() instanceof FlowerPotBlock && !state.is(Blocks.FLOWER_POT);
-            java.util.function.Predicate<ItemStack> places=stack->!stack.isEmpty() && stack.getItem() instanceof BlockItem block
-                && (!composite || block.getBlock()==state.getBlock());
-            if(parts.stream().anyMatch(places))return parts;
+            if(state.is(Blocks.FARMLAND) || state.is(Blocks.DIRT_PATH))return List.of();
+            var cache=MaterialCache.getInstance();
+            for(var part:cache.getItems(state))if(places(state,part))return List.of(part);
             var primary=cache.getRequiredBuildItemForState(state);
-            return places.test(primary)?List.of(primary):List.of();
+            return places(state,primary)?List.of(primary):List.of();
         });
     }
     private static String repairProtection(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted,BlockState actual){
@@ -395,8 +399,8 @@ public final class GhastProjectionPlan {
     }
     String manualPlacementReason(BlockPos pos,BlockState wanted,BlockState actual){
         var protection=repairProtection(world,pos,wanted,actual);if(protection!=null)return protection;
-        return placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
-            ?"需组合方块、生成条件或人工放置":null;
+        return !GhastPlacement.secondary(wanted) && placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
+            ?"无可直接放置此方块的施工物品，需转换、组合或人工放置":null;
     }
     public long unknownCost() { return unknownCost; }
     public long unsupportedSource() { return unsupportedSource; }

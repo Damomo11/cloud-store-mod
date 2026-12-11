@@ -39,8 +39,9 @@ final class BuildSupplyCoordinator {
     int supplyLayer;
     boolean routeRefill;
     boolean layerMaterialsChecked;
-    GhastWorkMaterials.Requirement workAt(BlockPos pos) {
+    private GhastWorkMaterials.Requirement workAt(BlockPos pos,BlockState wanted) {
         var actual=MC.level.getBlockState(pos);var work=session.cells.workMaterials.get(pos);
+        if(actual.canBeReplaced() && !actual.is(wanted.getBlock()))return null;
         return work!=null && work.current(actual)?work:null;
     }
     boolean toolHeld(Item item) {
@@ -192,10 +193,10 @@ final class BuildSupplyCoordinator {
     ItemStack requiredItem(BlockPos pos,BlockState wanted){
         var adjust=GhastBuildTools.adjustmentItem(wanted,MC.level.getBlockState(pos));
         if(adjust!=null)return new ItemStack(adjust==Items.FIRE_CHARGE && MC.player.getMainHandItem().is(Items.FLINT_AND_STEEL)?Items.FLINT_AND_STEEL:adjust);
-        var work=workAt(pos);if(work!=null)return new ItemStack(work.preferred(MC.player.getMainHandItem().getItem()));
+        var work=workAt(pos,wanted);if(work!=null)return new ItemStack(work.preferred(MC.player.getMainHandItem().getItem()));
         if(GhastBuildTools.toggleOnly(wanted,MC.level.getBlockState(pos)))return ItemStack.EMPTY;
-        return GhastBuildTools.ignitionRequired(wanted,MC.level.getBlockState(pos))?new ItemStack(Items.FIRE_CHARGE)
-            :MaterialCache.getInstance().getRequiredBuildItemForState(wanted);
+        var costs=session.plan.placementCosts(wanted);
+        return costs.isEmpty()?ItemStack.EMPTY:costs.getFirst();
     }
     Map<Item,Long> targetSupply(BlockPos pos,BlockState wanted){
         var result=new LinkedHashMap<>(windowDemand());
@@ -306,7 +307,7 @@ final class BuildSupplyCoordinator {
         });
         costs.forEach((item,n)->result.merge(item,n,Long::sum));
         if(adjustment!=null)return;
-        var work=workAt(p);
+        var work=workAt(p,state);
         if(work!=null && !work.items().isEmpty()){
             var item=work.items().stream().filter(i->loose.getOrDefault(i,0L)>0 || i.getDefaultInstance().isDamageableItem() && toolHeld(i))
                 .findFirst().orElse(work.items().getFirst());
@@ -422,15 +423,14 @@ final class BuildSupplyCoordinator {
             return loose.getOrDefault(adjust,0L)>0;
         }
         if(GhastBlockInteraction.difference(target.getValue(),MC.level.getBlockState(target.getKey()))==GhastBlockInteraction.Kind.USE)return true;
-        var work=workAt(target.getKey());
+        var work=workAt(target.getKey(),target.getValue());
         if(session.cells.replacements.contains(target.getKey()) && GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey()))
                 && (work==null || work.items().stream().noneMatch(i->i.getDefaultInstance().isDamageableItem())))return true;
         if(work!=null)return work.ready(loose,this::toolHeld);
         if(GhastBuildTools.toggleOnly(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
         if(GhastProjectionPlan.requiresRepair(target.getValue(),MC.level.getBlockState(target.getKey())))return true;
         var item=requiredItem(target.getKey(),target.getValue());
-        if(!item.isEmpty())return loose.getOrDefault(item.getItem(),0L)>0;
-        return MaterialCache.getInstance().getItems(target.getValue()).stream().anyMatch(part->!part.isEmpty() && loose.getOrDefault(part.getItem(),0L)>0);
+        return !item.isEmpty() && loose.getOrDefault(item.getItem(),0L)>0;
     }
     void standOnBack(GhastEquipment equipment) throws Exception {
         var ghast=session.mount();

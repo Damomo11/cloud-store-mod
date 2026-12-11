@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Verify all exact runtime selections in isolated Fabric loaders; never start a game window."""
-import argparse,hashlib,io,json,shutil,subprocess,zipfile
+import argparse,hashlib,io,json,re,shutil,subprocess,zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from build_universal_support import ROOT,WORK,TARGETS,JAVA,CONFIG
+from build_universal_support import ROOT,WORK,TARGETS,JAVA,CONFIG,OPTIONAL_TARGETS,check_printer_receipt
 from compat_source import reflection_map
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--minecraft',choices=TARGETS);parser.add_argument('--printer',action='store_true');args=parser.parse_args()
 receipt=json.loads((WORK/'build-receipt.json').read_text());jar=Path(receipt['jar'])
@@ -65,9 +65,13 @@ def check(game):
  with (work/'result.log').open('w') as output:
   r=subprocess.run([str(JAVA/'java'),'-Xmx768m','-Djava.awt.headless=true','-Dfabric.development=false','-Dfabric.gameJarPath='+str(mc),'-Dtslhub.smokeClassMap='+str(work/'test-class-map.json'),'-cp',str(helper)+':'+':'.join(map(str,cp)),'UniversalLinkSmoke','--gameDir',str(work),'--version',game,'--username','UniversalTest','--accessToken','0'],cwd=work,stdout=output,stderr=subprocess.STDOUT,timeout=150)
  log=(work/'result.log').read_text()
- if r.returncode or 'UNIVERSAL_LINK_OK game='+game not in log:raise RuntimeError(game+' failed:\n'+log[-7000:])
- print(next(line for line in log.splitlines() if 'UNIVERSAL_LINK_OK' in line),flush=True)
- return {'minecraft':game,'printer':args.printer,'passed':True}
-targets=[args.minecraft] if args.minecraft else (['26.1','26.1.1','26.1.2','26.2','26.3'] if args.printer else TARGETS)
+ marker=re.search(r'\bUNIVERSAL_LINK_OK game='+re.escape(game)+r' printerInstalled=(true|false) .*',log)
+ if r.returncode or not marker:raise RuntimeError(game+' failed:\n'+log[-7000:])
+ installed=marker[1]=='true'
+ result={'minecraft':game,'printerRequested':args.printer,'printerInstalled':installed,'printer':installed,'passed':True}
+ check_printer_receipt(result,args.printer)
+ print(marker[0],flush=True)
+ return result
+targets=[args.minecraft] if args.minecraft else (OPTIONAL_TARGETS if args.printer else TARGETS)
 with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(check,targets))
 (WORK/('test-printer-receipt.json' if args.printer else 'test-receipt.json')).write_text(json.dumps({'sha256':receipt['sha256'],'results':results},indent=2)+'\n')

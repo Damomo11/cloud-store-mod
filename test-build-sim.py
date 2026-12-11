@@ -11,7 +11,7 @@ import subprocess
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--minecraft', choices=('26.3', '26.1.2', 'all'), default='26.3')
-parser.add_argument('--scenario', choices=('all', 'environment', 'normal', 'tricky_blocks', 'stateless_recovery', 'executor_interactions', 'fault_storm', 'supply_refill', 'supply_regressions', 'route_regressions', 'redline_l3', 'fuzz'), default='all')
+parser.add_argument('--scenario', choices=('all', 'environment', 'normal', 'tricky_blocks', 'stateless_recovery', 'executor_interactions', 'fault_storm', 'supply_refill', 'supply_regressions', 'route_regressions', 'checkpoint_c', 'redline_l3', 'fuzz'), default='all')
 parser.add_argument('--seeds', type=int, default=24)
 parser.add_argument('--max-ticks', type=int, default=25000)
 parser.add_argument('--litematic', type=Path)

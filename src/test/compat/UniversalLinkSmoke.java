@@ -79,7 +79,8 @@ public final class UniversalLinkSmoke {
     if((long)flagsMethod.invoke(receiver,123L)!=123L)throw new AssertionError("Normal launch changed the original window flags");
    } finally {if(previous==null)System.clearProperty("flight_console.backgroundLaunch");else System.setProperty("flight_console.backgroundLaunch",previous);}
   }
-  if(fabric.isModLoaded("litematica-printer") && !game.startsWith("1.") && !game.equals("26.2")) {
+  boolean printerInstalled=fabric.isModLoaded("litematica-printer");
+  if(printerInstalled && !game.startsWith("1.") && !game.equals("26.2")) {
    if(!printerSupported)throw new AssertionError("Verified printer was disabled: "+game);
    var renderer=Class.forName("fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo",false,loader);
    if(Arrays.stream(renderer.getDeclaredMethods()).noneMatch(m->m.getName().contains("visibleWork")))throw new AssertionError("Projection mesh did not bind to the active route batch");
@@ -107,7 +108,7 @@ public final class UniversalLinkSmoke {
     Class.forName("dev.cloudflight.building.BuildObserverInputTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
    }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
-  System.out.println("UNIVERSAL_LINK_OK game="+game+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
+  System.out.println("UNIVERSAL_LINK_OK game="+game+" printerInstalled="+printerInstalled+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
  }
  static void releasedMouse(ClassLoader loader)throws Exception {
   var unsafe=Class.forName("sun.misc.Unsafe");var access=unsafe.getDeclaredField("theUnsafe");access.setAccessible(true);Object memory=access.get(null);

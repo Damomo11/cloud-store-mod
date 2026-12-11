@@ -72,14 +72,14 @@ final class BuildPlacementExecutor {
             if(!run.cells.current.containsKey(pos) || !mc.level.hasChunkAt(pos) || !run.onPass(pos) || run.freshIntent(pos) || GhastPlacement.secondary(wanted))continue;
             var actual=mc.level.getBlockState(pos);
             if(run.plan.matchesAt(pos,wanted,actual))continue;
+            var manual=run.plan.manualPlacementReason(pos,wanted,actual);
+            if(manual!=null){run.deferUnchanged(pos,manual);continue;}
             if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks,run.mapArt()?3:1)){
                 if(run.cells.shouldRejectAirProtocol()){run.motion.rejectAirProtocol(pos,wanted);return;}
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
-            var manual=run.plan.manualPlacementReason(pos,wanted,actual);
-            if(manual!=null){run.deferUnchanged(pos,manual);continue;}
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;
             if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){run.deferUnchanged(pos,"连续8次交互未取得进展");continue;}

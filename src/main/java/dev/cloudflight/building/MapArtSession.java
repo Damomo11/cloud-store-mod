@@ -123,6 +123,13 @@ final class MapArtSession {
             run.cells.beginStrip(segment);run.plan.window(segment);stripTry=0;stripSince=run.ticks;
             run.layer=run.cells.current.keySet().stream().mapToInt(BlockPos::getY).max().orElseThrow();run.printer.layer(run.layer);
             stripStand=null;
+            for(var entry:segment.entrySet()){
+                var pos=entry.getKey();if(!MC.level.hasChunkAt(pos))continue;
+                var actual=MC.level.getBlockState(pos);if(run.plan.matchesAt(pos,entry.getValue(),actual))continue;
+                var reason=run.plan.manualPlacementReason(pos,entry.getValue(),actual);
+                if(reason!=null)run.deferUnchanged(pos,reason);
+            }
+            if(run.cells.current.isEmpty())return;
         }
         if(run.ticks%4==0){
             int count=0;var matched=new TreeMap<Integer,List<Integer>>();var placed=new LinkedHashMap<String,Long>();

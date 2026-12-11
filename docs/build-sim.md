@@ -29,6 +29,8 @@ python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic -
 
 `test.py` 在每个目标版本自动运行默认套件。需要在无监听权限的环境隔离运行版本专项时，使用 `python3 test.py --minecraft all --targets-only`；它不代替共享登录及 HTTP 服务测试。
 
+`python3 test-build-sim.py --minecraft all --scenario checkpoint_c` 使用两版实际的 Litematica `MaterialCache`。断言覆盖带字告示牌的支撑禁挖、无单步放置动作时的 `CELL_DEFER` 与云仓订单，以及墙面双形态物品和含水楼梯的正常施工。
+
 ## 千建筑压测：第二批现场回放
 
 2026-12-10，使用千建筑语料的 `BatchBenchRunner` 串行回放下列七座，延迟 0–2 ticks、无丢包、每座最多 30,000 ticks / 15 秒。表中毫秒为施工闭环墙钟时间，不含 JVM 启动、编译或原理图解码。14 次回放均为 `COMPLETE`；该状态允许服务端未确认的方块进入遗留清单，不等于逐格建成。

@@ -12,6 +12,7 @@ parser.add_argument('--minecraft', choices=('26.1.2','26.3','all'), default='all
 parser.add_argument('--targets-only', action='store_true', help='run all per-version suites without the shared installer, server and loopback login suites')
 args = parser.parse_args()
 if not args.targets_only:
+    subprocess.run(['python3', '-m', 'unittest', 'discover', '-s', str(root/'tests'), '-p', 'test_universal_receipts.py'], cwd=root, check=True)
     subprocess.run(['python3', str(root / 'test-installer.py')], check=True)
     subprocess.run(['python3', str(root / 'test-login.py')], check=True)
     subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)

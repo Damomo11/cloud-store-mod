@@ -136,6 +136,17 @@ final class BuildReconciler {
     private void loadScannedTargets(){
         session.plan.reconcileReceipts(session.cells.echoed,session.cells.pendingEvidence);
         session.cells.loadTargets(session.plan.targets());
+        for(var pos:session.plan.manualTargets){
+            var row=session.cells.targets.get(pos.getY());
+            if(row==null || !row.containsKey(pos) || session.cells.deferred.recorded(pos) || session.cells.pendingEvidence.contains(pos) || !MC.level.hasChunkAt(pos))continue;
+            var wanted=row.get(pos);var actual=MC.level.getBlockState(pos);
+            if(session.plan.matchesAt(pos,wanted,actual))continue;
+            var reason=session.plan.manualPlacementReason(pos,wanted,actual);
+            if(reason!=null){
+                session.cells.deferred.defer(pos,wanted.toString(),reason,true);
+                session.faultEvent(CELL_DEFER,"placement_deferred",Map.of("position",pos.toShortString(),"layer",pos.getY(),"reason",reason,"final",true));
+            }
+        }
     }
     void selectScannedWork(){
         loadScannedTargets();session.routeRound=0;

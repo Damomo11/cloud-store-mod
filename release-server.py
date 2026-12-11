@@ -3,7 +3,7 @@
 import argparse,hashlib,json,shutil,subprocess,tarfile,time
 from datetime import datetime,timezone
 from concurrent.futures import ThreadPoolExecutor
-from build_universal_support import ROOT,WORK,TARGETS,_module
+from build_universal_support import ROOT,WORK,TARGETS,_module,checked_fabric_results
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--publish',action='store_true');parser.add_argument('--reuse-validation',action='store_true');parser.add_argument('--migrate-github',action='store_true',help='Update the old GitHub manifest once, after the self-hosted channel is verified');args=parser.parse_args()
 if not args.reuse_validation:
  subprocess.run(['python3','build-universal.py'],cwd=ROOT,check=True)
@@ -17,9 +17,7 @@ if _module.fingerprint()!=receipt['sourceSha256'] or validation['sourceSha256']!
 if {c['name'] for c in validation['checks']}!={'behavior','update-matrix','all-clients','optional-printers','local-schematics','update-http'}:raise RuntimeError('Incomplete validation')
 for check in validation['checks']:
  if hashlib.sha256(__import__('pathlib').Path(check['log']).read_bytes()).hexdigest()!=check['sha256']:raise RuntimeError('Validation log changed')
-for file,targets in [('test-receipt.json',TARGETS),('test-printer-receipt.json',['26.1','26.1.1','26.1.2','26.2','26.3'])]:
- report=json.loads((WORK/file).read_text())
- if report['sha256']!=receipt['sha256'] or [r['minecraft'] for r in report['results']]!=targets or not all(r['passed'] for r in report['results']):raise RuntimeError('Incomplete Fabric checks')
+for requested in (False,True):checked_fabric_results(requested,receipt['sha256'])
 stage=ROOT/'build/releases'/(version+'-universal-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'));site=stage/'site';site.mkdir(parents=True)
 history=ROOT/'src/main/resources/assets/flight_console/update-history.json';notes=json.loads(history.read_text())
 if notes[0]['version']!=version:raise RuntimeError('Missing release notes')
