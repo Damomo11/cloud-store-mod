@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.*;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -16,6 +17,8 @@ final class BuildPlacementExecutor {
     private final Minecraft mc=Minecraft.getInstance();
     private BlockPos breaking;
     private int miningSince,switchedTick=-1;
+    private enum MiningTool { READY, WAIT_SYNC, NO_SAFE_SLOT }
+    private static final String LOW_DURABILITY="背包内工具耐久不足，已暂停拆除以防损坏工具";
     boolean dispatching;
     private BlockHitResult dispatchHit;
     private boolean packetSent;
@@ -24,10 +27,13 @@ final class BuildPlacementExecutor {
     boolean mining(){return breaking!=null;}
     void stopMining(){if(breaking!=null){breaking=null;if(mc.gameMode!=null)mc.gameMode.stopDestroyBlock();}}
 
+    private boolean inventoryReady(){
+        var player=mc.player;
+        return !GhastBuilder.mergingInventory() && player.containerMenu==player.inventoryMenu && player.containerMenu.getCarried().isEmpty();
+    }
     private int candidateSlot(Item item){
-        if(GhastBuilder.mergingInventory())return -1;
+        if(!inventoryReady())return -1;
         var player=mc.player;var inv=player.getInventory();
-        if(player.containerMenu!=player.inventoryMenu || !player.containerMenu.getCarried().isEmpty())return -1;
         if(matches(player.getMainHandItem(),item))return inv.getSelectedSlot();
         if(switchedTick==run.ticks)return -1;
         for(int slot=0;slot<36;slot++)if(matches(inv.getItem(slot),item))return slot;
@@ -35,12 +41,36 @@ final class BuildPlacementExecutor {
     }
     boolean selectSlot(Item item){
         int slot=candidateSlot(item);if(slot<0)return false;
-        var player=mc.player;var inv=player.getInventory();
-        if(slot==inv.getSelectedSlot())return true;
-        switchedTick=run.ticks;
-        if(slot<9)inv.setSelectedSlot(slot);
-        else mc.gameMode.handleContainerInput(player.inventoryMenu.containerId,slot,inv.getSelectedSlot(),ContainerInput.SWAP,player);
+        var player=mc.player;
+        if(slot!=player.getInventory().getSelectedSlot())switchSlot(slot);
         return matches(player.getMainHandItem(),item);
+    }
+    private static int targetHotbar(Inventory inv){
+        int selected=inv.getSelectedSlot();
+        if(!inv.getItem(selected).isDamageableItem())return selected;
+        for(int slot=0;slot<9;slot++)if(inv.getItem(slot).isEmpty())return slot;
+        for(int slot=0;slot<9;slot++)if(!inv.getItem(slot).isDamageableItem())return slot;
+        return selected;
+    }
+    private void switchSlot(int slot){
+        var player=mc.player;var inv=player.getInventory();
+        switchedTick=run.ticks;
+        int target=slot<9?slot:targetHotbar(inv);
+        inv.setSelectedSlot(target);
+        if(slot>=9)mc.gameMode.handleContainerInput(player.inventoryMenu.containerId,slot,target,ContainerInput.SWAP,player);
+    }
+    private MiningTool prepareMiningTool(BlockState actual){
+        var player=mc.player;int selected=player.getInventory().getSelectedSlot();
+        boolean available=inventoryReady();int best=available?BuildToolSelector.bestSlot(player,actual):-1;
+        if(best==selected && switchedTick!=run.ticks && BuildToolSelector.isSafeTool(player.getMainHandItem()))return MiningTool.READY;
+        if(breaking!=null){
+            if(run.cells.intentTick.remove(breaking,miningSince))run.cells.pendingEvidence.remove(breaking);
+            stopMining();
+        }
+        if(!available)return MiningTool.WAIT_SYNC;
+        if(best<0)return MiningTool.NO_SAFE_SLOT;
+        if(switchedTick!=run.ticks && best!=selected)switchSlot(best);
+        return MiningTool.WAIT_SYNC;
     }
     private static boolean matches(ItemStack stack,Item item){return item==Items.AIR?stack.isEmpty():stack.is(item)
         && (stack.isDamageableItem() || ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()));}
@@ -58,7 +88,15 @@ final class BuildPlacementExecutor {
             }else if(actual!=null && GhastMiningGuard.safe(breaking)){
                 var hit=GhastPlacement.visibleHit(mc.level,player,eye,breaking,null,reach);
                 if(hit!=null){
-                    if(run.ticks-miningSince<400){mc.gameMode.continueDestroyBlock(breaking,hit.getDirection());return;}
+                    if(run.ticks-miningSince<400){
+                        var pos=breaking;
+                        switch(prepareMiningTool(actual)){
+                            case NO_SAFE_SLOT -> run.deferUnchanged(pos,LOW_DURABILITY);
+                            case READY -> mc.gameMode.continueDestroyBlock(pos,hit.getDirection());
+                            case WAIT_SYNC -> {}
+                        }
+                        return;
+                    }
                     run.deferUnchanged(breaking,"受控挖掘未收到方块更新");
                 }
             }
@@ -108,6 +146,11 @@ final class BuildPlacementExecutor {
                 if(!GhastMiningGuard.safe(pos))continue;
                 var hit=GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);if(hit==null)continue;
                 if(actual.getDestroySpeed(mc.level,pos)<0){run.deferUnchanged(pos,"错误方块不可破坏");continue;}
+                switch(prepareMiningTool(actual)){
+                    case NO_SAFE_SLOT -> {run.deferUnchanged(pos,LOW_DURABILITY);continue;}
+                    case WAIT_SYNC -> {return;}
+                    case READY -> {}
+                }
                 if(mc.gameMode.startDestroyBlock(pos,hit.getDirection())){run.cells.recordIntent(pos,run.ticks,null,false);breaking=pos;miningSince=run.ticks;}
                 return;
             }

@@ -23,18 +23,12 @@ final class SimCheckpointATest {
             mixedMaterials(limit);stationaryFlight(limit);
         }finally{option.setOptionListValue(previous);}
     }
-    private static void park(BuildSimEngine sim,int layer){
-        sim.start();var run=sim.run;while(!run.plan.done())run.plan.tick();
-        run.cells.loadTargets(run.plan.targets());run.cells.advanceLayer(layer);run.layer=layer;run.showBatch(null);
-        for(var phase:List.of("back","preflight","choose","arm","print"))run.transition(phase,"parked regression fixture");
-        run.printer.print();
-    }
     private static void golden(int limit)throws Exception{
         var sim=new BuildSimEngine("v3_golden",1,limit);var run=sim.run;
         check(run.motion.effectiveContinuous(),"non-Servux AUTO started in native mode");
         var pos=new BlockPos(-79078,146,-37763);
         var wanted=Blocks.COBBLESTONE_STAIRS.defaultBlockState().setValue(StairBlock.FACING,Direction.EAST).setValue(StairBlock.HALF,Half.TOP);
-        position(Vec3.atCenterOf(pos).add(-2,1.3,0));blueprint.put(pos,wanted);sim.add(Items.COBBLESTONE_STAIRS,1);park(sim,pos.getY());
+        position(Vec3.atCenterOf(pos).add(-2,1.3,0));blueprint.put(pos,wanted);sim.add(Items.COBBLESTONE_STAIRS,1);sim.park(pos.getY());
         run.motion.degradeCruise("test parked V3");
         check(!run.motion.effectiveContinuous() && run.usesAirProtocol(pos,wanted),"stopping flight disabled the protocol");
         run.executor.tick();var hit=sim.lastUse;
@@ -58,7 +52,7 @@ final class SimCheckpointATest {
         sim.inventory.stock(9,new ItemStack(Items.COBBLESTONE_STAIRS));sim.inventory.stock(23,new ItemStack(Items.GLASS_PANE));
         sim.inventory.stock(12,new ItemStack(Items.STONE,4));sim.inventory.stock(13,new ItemStack(Items.DIRT));
         sim.inventory.stock(14,new ItemStack(Items.OAK_SLAB));
-        park(sim,64);var eye=rider.getEyePosition();
+        sim.park(64);var eye=rider.getEyePosition();
         var order=List.of(adjust,stairs,pane,stones.getFirst(),dirt,stones.get(1),stones.get(2),stones.get(3));
         run.cells.current=new LinkedHashMap<>();for(var pos:order)run.cells.current.put(pos,blueprint.get(pos));
         for(var pos:List.of(stairs,pane,adjust))check(!GhastBuilder.nativePlacement(pos,blueprint.get(pos)) && !run.usesAirProtocol(pos,blueprint.get(pos))

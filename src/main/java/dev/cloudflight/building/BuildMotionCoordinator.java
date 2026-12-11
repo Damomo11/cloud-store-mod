@@ -790,6 +790,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(BuildTime.now()-session.lastPlace<300)return;
             session.printer.pause();session.transition("choose","本层缺块已清零");return;
         }
+        if(session.executor.mining())return;
         if(session.stock.awaitingConfirmation()){
             session.printer.pause();session.flight.coast();session.transition("confirm","最后一批已放置，等待服务端确认后继续");return;
         }
@@ -802,7 +803,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var loose=GhastInventory.counts(false);
         if(session.stock.dueRefill(MC.player.getEyePosition(),reach,loose))return;
         if(local.isEmpty()){
-            if(session.executor.mining() || session.cells.pendingEvidence.stream().anyMatch(session::freshIntent))return;
+            if(session.cells.pendingEvidence.stream().anyMatch(session::freshIntent))return;
             if(!nearby.isEmpty())session.recordLocal("print_no_click_face",Map.of("eye",eye.toString(),"targets",nearby.stream().limit(8).map(entry->entry.getKey().toShortString()).toList()));
         }
         // A parked mount may settle just outside a usable face even when its planned stand was valid.
@@ -822,7 +823,6 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             session.stock.supply=null;session.stock.back("supply");return;
         }
         if(local.isEmpty()){moveAfterPrint(equipment);return;}
-        if(session.executor.mining() && session.ticks-session.lastProgress<400)return;
         if(session.ticks-session.lastProgress>80) {
             session.recordLocal("print_stalled",Map.of("layer",session.layer,"localRemaining",local.size(),"targets",local.stream().map(e->e.getKey().toShortString()).toList(),
                 "details",local.stream().limit(8).map(e->Map.of("position",e.getKey().toShortString(),"wanted",e.getValue().toString(),

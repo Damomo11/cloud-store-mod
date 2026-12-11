@@ -26,6 +26,11 @@ public final class BuildSimEngine {
     final Random random;
     final int limit,seed;
     int miningStarts,miningContinues;
+    BlockPos miningPos;
+    float miningProgress;
+    int lastSwitchTick=-1,lastSentSlot;
+    record MiningUse(boolean start,int tick,int switchTick,ItemStack clientHand,ItemStack serverHand){}
+    final List<MiningUse> miningToolsUsed=new ArrayList<>();
     final Map<BlockPos,BlockState> server=new HashMap<>();
     final SimInventory inventory;
     int quotes;
@@ -74,6 +79,12 @@ public final class BuildSimEngine {
             run.transition("supply","original receipt");
             if(scenario.equals("partial_629")){add(Items.STONE,566);supply.confirmLegacyPartial(original);}
         }
+    }
+    void park(int layer){
+        start();while(!run.plan.done())run.plan.tick();
+        run.cells.loadTargets(run.plan.targets());run.cells.advanceLayer(layer);run.layer=layer;run.showBatch(null);
+        for(var phase:List.of("back","preflight","choose","arm","print"))run.transition(phase,"parked regression fixture");
+        run.printer.print();
     }
     GhastSupply original(int expected){
         var saved=GhastSupply.direct(Map.of(Items.STONE,(long)expected),false).checkpoint();var wanted=new JsonObject();wanted.addProperty("minecraft:stone",expected);
@@ -191,6 +202,35 @@ public final class BuildSimEngine {
         return !mc.level.isOutsideBuildHeight(pos) && rider.isWithinBlockInteractionRange(pos,1.0);
     }
     BlockState serverState(BlockPos pos){return server.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+    void syncCarriedItem(){
+        int slot=rider.getInventory().getSelectedSlot();
+        if(slot!=lastSentSlot){lastSentSlot=slot;rider.connection.send(new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(slot));}
+    }
+    void resetMining(){miningPos=null;miningProgress=0f;}
+    void mine(BlockPos pos,boolean start){
+        if(start)miningStarts++;else miningContinues++;
+        int tick=run.ticks,switched=lastSwitchTick;
+        var clientTool=rider.getMainHandItem();var atSend=clientTool.copy();
+        send(()->{
+            var held=inventory.slots.getSelectedItem();
+            miningToolsUsed.add(new MiningUse(start,tick,switched,atSend,held.copy()));
+            if(start)resetMining();
+            var state=serverState(pos);
+            if(!canInteract(pos) || state.isAir() || !start && !pos.equals(miningPos))return;
+            miningPos=pos;miningProgress+=BuildToolSelector.destroyProgress(state,held);
+            if(miningProgress>=1f){
+                if(held.isDamageableItem()){
+                    if(ItemStack.isSameItemSameComponents(clientTool,held))wear(clientTool);
+                    wear(held);
+                }
+                mining++;resetMining();echo(pos,Blocks.AIR.defaultBlockState());
+            }
+        });
+    }
+    private static void wear(ItemStack tool){
+        int damage=tool.getDamageValue()+1;
+        if(damage>=tool.getMaxDamage())tool.shrink(1);else tool.setDamageValue(damage);
+    }
     private boolean stillCarried(ItemStack stack){
         if(stack.isEmpty())return false;
         var inventory=rider.getInventory();
@@ -274,7 +314,7 @@ public final class BuildSimEngine {
     boolean recovery(){return scenario.equals("stateless_recovery");}
     boolean storm(){return recovery() || scenario.equals("fault_storm")||scenario.equals("fuzz");}
     void tick()throws Throwable{
-        time++;rider.tickCount++;drain();
+        time++;rider.tickCount++;drain();mc.gameMode.tick();
         if(machine.state()==GhastBuildMachine.State.CRUISE && injected<0){
             if(scenario.equals("wounded")){health-=1;injected=time;}
             if(scenario.equals("escaped_order")){set(run.stock,"supply",original(863));injected=time;}
@@ -424,6 +464,8 @@ public final class BuildSimEngine {
         if(args.length==4){replay(Path.of(args[3]),limit);return;}
         if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
         if(args[0].equals("environment"))return;
+        if(args[0].equals("all") || args[0].equals("mining_tools"))SimMiningToolTest.run(limit);
+        if(args[0].equals("mining_tools"))return;
         if(args[0].equals("all") || args[0].equals("checkpoint_c"))SimCheckpointCTest.run(limit);
         if(args[0].equals("checkpoint_c"))return;
         if(args[0].equals("all") || args[0].equals("supply_regressions"))SimSupplyRegressionTest.run(limit);

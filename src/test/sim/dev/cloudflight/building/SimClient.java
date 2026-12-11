@@ -16,6 +16,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.util.RandomSource;
@@ -166,6 +167,9 @@ public final class SimClient {
                 GhastBuilder.sentUse(use);BuildSimEngine.active.lastUse=dev.cloudflight.compat.MinecraftCompat.hit(use);GhastBuilder.record("place_packet",Map.of());
             }else if(packet instanceof ServerboundUseItemPacket)GhastBuilder.sentUse(packet);
             else if(packet instanceof net.minecraft.network.protocol.game.ServerboundContainerClickPacket click)BuildSimEngine.active.inventory.click(click);
+            else if(packet instanceof ServerboundSetCarriedItemPacket carried){
+                var sim=BuildSimEngine.active;sim.send(()->sim.inventory.slots.setSelectedSlot(carried.getSlot()));
+            }
             else if(packet instanceof ServerboundPlayerInputPacket input){
                 inputPackets++;BuildSimEngine.active.send(()->serverInput=input.input());
             }else if(packet instanceof ServerboundMovePlayerPacket move && move.hasRotation())
@@ -173,11 +177,13 @@ public final class SimClient {
         }
     }
     public static final class Interaction {
+        public static void tick(){BuildSimEngine.active.syncCarriedItem();}
         public static InteractionResult interact(Player player,Entity entity,EntityHitResult hit,InteractionHand hand){
             if(entity!=ghast || player.getVehicle()!=null)throw new AssertionError("invalid mount request");
             set(rider,"vehicle",ghast);position(ghast.position());return InteractionResult.SUCCESS;
         }
         public static InteractionResult useItem(Player player,InteractionHand hand){
+            BuildSimEngine.active.syncCarriedItem();
             rider.connection.send(new ServerboundUseItemPacket(hand,++BuildSimEngine.active.sequence,rider.getYRot(),rider.getXRot()));
             var stack=player.getItemInHand(hand);if(!(stack.getItem() instanceof BucketItem))throw new AssertionError("unexpected item use");
             var eye=player.getEyePosition();var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,eye.add(player.getLookAngle().scale(player.blockInteractionRange())),
@@ -196,21 +202,24 @@ public final class SimClient {
             });return InteractionResult.SUCCESS;
         }
         public static boolean startDestroyBlock(BlockPos pos,Direction side){
-            BuildSimEngine.active.miningStarts++;
             if(!GhastMiningGuard.safe(pos))throw new AssertionError("unprotected mining");
-            var sim=BuildSimEngine.active;sim.send(()->{if(sim.canInteract(pos)){sim.mining++;sim.echo(pos,Blocks.AIR.defaultBlockState());}});return true;
+            BuildSimEngine.active.mine(pos,true);return true;
         }
-        public static boolean continueDestroyBlock(BlockPos pos,Direction side){BuildSimEngine.active.miningContinues++;return true;}
-        public static void stopDestroyBlock(){}
+        public static boolean continueDestroyBlock(BlockPos pos,Direction side){
+            var sim=BuildSimEngine.active;sim.syncCarriedItem();sim.mine(pos,false);return true;
+        }
+        public static void stopDestroyBlock(){var sim=BuildSimEngine.active;sim.send(sim::resetMining);}
         public static void handleContainerInput(int menu,int slot,int button,net.minecraft.world.inventory.ContainerInput input,Player player){
             var window=player.inventoryMenu;
             if(player!=rider || player.containerMenu!=window || menu!=window.containerId || slot<9 || slot>=45)throw new AssertionError("invalid inventory window or slot");
             if(input==net.minecraft.world.inventory.ContainerInput.SWAP && slot<36 && button>=0 && button<9 && window.getCarried().isEmpty()){
-                BuildSimEngine.active.inventory.swap(slot,button);return;
+                var sim=BuildSimEngine.active;sim.lastSwitchTick=sim.run.ticks;sim.inventory.swap(slot,button);return;
             }
             throw new AssertionError("unexpected predicted inventory action");
         }
-        public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){return BuildSimEngine.active.use(hit,hand);}
+        public static InteractionResult useItemOn(LocalPlayer player,InteractionHand hand,BlockHitResult hit){
+            var sim=BuildSimEngine.active;sim.syncCarriedItem();return sim.use(hit,hand);
+        }
     }
     static void boot()throws Exception{
         registries=SimVanillaData.load();
@@ -251,7 +260,13 @@ public final class SimClient {
         blockEntities.clear();frames.clear();
         for(var level:List.of(mc.level,projection))level.getRandom().setSeed(0L);
         readingServer=false;serverInput=Input.EMPTY;serverYaw=serverPitch=sentYaw=sentPitch=0;
-        var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);set(rider,"inventory",new Inventory(rider,gear));
+        var gear=new net.minecraft.world.entity.player.PlayerEquipment(rider);set(rider,"equipment",gear);
+        set(rider,"inventory",new Inventory(rider,gear){
+            @Override public void setSelectedSlot(int slot){
+                if(slot!=getSelectedSlot())BuildSimEngine.active.lastSwitchTick=BuildSimEngine.active.run.ticks;
+                super.setSelectedSlot(slot);
+            }
+        });
         rider.containerMenu=new net.minecraft.world.inventory.InventoryMenu(rider.getInventory(),true,rider);set(rider,"inventoryMenu",rider.containerMenu);
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
         rider.setYRot(0);rider.setXRot(0);ghast.setYRot(0);position(start);
