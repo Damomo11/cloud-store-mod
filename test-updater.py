@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Test the real update controller with main-menu and metadata fixtures only."""
 from pathlib import Path
+from test_targets import compiled_target
 import os
 import subprocess
 import tempfile
 root = Path(__file__).resolve().parent
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 target = os.environ.get('HUB_MC_TARGET', '26.3')
-compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
+compiled = compiled_target(target)
 classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_text()
 classes = root / 'build/updater-lifecycle-test' / target / 'classes'
 classes.mkdir(parents=True, exist_ok=True)

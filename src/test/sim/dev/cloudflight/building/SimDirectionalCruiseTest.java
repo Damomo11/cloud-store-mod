@@ -85,21 +85,22 @@ final class SimDirectionalCruiseTest {
 
     private static void protocolEvidence(int limit)throws Exception{
         var sim=new BuildSimEngine("directional_learning",1,limit);
+        position(ghast.position().add(16,0,0));var first=FIRST.east(16);
         var wanted=Blocks.OAK_STAIRS.defaultBlockState();var wrong=wanted.cycle(HORIZONTAL_FACING);
-        var historical=FIRST.west(6);var second=FIRST.east();var third=second.east();
-        for(var pos:List.of(historical,FIRST,second,third)){
+        var historical=first.west(6);var second=first.east();var third=second.east();
+        for(var pos:List.of(historical,first,second,third)){
             blueprint.put(pos,wanted);blocks.put(pos.below(),Blocks.STONE.defaultBlockState());
         }
         blocks.put(historical,wrong);sim.inventory.stock(0,new ItemStack(Items.OAK_STAIRS,16));sim.park(64);
         var run=sim.run;run.seedNativeRepairs();GhastBuilder.blockEcho(historical,wrong);
         check(run.cells.replacements.contains(historical) && run.cells.nativePlacement.isEmpty() && run.cells.nativePlacementStates.isEmpty()
-            && run.usesAirProtocol(FIRST,wanted),"scan or unsolicited echo trained V3 fallback");
-        for(var pos:List.of(FIRST,second)){
+            && run.usesAirProtocol(first,wanted),"scan or unsolicited echo trained V3 fallback");
+        for(var pos:List.of(first,second)){
             run.cells.current=new LinkedHashMap<>(Map.of(pos,wanted));run.ticks++;
             run.executor.tick();sim.drain();
             check(sim.serverState(pos)==wrong && run.cells.nativePlacement.contains(pos),"did not learn from sent V3 and wrong-state echo: "+pos);
             GhastBuilder.blockEcho(pos,wrong);
-            check(run.usesAirProtocol(third,wanted)==pos.equals(FIRST),"whole-state fallback needs two distinct sent V3 rejections");
+            check(run.usesAirProtocol(third,wanted)==pos.equals(first),"whole-state fallback needs two distinct sent V3 rejections");
         }
         check(sim.count("printer_protocol_rejected")==2 && run.cells.nativePlacementStates.equals(Set.of(wanted)),"wrong distinct evidence count");
         check(!GhastBuilder.nativePlacement(third,wrong) && !GhastBuilder.nativePlacement(third,Blocks.STONE.defaultBlockState()),

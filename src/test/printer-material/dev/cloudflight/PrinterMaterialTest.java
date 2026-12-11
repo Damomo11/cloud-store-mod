@@ -38,7 +38,7 @@ public final class PrinterMaterialTest extends NativePrinterMaterialMixin {
     public static void main(String[] args)throws Exception {
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
         net.minecraft.core.HolderLookup.Provider lookup;
-        if(BuildTarget.MINECRAFT.equals("26.1.2"))lookup=(net.minecraft.core.HolderLookup.Provider)net.minecraft.data.registries.VanillaRegistries.class.getMethod("createLookup").invoke(null);
+        if(!BuildTarget.MINECRAFT.equals("26.3"))lookup=(net.minecraft.core.HolderLookup.Provider)net.minecraft.data.registries.VanillaRegistries.class.getMethod("createLookup").invoke(null);
         else {
             var world=net.minecraft.data.registries.VanillaRegistries.class.getMethod("createWorldLookup").invoke(null);
             lookup=(net.minecraft.core.HolderLookup.Provider)net.minecraft.data.registries.VanillaRegistries.class.getMethod("createReloadableLookup",net.minecraft.core.HolderLookup.Provider.class).invoke(null,world);

@@ -22,7 +22,8 @@ final class SimLayerOptimizationTest {
 
     private static void supportBeforeWork(int limit)throws Throwable{
         var sim=new BuildSimEngine("layer_support_filter",1,limit);sim.maxDelay=2;
-        var plain=new BlockPos(0,64,0);var wall=plain.east(3);
+        position(ghast.position().add(0,0,16));
+        var plain=new BlockPos(0,64,16);var wall=plain.east(3);
         var wallTorch=wall.north();var ladder=wall.south();var lantern=plain.east(7);
         var sign=plain.east(9);var floatingTorch=plain.east(12);
         var stone=Blocks.STONE.defaultBlockState();

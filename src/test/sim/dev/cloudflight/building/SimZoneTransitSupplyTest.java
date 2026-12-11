@@ -1,0 +1,145 @@
+package dev.cloudflight.building;
+
+import static dev.cloudflight.building.BuildSimEngine.check;
+import static dev.cloudflight.building.SimClient.*;
+
+import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+final class SimZoneTransitSupplyTest {
+    private static final int LOW=64, WALL_TOP=104;
+    private static final BlockState STONE=Blocks.STONE.defaultBlockState();
+
+    static void run(int limit)throws Throwable{
+        supplyAndTransit(limit);
+        blocked(limit,true);
+        blocked(limit,false);
+        detourUnderRoof(limit);
+        retryBeyondWall(limit);
+    }
+    private static BuildSimEngine setup(String name,int limit)throws Exception{
+        var sim=new BuildSimEngine(name,1,limit);
+        position(new Vec3(29.5,LOW+2.3,29.5));viewRadius=4;
+        return sim;
+    }
+    private static void wall(int x){
+        for(int z=-16;z<=95;z++)for(int y=LOW-2;y<WALL_TOP;y++)blocks.put(new BlockPos(x,y,z),STONE);
+    }
+    private static void foot(BlockPos pos){blueprint.put(pos,STONE);blocks.put(pos.below(),STONE);}
+    private static Vec3 point(Object value){
+        var xyz=(List<?>)value;
+        return new Vec3(((Number)xyz.get(0)).doubleValue(),((Number)xyz.get(1)).doubleValue(),((Number)xyz.get(2)).doubleValue());
+    }
+    private static void safeLeg(Map<String,?> data){
+        var start=point(data.get("from"));var end=point(data.get("to"));
+        double length=start.distanceTo(end);
+        check(length<=32.000001 && length>0,"unbounded or empty leg: "+data);
+        var body=ghast.getBoundingBox();var riderBox=GhastFlight.riderSpace(rider.getBoundingBox(),body);
+        var area=body.minmax(riderBox).inflate(.25,0,.25);
+        check(Math.max(start.y,end.y)+area.maxY-start.y<=World.getMinY()+World.getHeight(),"leg exceeded build height: "+data);
+        int steps=(int)Math.ceil(length*2);
+        for(int index=0;index<steps;index++){
+            var step=end.subtract(start).scale(1d/steps);
+            var swept=area.move(step.scale(index)).expandTowards(step);
+            for(int chunkZ=(int)Math.floor(swept.minZ)>>4;chunkZ<=(int)Math.floor(swept.maxZ)>>4;chunkZ++)
+                for(int chunkX=(int)Math.floor(swept.minX)>>4;chunkX<=(int)Math.floor(swept.maxX)>>4;chunkX++)
+                    check(World.hasChunk(chunkX,chunkZ),"leg was planned into an unloaded chunk: "+data);
+        }
+    }
+    private static void supplyAndTransit(int limit)throws Throwable{
+        var sim=setup("zone_cross_supply",limit);
+        for(int zone=0;zone<3;zone++)for(int z=25;z<33;z++)for(int x=22;x<38;x++)foot(new BlockPos(64*zone+x,LOW,z));
+        wall(55);
+        var delayed=Set.of(GhastProjectionPlan.chunkKey(5,1),GhastProjectionPlan.chunkKey(5,2));unloaded.addAll(delayed);
+        sim.add(Items.BEDROCK,27*64);
+        check(GhastInventory.emptySlots()==9 && !GhastInventory.counts(false).containsKey(Items.STONE),"receipt fixture not initially empty of materials");
+        check(!World.hasChunkAt(new BlockPos(157,LOW,29)),"far zone was loaded before flight");
+        var legs=new ArrayList<Map<String,?>>();var waits=new ArrayList<Long>();
+        sim.journal.observe=(event,data)->{
+            if(event.equals("zone_transit_leg")){
+                safeLeg(data);legs.add(data);
+                if(legs.size()==1)sim.later(1,()->{
+                    var transientBlock=new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"模拟分段航路瞬时阻塞");
+                    check(sim.run.motion.recoverFlight(transientBlock,GhastEquipment.read(rider)) && sim.run.phase().equals("zone_transit"),"recovery lost transfer state");
+                });
+            }
+            if(event.equals("chunk_hover_wait") && data.get("site").equals("zone_transit")){
+                waits.add(time);sim.later(25,()->unloaded.removeAll(delayed));
+            }
+            if(event.equals("zone_supply_window")){
+                check(((List<?>)data.get("nextZones")).size()==2 && data.get("essential").equals(Map.of("minecraft:stone",128L))
+                    && data.get("window").equals(Map.of("minecraft:stone",384L)),"unexpected lookahead: "+data);
+                check(projectionWindow.size()==36 && !projectionWindow.contains(new net.minecraft.world.level.ChunkPos(5,1))
+                    && sim.run.plan.targets().get(LOW).keySet().stream().allMatch(sim.run.activeZone::contains),"lookahead loaded or populated a remote region");
+            }
+        };
+        sim.execute();
+        check(sim.count("zone_supply_window")==1 && sim.count("supply_anchor")==1 && sim.withdrawPosts==1 && sim.orders.size()==1
+            && sim.delivered==384 && sim.debited==384 && sim.zonePlacements.size()==384
+            && GhastInventory.counts(false).getOrDefault(Items.STONE,0L)==0,"cross-zone pickup did not conserve or reuse all 384 items");
+        check(collisions==0 && legs.size()>5 && sim.count("flight_recovery_wait")==1 && !waits.isEmpty()
+            && sim.count("chunk_hover_timeout")==0,"wall, recovery or load wait not exercised: "+sim.journal.events);
+        check(legs.stream().anyMatch(leg->{var from=point(leg.get("from"));var to=point(leg.get("to"));return to.y>=WALL_TOP && to.y>from.y+2;})
+            && legs.stream().anyMatch(leg->{var from=point(leg.get("from"));var to=point(leg.get("to"));return from.x<55 && to.x>56 && from.y>=WALL_TOP;}),
+            "route did not climb and cross the high wall");
+        System.out.println("ZONE_TRANSIT_SUPPLY_OK loaded segments, high-wall clearance, bounded load wait, one 384-item withdrawal, zero collisions");
+    }
+    private static void blocked(int limit,boolean sealed)throws Throwable{
+        var sim=setup(sealed?"zone_sealed":"zone_chunk_timeout",limit);foot(new BlockPos(157,LOW,29));
+        if(sealed){
+            for(int x=24;x<=34;x++)for(int z=24;z<=34;z++)for(int y=LOW;y<=LOW+11;y++)
+                if(x==24||x==34||z==24||z==34||y==LOW||y==LOW+11)blocks.put(new BlockPos(x,y,z),STONE);
+        }else unloaded.add(GhastProjectionPlan.chunkKey(12,-1));
+        var diagnostics=new ArrayList<Map<String,?>>();
+        sim.journal.observe=(event,data)->{
+            if(event.equals("zone_transit_leg"))safeLeg(data);
+            if(event.equals("zone_transit_blocked") || event.equals("chunk_hover_timeout"))diagnostics.add(data);
+        };
+        sim.start();while(time<limit && GhastBuilder.active())sim.tick();
+        check(collisions==0 && sim.machine.state()==GhastBuildMachine.State.PAUSED && diagnostics.size()==1,
+            "blocked zone hit an obstacle or failed to pause: "+sim.run.status+" "+sim.journal.lastFault);
+        if(sealed){
+            var event=diagnostics.getFirst();String coordinates=event.get("x")+", "+event.get("y")+", "+event.get("z");
+            check(event.get("x").equals(34) && sim.journal.lastFault.contains("区间通道在 ("+coordinates+") 被已建方块阻挡")
+                && sim.journal.lastFault.contains("目标分区 "+event.get("zone")) && sim.count("chunk_hover_wait")==0,"missing solid obstruction coordinates: "+sim.journal.lastFault);
+        }else check(diagnostics.getFirst().get("ticks").equals(200) && sim.count("chunk_hover_wait")==1 && ghast.getX()>152
+            && sim.journal.lastFault.contains("等待分区 ZoneId[zx=2, zz=0] 区块加载超时"),"halo timeout lost its entrance, limit or zone: "+sim.journal.lastFault);
+    }
+    private static void detourUnderRoof(int limit)throws Throwable{
+        var sim=setup("zone_under_roof",limit);foot(new BlockPos(157,LOW,29));
+        for(int x=24;x<=42;x++)for(int z=24;z<=36;z++)for(int y=LOW;y<=LOW+11;y++){
+            boolean exit=z==24 && x>=26 && x<=30 && y>LOW && y<LOW+8;
+            if(!exit && (x==24||x==42||z==24||z==36||y==LOW||y==LOW+11))blocks.put(new BlockPos(x,y,z),STONE);
+        }
+        var escaped=new ArrayList<Vec3>();sim.journal.observe=(event,data)->{
+            if(!event.equals("zone_transit_leg"))return;
+            safeLeg(data);var end=point(data.get("to"));if(end.z<24)escaped.add(end);
+        };
+        sim.execute();
+        check(!escaped.isEmpty() && collisions==0,"transit did not backtrack around the blocked ascent");
+    }
+    private static void retryBeyondWall(int limit)throws Throwable{
+        var sim=setup("zone_wall_retry",limit);wall(55);wall(119);
+        var lantern=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+        var targets=new ArrayList<BlockPos>();
+        for(int zone=0;zone<3;zone++){
+            var pos=new BlockPos(29+64*zone,LOW,29);targets.add(pos);
+            blueprint.put(pos,lantern);blueprint.put(pos.above(),STONE);blocks.put(pos.above().east(),STONE);
+        }
+        sim.journal.observe=(event,data)->{
+            if(event.equals("zone_transit_leg"))safeLeg(data);
+            if(event.equals("deferred_retry_started"))check(targets.stream().allMatch(pos->sim.serverState(pos.above())==STONE
+                && sim.serverState(pos).isAir()) && sim.run.completedZones.size()==3 && sim.run.confirmed==3,"retry preceded the complete upper layer");
+        };
+        sim.execute();
+        check(collisions==0 && sim.run.confirmed==blueprint.size() && sim.run.cells.deferred.failures()==0 && sim.run.plan.unverifiedZones()==0
+            && sim.count("deferred_retry_started")==1 && sim.run.deferredRetryZonesDone.size()==3 && sim.count("deferred_retry_zone_completed")==3
+            && sim.count("zone_retry_layer_entry")>=2,"wall retry did not descend and close its zoned ledger: "+sim.journal.events);
+        System.out.println("ZONE_WALL_RETRY_OK confirmed=6 retained=0 unverifiedZones=0 collisions=0; transfer/descent after all three upper zones");
+    }
+}

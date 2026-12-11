@@ -114,6 +114,7 @@ final class BuildSupplyCoordinator {
     }
     Map<Item,Long> allDemand() {
         if(session.mapArt())return session.mapSession.demand();
+        if(session.plan.zoned())return session.plan.previewDemand();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();
         session.cells.targets.values().forEach(row->row.forEach((p,state)->{if(!session.cells.deferred.failed(p))blocks.put(p,state);}));
         return layerDemand(blocks);
@@ -264,6 +265,20 @@ final class BuildSupplyCoordinator {
                 var target=session.cells.current.entrySet().stream().filter(entry->inspectWork(entry,have)==GhastBuilder.Work.NEEDS_MATERIAL).findFirst();
                 String example=target.map(e->" · 首个待建方块 "+net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock())+" "+e.getKey().toShortString()).orElse("");
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+session.cells.current.size()+" 个待核对目标"+example);
+            }
+            if(session.plan.zoned() && !session.retryingLayer && !session.reconciling){
+                var zoning=session.zoning();int lookahead=session.zonePolicy.supplyLookahead();
+                var upcoming=session.zonePolicy.materialByZones()
+                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false)
+                    :session.reconciler.pendingZones().stream().limit(lookahead).map(zone->new GhastProjectionPlan.LayerZone(session.layer,zone)).toList();
+                if(!upcoming.isEmpty()){
+                    var window=new LinkedHashMap<>(session.supplyWindow);
+                    upcoming.forEach(next->session.plan.addZoneDemand(window,next.layer(),next.zone(),
+                        next.layer()==session.layer && zoning.seams().contains(next.zone())?GhastProjectionPlan.ZonePass.SEAM:GhastProjectionPlan.ZonePass.ALL));
+                    session.supplyWindow=window;
+                    session.recordLocal("zone_supply_window",Map.of("layer",session.layer,"zone",session.activeZone.toString(),
+                        "nextZones",upcoming.stream().map(next->"Y"+next.layer()+" · "+next.zone()).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
+                }
             }
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);
         }

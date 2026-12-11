@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "mods": [
+    {
+      "id": "malilib",
+      "packageId": "malilib",
+      "version": "0.30.2",
+      "name": "MaLiLib 前置库",
+      "category": "core",
+      "summary": "为投影、打印器与常用辅助模组提供共用功能。",
+      "requires": [],
+      "minecraft": ["26.3"],
+      "filePattern": "malilib-fabric-26.3-0.30.2.jar"
+    },
+    {
+      "id": "litematica",
+      "packageId": "litematica",
+      "version": "0.29.1",
+      "name": "Litematica 投影",
+      "category": "building",
+      "summary": "加载原理图，提供投影、材料统计和自动建造所需的投影数据。",
+      "requires": ["malilib"],
+      "minecraft": ["26.3"],
+      "filePattern": "litematica-fabric-26.3-0.29.1.jar"
+    },
+    {
+      "id": "litematica-printer",
+      "packageId": "litematica-printer-wrapper",
+      "version": "1.4-EMT+260826.mc26.3fix2",
+      "name": "EMT 投影打印器",
+      "category": "building",
+      "summary": "按投影放置方块，提供 Hub 自动建造所需的打印能力。",
+      "requires": ["malilib", "litematica"],
+      "minecraft": ["26.3"],
+      "filePattern": "litematica-printer-EMT-1.4-mc26.3fix2.jar"
+    },
+    {
+      "id": "tweakeroo",
+      "packageId": "tweakeroo",
+      "version": "0.30.1",
+      "name": "Tweakeroo 建造辅助",
+      "category": "recommended",
+      "summary": "提供常用客户端微调与建造辅助；Hub 自动建造不依赖它。",
+      "requires": ["malilib"],
+      "minecraft": ["26.3"],
+      "filePattern": "tweakeroo-fabric-26.3-0.30.1.jar"
+    },
+    {
+      "id": "modmenu",
+      "packageId": "modmenu",
+      "version": "21.0.1",
+      "name": "Mod Menu 模组菜单",
+      "category": "recommended",
+      "summary": "在游戏菜单查看已加载模组，并打开各自的设置页。",
+      "requires": [],
+      "minecraft": ["26.3"],
+      "filePattern": "modmenu-21.0.1.jar"
+    }
+  ]
+}

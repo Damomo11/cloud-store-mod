@@ -39,9 +39,10 @@ final class SimCheckpointATest {
     }
     private static void mixedMaterials(int limit)throws Exception{
         var sim=new BuildSimEngine("native_work_slot",1,limit);var run=sim.run;
-        var stairs=new BlockPos(-3,64,-2);var pane=new BlockPos(-4,64,2);var dirt=new BlockPos(0,64,2);
-        var adjust=new BlockPos(-5,64,-1);var slab=Blocks.OAK_SLAB.defaultBlockState();
-        var stones=List.of(new BlockPos(-1,64,-1),new BlockPos(-1,64,0),new BlockPos(0,64,-1),new BlockPos(0,64,0));
+        var origin=new BlockPos(16,64,16);position(ghast.position().add(16,0,16));
+        var stairs=origin.offset(-3,0,-2);var pane=origin.offset(-4,0,2);var dirt=origin.south(2);
+        var adjust=origin.offset(-5,0,-1);var slab=Blocks.OAK_SLAB.defaultBlockState();
+        var stones=List.of(origin.offset(-1,0,-1),origin.west(),origin.north(),origin);
         var stone=Blocks.STONE.defaultBlockState();
         blueprint.put(stairs,Blocks.COBBLESTONE_STAIRS.defaultBlockState().setValue(StairBlock.HALF,Half.TOP));blocks.put(stairs.below(),stone);
         blueprint.put(pane,Blocks.GLASS_PANE.defaultBlockState());blueprint.put(dirt,Blocks.DIRT.defaultBlockState());blocks.put(dirt.below(),stone);
@@ -78,7 +79,8 @@ final class SimCheckpointATest {
     }
     private static void stationaryFlight(int limit)throws Throwable{
         var sim=new BuildSimEngine("native_stations",1,limit);var run=sim.run;var stone=Blocks.STONE.defaultBlockState();
-        for(var pos:List.of(new BlockPos(0,64,0),new BlockPos(15,64,0),new BlockPos(15,64,14),new BlockPos(-2,64,14))){
+        position(ghast.position().add(16,0,0));
+        for(var pos:List.of(new BlockPos(16,64,0),new BlockPos(31,64,0),new BlockPos(31,64,14),new BlockPos(14,64,14))){
             blueprint.put(pos,stone);blocks.put(pos.below(),stone);
         }
         sim.add(Items.STONE,4);sim.start();check(!run.motion.continuous,"native fixture did not start parked");

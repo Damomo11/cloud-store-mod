@@ -20,8 +20,10 @@ public final class BuildSharedProjects {
         result.addProperty("phase",switch(p.phase()){case "ready","paused","complete","shelved"->p.phase();default->"building";});
         var placement=new JsonObject();for(String key:PLACEMENT)if(p.placement().has(key))placement.add(key,p.placement().get(key).deepCopy());result.add("placement",placement);
         var cache=new JsonObject();for(String key:List.of("materials","scanComplete","scanAt","progressAt","totalTargets","remaining","unknown","unknownCost","unsupportedSource"))if(check.has(key))cache.add(key,check.get(key).deepCopy());
+        boolean wholeDemand=!BuildCheckCache.zonedMaterials(check)&&!HubCloudApi.flag(check,"materialRangeInvalid");
+        if(!wholeDemand)cache.remove("materials");
         if(!cache.has("materials"))cache.add("materials",new JsonObject());
-        cache.addProperty("scanComplete",BuildCheckCache.geometry(p,check,p.scope()));
+        cache.addProperty("scanComplete",wholeDemand&&BuildCheckCache.geometry(p,check,p.scope()));
         cache.add("materialItems",new Gson().toJsonTree(items));
         cache.addProperty("remaining",p.journals().isEmpty()?HubCloudApi.number(check,"remaining",p.remaining()):p.remaining());
         long total=HubCloudApi.number(cache,"totalTargets",p.confirmed()+p.remaining());
@@ -62,9 +64,10 @@ public final class BuildSharedProjects {
         }
         if(local!=null&&(preserveLocal||local.unresolvedOrder()||HubCloudApi.flag(store.action(local.id()),"pending"))){
             var next=link(row,owner,"");var cache=remote.getAsJsonObject("cache");
+            var localSnapshot=snapshot(local,store.check(local.id()),next,store.materials(local.id()));
             boolean own=HubCloudApi.text(row,"writer","").equals(scope.substring(scope.lastIndexOf('/')+1));
-            next.addProperty("pendingLocal",!own||!Objects.equals(cache.get("materials"),store.check(local.id()).get("materials"))||HubCloudApi.number(cache,"remaining",0)!=local.remaining());
-            next.addProperty("stamp",stamp(snapshot(local,store.check(local.id()),next,store.materials(local.id()))));store.shared(local.id(),next);return local;
+            next.addProperty("pendingLocal",!own||!Objects.equals(cache.get("materials"),localSnapshot.getAsJsonObject("cache").get("materials"))||HubCloudApi.number(cache,"remaining",0)!=local.remaining());
+            next.addProperty("stamp",stamp(localSnapshot));store.shared(local.id(),next);return local;
         }
         String filename=HubCloudApi.text(remote,"fileName","");
         if(filename.isEmpty()||filename.contains("/")||filename.contains("\\")||!filename.toLowerCase(Locale.ROOT).endsWith(".litematic"))throw new IllegalArgumentException("同步投影文件名无效");

@@ -4,13 +4,14 @@ import gzip
 import hashlib
 import os
 from pathlib import Path
+from test_targets import compiled_target
 import struct
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent
 target = os.environ.get('HUB_MC_TARGET', '26.3')
-build = root / ('build' if target == '26.3' else 'build/26.1.2')
+build = compiled_target(target)
 cp = str(build/'classes') + ':' + (build/'classpath.txt').read_text()
 java = Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 

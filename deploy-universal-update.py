@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Validate and atomically publish one universal release plus one-time legacy bridges."""
-import hashlib,io,json,os,shutil,sys,tarfile,zipfile
+import fcntl,hashlib,io,json,os,shutil,sys,tarfile,zipfile
 from datetime import datetime,timezone
 from pathlib import Path,PurePosixPath
-root=Path('/opt/tsl-hub-updates');previous=(root/'current').resolve(strict=True)
+root=Path('/opt/tsl-hub-updates')
+publication_lock=(root/'.publish.lock').open('a');fcntl.flock(publication_lock,fcntl.LOCK_EX)
+previous=(root/'current').resolve(strict=True)
 if hashlib.sha256((previous/'SHA256SUMS').read_bytes()).hexdigest()!=sys.argv[2]:raise RuntimeError('Cloud changed during preparation; left unchanged')
 with tarfile.open(sys.argv[1],'r:gz') as archive:
  members=archive.getmembers()

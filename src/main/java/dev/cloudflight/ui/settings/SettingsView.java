@@ -269,7 +269,7 @@ public final class SettingsView implements HubView {
 
     private void initUpdates(int x, int y, int w, int h) {
         HubUpdater updater = app.updater();
-        int bw = (w - 30) / 2;
+        int bw = (w - 36) / 3;
         checkUpdateButton = shell.button("立即检查更新", x + 12, y + 66, bw, 22, HubButton.Variant.PRIMARY, () -> {
             try { updater.check(); shell.showMessage("正在检查新版本…", false); }
             catch (Exception error) { shell.showMessage(FlightClient.message(error), true); }
@@ -278,6 +278,8 @@ public final class SettingsView implements HubView {
             try { updater.download(); shell.showMessage("开始下载更新包…", false); }
             catch (Exception error) { shell.showMessage(FlightClient.message(error), true); }
         });
+        shell.button("打开插件管理 →", x + 24 + 2 * bw, y + 66, bw, 22, HubButton.Variant.GHOST,
+            () -> shell.openTab(dev.cloudflight.ui.shell.NavTab.MODS));
         historyList=h>146?shell.widget(new UpdateHistoryList(x+12,y+124,w-24,h-134,shell.fontRenderer(),updater::history,historyScroll)):null;
         updateVersionButtons();
     }

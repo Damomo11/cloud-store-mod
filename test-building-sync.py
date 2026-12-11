@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Real asynchronous project synchronizer with isolated game/HTTP boundaries. Never connects to a server."""
 from pathlib import Path
+from test_targets import compiled_target
 import json, os, shutil, subprocess, sys
 root=Path(__file__).resolve().parent;target=os.environ.get('HUB_MC_TARGET','26.3')
-compiled=root/('build' if target=='26.3' else 'build/26.1.2')
+compiled=compiled_target(target)
 cp=str(compiled/'classes')+':'+(compiled/'classpath.txt').read_text().strip()
 java=Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 out=root/'build/project-sync-fixture'/target

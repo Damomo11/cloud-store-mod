@@ -12,7 +12,8 @@ import net.minecraft.world.phys.Vec3;
 
 final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     private final GhastBuilder session;
-    BuildMotionCoordinator(GhastBuilder session){this.session=session;}
+    final BuildZoneTransit zoneTransit;
+    BuildMotionCoordinator(GhastBuilder session){this.session=session;zoneTransit=new BuildZoneTransit(session);}
 
     LayerWorkRoute workRoute;
     List<LayerRoute.Point> route=List.of();
@@ -101,6 +102,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     }
     boolean recoverFlight(Throwable failure,GhastEquipment gear){
         if(!gear.driver() || !gear.harness() || !gear.chest() || !session.mountId.equals(gear.mount()))throw new IllegalStateException("飞行恢复时失去绑定乐魂或装备");
+        if(session.phase().equals("zone_transit"))return zoneTransit.recover(failure);
         if(session.phase().equals("strip")){
             session.mapSession.blocked(failure);return true;
         }
@@ -173,11 +175,19 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         return workRoute;
     }
+    private AABB zoneBounds(double margin){
+        var zone=session.activeZone;var building=session.plan.enclosingBox();
+        return new AABB(zone.minX()-margin,building.minY,zone.minZ()-margin,zone.maxX()+1+margin,building.maxY,zone.maxZ()+1+margin);
+    }
     private List<Vec3> layerEntryPath(Vec3 height,LayerRoute.Point next){
         var ghast=session.mount();var from=ghast.position();var offset=driverOffset();
         var toward=next==null?from:new Vec3(next.x()-offset.x,from.y,next.z()-offset.z);
         entryUnloaded=false;
-        return GhastRepairRoute.layerEntry(from,height,toward,session.plan.enclosingBox(),failedEntryColumns,(start,end)->{
+        var zone=session.activeZone;
+        var bounds=zone==null?session.plan.enclosingBox():zoneBounds(4);
+        var halo=zone==null?null:zoneBounds(12);
+        return GhastRepairRoute.layerEntry(from,height,toward,bounds,failedEntryColumns,(start,end)->{
+            if(halo!=null && (end.x<halo.minX || end.x>halo.maxX || end.z<halo.minZ || end.z>halo.maxZ))return false;
             boolean clear=session.flight.clearPath(ghast,start,end);
             if(!clear && session.flight.pathLoaded() && start.equals(from) && end.y>=from.y)clear=session.flight.clearEntry(ghast,end);
             if(!session.flight.pathLoaded())entryUnloaded=true;return clear;
@@ -194,7 +204,21 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var ghast=session.mount();
         if(session.retryingLayer||session.finishingLayer){
             if(session.retryingLayer){workY=session.cells.deferred.retryHeight();session.workHeightKnown=true;}
-            route=List.of();stop=0;nextStop();return;
+            route=List.of();stop=0;
+            if(session.activeZone!=null){
+                var height=GhastFlight.heightTarget(ghast.position(),workY);
+                if(height!=null){
+                    var target=session.cells.current.keySet().stream().findFirst().map(LayerWorkRoute::point).orElse(null);
+                    var entry=layerEntryPath(height,target);
+                    if(entry.isEmpty()){
+                        if(entryUnloaded){session.waitForChunk("layer_entry","等待分区补放降高通道区块加载");return;}
+                        throw new IllegalStateException("未找到净空足够的分区补放通道 · "+session.activeZone+"，请清理工作高度附近净空");
+                    }
+                    session.recordLocal("zone_retry_layer_entry",Map.of("zone",session.activeZone.toString(),"fromY",ghast.getY(),"workY",workY));
+                    enterLayer(entry,"先对齐分区补放工作高度，再规划局部工位");return;
+                }
+            }
+            nextStop();return;
         }
         prepareLayerHeight();workY=baseWorkY;session.workHeightKnown=true;session.resumeHeight=Double.NaN;
         double radius=radiusAt(workY);
@@ -528,8 +552,10 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         if(repairSearch==null){
             repairUnloaded=false;
+            double interaction=MC.player.blockInteractionRange();
+            var bounds=session.activeZone==null?session.plan.approachBox(interaction):zoneBounds(Math.min(12,interaction+3));
             repairSearch=new GhastHorizontalRoute.Search(new Vec3(ghast.getX(),workY,ghast.getZ()),target.subtract(eyeOffset),
-                session.plan.approachBox(MC.player.blockInteractionRange()),Math.sqrt(reach*reach-vertical*vertical));
+                bounds,Math.sqrt(reach*reach-vertical*vertical));
             var next=stop<route.size()?route.get(stop):null;
             double safe=Math.max(0,Math.sqrt(reach*reach-vertical*vertical)-.22);
             var point=LayerSweep.detour(eyePoint(),session.liveTarget!=null?next:null,LayerWorkRoute.point(repairTarget),safe);
@@ -670,7 +696,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         if(session.cells.current.isEmpty()) {
             if(BuildTime.now()-session.lastPlace<300){session.flight.coast();return;}
-            session.printer.pause();session.flight.coast();session.transition("choose","本层已确认完成，继续上一层");return;
+            session.printer.pause();session.flight.coast();session.transition("choose",session.plan.zoned()?"本区已确认完成，核对同层剩余分区":"本层已确认完成，继续上一层");return;
         }
         if(session.stock.awaitingConfirmation()){
             session.printer.pause();session.flight.coast();session.transition("confirm","最后一批已放置，等待服务端确认后继续");return;

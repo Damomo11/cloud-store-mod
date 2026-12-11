@@ -3,6 +3,7 @@ package dev.cloudflight.building;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.function.Function;
 import net.minecraft.core.*;
 import net.minecraft.world.attribute.EnvironmentAttributeReader;
 import net.minecraft.world.entity.Entity;
@@ -22,11 +23,14 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 record LayerProjectedView(LevelReader world,int layerY,Map<BlockPos,BlockState> layerTargets,
-                          Predicate<BlockPos> permanentlyFailed,BlockPos self) implements LevelReader {
+                          Predicate<BlockPos> permanentlyFailed,BlockPos self,Function<BlockPos,BlockState> neighborTarget) implements LevelReader {
+    LayerProjectedView(LevelReader world,int layerY,Map<BlockPos,BlockState> layerTargets,Predicate<BlockPos> permanentlyFailed,BlockPos self){
+        this(world,layerY,layerTargets,permanentlyFailed,self,null);
+    }
     private BlockState targetAt(BlockPos pos){
-        if(pos.getY()!=layerY || pos.equals(self) || layerTargets==null)return null;
-        var target=layerTargets.get(pos);
-        return target!=null && !permanentlyFailed.test(pos)?target:null;
+        if(pos.getY()!=layerY || pos.equals(self) || permanentlyFailed.test(pos))return null;
+        var target=layerTargets==null?null:layerTargets.get(pos);
+        return target!=null || neighborTarget==null?target:neighborTarget.apply(pos);
     }
     public BlockState getBlockState(BlockPos pos){var target=targetAt(pos);return target==null?world.getBlockState(pos):target;}
     public FluidState getFluidState(BlockPos pos){var target=targetAt(pos);return target==null?world.getFluidState(pos):target.getFluidState();}

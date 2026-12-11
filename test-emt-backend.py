@@ -43,13 +43,17 @@ def check(game):
             mixin_file.write_text(json.dumps(mixins))
         mods = work / 'mods'
         mods.mkdir()
+        optional = []
         for jar in jars:
             if '/mods/' in str(jar) and not (game == '26.2' and 'printer' in jar.name.lower()):
-                shutil.copy2(jar, mods / jar.name)
+                if any(name in jar.name.lower() for name in ('litematica', 'malilib', 'tweakeroo')):
+                    optional.append(jar)
+                else:
+                    shutil.copy2(jar, mods / jar.name)
         libraries = [jar for jar in jars if '/mods/' not in str(jar) and '/build/deps/' not in str(jar)]
         helper = work / 'helper'
         subprocess.run([*compiler, '-cp', dependencies, '-d', helper, tests / 'compat/UniversalLinkSmoke.java',
-                        tests / 'compat/PrinterBackendLink.java'], check=True)
+                        tests / 'compat/PrinterBackendLink.java', tests / 'compat/OptionalModsLink.java'], check=True)
         minecraft = next(jar for jar in libraries if f'/com/mojang/minecraft/{game}/' in str(jar))
         command = [JAVA / 'java', '-ea', '-Xmx1G', '-Djava.awt.headless=true', '-Dfabric.development=false',
                    f'-Dfabric.gameJarPath={minecraft}', f'-Dfabric.addMods={classes}', '-cp', os.pathsep.join(map(str, [helper, *libraries]))]
@@ -68,6 +72,9 @@ def check(game):
             suite = tests / 'java/dev/cloudflight'
             subprocess.run([*compiler, '-cp', runtime, '-d', classes, suite / 'GhastPrinterStopTest.java', suite / 'GhastPlacementTest.java',
                             suite / 'building/BuildObserverInputTest.java', tests / 'sim/dev/cloudflight/building/SimVanillaData.java'], check=True)
+        launch('universal-link-without-optional', 'OptionalModsLink')
+        for jar in optional:
+            shutil.copy2(jar, mods / jar.name)
         launch('universal-link', 'UniversalLinkSmoke')
         fixtures = work / 'fixtures'
         cases = tests / 'compat' / ('NativeBackendTest.java' if game == '26.2' else 'EmtBackendTest.java')

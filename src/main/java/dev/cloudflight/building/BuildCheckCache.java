@@ -6,6 +6,7 @@ import java.util.*;
 
 /** Reusable observation data is separate from current equipment and a new order's authoritative preview. */
 public final class BuildCheckCache {
+    static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback");
     private BuildCheckCache(){}
     public static String sceneKey(BuildProjectData.Project p){return (p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
     public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
@@ -15,7 +16,19 @@ public final class BuildCheckCache {
             &&(check.has("sceneKey")?sceneKey(p).equals(HubCloudApi.text(check,"sceneKey","")):p.journals().isEmpty()||HubCloudApi.text(check,"at","").compareTo(p.updatedAt())>=0);
     }
     public static boolean fresh(JsonObject check){return !check.has("materialsFresh")||flag(check,"materialsFresh");}
-    public static boolean stock(JsonObject check,String scope,String owner){return flag(check,"materialsComplete")&&fresh(check)&&scope.equals(HubCloudApi.text(check,"scope",""))&&owner.equals(HubCloudApi.text(check,"owner",""));}
+    public static boolean stock(JsonObject check,String scope,String owner){return stock(check,scope,owner,BuildProjectData.ZonePolicy.DEFAULT);}
+    public static boolean stock(JsonObject check,String scope,String owner,BuildProjectData.ZonePolicy policy){return matchesMaterialScope(check,policy)&&flag(check,"materialsComplete")&&fresh(check)&&scope.equals(HubCloudApi.text(check,"scope",""))&&owner.equals(HubCloudApi.text(check,"owner",""));}
+    public static boolean matchesMaterialScope(JsonObject check,BuildProjectData.ZonePolicy policy){
+        String mode=HubCloudApi.text(check,"materialScope","all");
+        boolean fallback=flag(check,"materialScopeFallback");
+        return !flag(check,"materialRangeInvalid") && (!policy.materialByZones()||check.has("materialZoneCount")) && materialZoneCount(check)==policy.materialZoneCount()
+            && (policy.materialByZones()?mode.equals("zones")&&!fallback || mode.equals("all")&&fallback:mode.equals("all")&&!fallback);
+    }
+    private static long materialZoneCount(JsonObject check){return check.has("materialZoneCount")?HubCloudApi.number(check,"materialZoneCount",-1):BuildProjectData.ZonePolicy.DEFAULT.materialZoneCount();}
+    static boolean zonedMaterials(JsonObject check){return HubCloudApi.text(check,"materialScope","all").equals("zones");}
+    static void invalidateMaterialRange(JsonObject check){
+        check.addProperty("materialRangeInvalid",true);check.addProperty("materialsFresh",false);check.add("warehouseQuote",new JsonObject());
+    }
     private static boolean flag(JsonObject value,String key){return value.has(key)&&value.get(key).isJsonPrimitive()&&value.get(key).getAsBoolean();}
     private static boolean selectionInterrupted(JsonObject check){
         return HubCloudApi.array(check,"rows").asList().stream().map(JsonElement::getAsJsonObject)
@@ -31,6 +44,8 @@ public final class BuildCheckCache {
     }
     public static JsonObject preserve(JsonObject previous,JsonObject result){
         if(flag(result,"materialsComplete")||!flag(previous,"materialsComplete")&&!flag(previous,"scanComplete")||!HubCloudApi.text(previous,"sourceSha256","").equals(HubCloudApi.text(result,"sourceSha256",""))||!HubCloudApi.text(previous,"scope","").equals(HubCloudApi.text(result,"scope","")))return result;
+        if(flag(previous,"materialRangeInvalid")||flag(result,"materialRangeInvalid")||zonedMaterials(previous)!=zonedMaterials(result)
+                ||flag(previous,"materialScopeFallback")!=flag(result,"materialScopeFallback")||materialZoneCount(previous)!=materialZoneCount(result))return result;
         boolean sameOwner=HubCloudApi.text(previous,"owner","").equals(HubCloudApi.text(result,"owner",""));
         if(flag(result,"scanComplete")&&!sceneFailure(result)&&!flag(result,"cancelled")&&HubCloudApi.number(result,"unknown",1)==0&&HubCloudApi.number(result,"unknownCost",1)==0
                 &&result.has("materials")&&!Objects.equals(result.get("materials"),previous.get("materials"))){
@@ -41,10 +56,11 @@ public final class BuildCheckCache {
         boolean interruptedBeforeScan=!flag(result,"scanComplete")&&!result.has("materials");
         boolean invalidScene=sceneFailure(result)||HubCloudApi.number(result,"unknown",0)>0||HubCloudApi.number(result,"unknownCost",0)>0
             ||!interruptedBeforeScan&&!Objects.equals(result.get("materials"),previous.get("materials"));
-        for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost","unsupportedSource")){
+        for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost","unsupportedSource","unverifiedZones")){
             if(!sameOwner&&Set.of("warehouseQuote","inventoryBaseline","materialsQueriedAt").contains(key)){result.remove(key);continue;}
             if(previous.has(key))result.add(key,previous.get(key).deepCopy());else result.remove(key);
         }
+        for(String key:MATERIAL_SCOPE_FIELDS)if(previous.has(key))result.add(key,previous.get(key).deepCopy());else result.remove(key);
         if(!sameOwner)result.add("warehouseQuote",new JsonObject());
         result.addProperty("sceneInvalid",invalidScene);result.addProperty("materialsComplete",sameOwner&&flag(previous,"materialsComplete"));result.addProperty("materialsFresh",false);result.addProperty("refreshError",HubCloudApi.text(result,"summary","材料刷新未完成"));return result;
     }

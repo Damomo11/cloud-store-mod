@@ -144,7 +144,8 @@ final class GhastFaultControlTest {
         catch(IllegalStateException failure){check(failure.getMessage().equals("断点写入失败") && GhastRecovery.level(failure,false)==FATAL_PAUSE,"write failure was retried");}
         finally{warning.set(null,"");}
         var plan=get(run,"plan");set(plan,"sourceChunks",Map.of(0L,List.of(other)));
-        try{call(plan,"checkOtherBounds",get(plan,"boxes"));throw new AssertionError("new overlapping projection treated as a cell fault");}
-        catch(IllegalStateException failure){check(failure.getMessage().contains("投影重叠") && GhastRecovery.level(failure,false)==FATAL_PAUSE,"overlap was retried");}
+        @SuppressWarnings("unchecked")var boxes=(List<AABB>)get(plan,"boxes");
+        try{call(plan,"checkOtherBounds",List.of(new BuildZoneGrid.NamedBounds("测试投影",boxes.getFirst())));throw new AssertionError("new overlapping projection treated as a cell fault");}
+        catch(IllegalStateException failure){check(failure.getMessage().contains("重叠投影") && GhastRecovery.level(failure,false)==FATAL_PAUSE,"overlap was retried: "+failure);}
     }
 }

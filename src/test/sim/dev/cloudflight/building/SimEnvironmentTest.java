@@ -44,7 +44,7 @@ final class SimEnvironmentTest {
         var door=Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER);
         var stone=Blocks.STONE.defaultBlockState();blueprint.put(upper,door);var indirect=reverted.east();blueprint.put(indirect,door);
         for(var pos:List.of(late,predicted,reverted))blueprint.put(pos,stone);
-        var snapshotted=upper.east(4200);blueprint.put(snapshotted,stone);
+        var snapshotted=upper.offset(63,0,63);blueprint.put(snapshotted,stone);
         bounds=List.of(new Box(upper,snapshotted,"multi-tick audit"));
         sim.start();while(!run.plan.done())run.plan.tick();cells.loadTargets(run.plan.targets());
         sim.echo(upper,door);cells.advanceLayer(66);cells.fund(List.of(late,predicted,reverted,upper),0,3);cells.beginNextBatch();run.prune();

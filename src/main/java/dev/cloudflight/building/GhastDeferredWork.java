@@ -8,8 +8,24 @@ import net.minecraft.core.BlockPos;
 /** Persistent one-upper-layer retry ledger, independent of route and connection lifetimes. */
 public final class GhastDeferredWork {
     public record Entry(BlockPos pos,String wanted,String reason,String state){}
+    enum Category {
+        UNSUPPORTED("不支持自动放置"), CONDITIONS("支撑或现场条件未满足"), PROTECTED("保护禁拆"), OTHER("材料不足或其他");
+        final String label;
+        Category(String label){this.label=label;}
+        static Category of(String reason){
+            if(reason.contains("禁止自动拆除")||reason.contains("不可破坏"))return PROTECTED;
+            if(reason.startsWith(GhastProjectionPlan.NO_PLACEMENT_ITEM)||reason.startsWith("需要外部环境或生成条件")
+                    ||reason.startsWith("需方块实体数据")||reason.startsWith("没有安全的状态交互"))return UNSUPPORTED;
+            for(var text:List.of("支撑","放置条件","通道","可见","可达","补放","补试","安全出口","交互距离","遮挡","现场条件","等待服务端方块或区块确认"))
+                if(reason.contains(text))return CONDITIONS;
+            return OTHER;
+        }
+    }
     private final Map<BlockPos,Entry> entries=new LinkedHashMap<>();
     private final Set<BlockPos> changed=new LinkedHashSet<>();
+    private final long[] retained=new long[Category.values().length];
+    private BuildZoneGrid.ZoneId retryZone;
+    private int retryLayer;
     int size(){return entries.size();}
     void clearChanges(){changed.clear();}
     Map<BlockPos,Entry> changes(boolean all){
@@ -17,7 +33,11 @@ public final class GhastDeferredWork {
         if(all)result.putAll(entries);else for(var p:changed)result.put(p,entries.get(p));
         changed.clear();return result;
     }
-    private void put(Entry e){if(!e.equals(entries.put(e.pos(),e)))changed.add(e.pos());}
+    private void put(Entry entry){
+        var previous=entries.put(entry.pos(),entry);
+        if(!entry.equals(previous)){count(previous,-1);count(entry,1);changed.add(entry.pos());}
+    }
+    private void count(Entry entry,int delta){if(isFailure(entry))retained[Category.of(entry.reason()).ordinal()]+=delta;}
     private int completedThrough=Integer.MIN_VALUE;
     private double retryHeight=Double.NaN;
     private boolean legacyFrontier;
@@ -37,10 +57,16 @@ public final class GhastDeferredWork {
         }
         return first;
     }
-    public boolean failed(BlockPos pos){var e=entries.get(pos);return e!=null&&(e.state().equals("failed")||e.state().equals("unverified"));}
+    private static boolean isFailure(Entry entry){return entry!=null&&(entry.state().equals("failed")||entry.state().equals("unverified"));}
+    public boolean failed(BlockPos pos){return isFailure(entries.get(pos));}
     public boolean retrying(){return entries.values().stream().anyMatch(e->e.state().equals("retrying"));}
     public List<Entry> entries(){return List.copyOf(entries.values());}
-    public long failures(){return entries.values().stream().filter(e->failed(e.pos())).count();}
+    public long failures(){return Arrays.stream(retained).sum();}
+    Map<String,Long> retainedSummary(){
+        var result=new LinkedHashMap<String,Long>();
+        for(var category:Category.values())result.put(category.label,retained[category.ordinal()]);
+        return result;
+    }
     /** 0.10.64 could advance whole layers without ever leaving the previous work height. */
     public int recoverFrontier(int layer,double height){
         boolean old=legacyFrontier;legacyFrontier=false;
@@ -50,7 +76,19 @@ public final class GhastDeferredWork {
         completedThrough=Math.min(completedThrough,firstUnreached-1);retryHeight=Double.NaN;
         return firstUnreached;
     }
-    public void resolved(BlockPos pos){if(entries.remove(pos)!=null)changed.add(pos);}
+    public void resolved(BlockPos pos){
+        if(retryZone!=null && pos.getY()==retryLayer && retryZone.contains(pos))return;
+        var removed=entries.remove(pos);if(removed!=null){count(removed,-1);changed.add(pos);}
+    }
+    void holdRetryZone(int height,BuildZoneGrid.ZoneId zone){retryLayer=height;retryZone=zone;}
+    int finishRetryZone(Predicate<BlockPos> confirmed){
+        var zone=Objects.requireNonNull(retryZone);retryZone=null;
+        var matches=entries.keySet().stream().filter(pos->pos.getY()==retryLayer && zone.contains(pos) && confirmed.test(pos)).toList();
+        matches.forEach(this::resolved);return matches.size();
+    }
+    long retainedIn(int height,BuildZoneGrid.ZoneId zone){
+        return entries.keySet().stream().filter(pos->pos.getY()==height && zone.contains(pos)).count();
+    }
     /** Recheck only this unfinished upper-layer round's old, incorrectly ray-gated fast placements. */
     public int reopenLegacySearchFailures(Predicate<Entry> eligible){
         if(!retrying()||completedThrough==Integer.MIN_VALUE)return 0;int count=0;
@@ -65,10 +103,15 @@ public final class GhastDeferredWork {
         put(new Entry(pos.immutable(),wanted,reason,retry?"failed":"waiting"));
     }
     public Set<BlockPos> beginRetry(){
+        return beginRetry(entry->true);
+    }
+    Set<BlockPos> beginRetry(int height){return beginRetry(entry->entry.pos().getY()==height);}
+    boolean retryScheduled(BlockPos pos){var entry=entries.get(pos);return entry!=null && entry.state().equals("retrying");}
+    private Set<BlockPos> beginRetry(Predicate<Entry> selected){
         var result=new LinkedHashSet<BlockPos>();
-        for(var e:List.copyOf(entries.values()))if(e.state().equals("retrying")
-                || e.state().equals("waiting") && (long)e.pos().getY()+1<=completedThrough){
-            put(new Entry(e.pos(),e.wanted(),e.reason(),"retrying"));result.add(e.pos());
+        for(var entry:List.copyOf(entries.values()))if(selected.test(entry) && (entry.state().equals("retrying")
+                || entry.state().equals("waiting") && (long)entry.pos().getY()+1<=completedThrough)){
+            put(new Entry(entry.pos(),entry.wanted(),entry.reason(),"retrying"));result.add(entry.pos());
         }
         return result;
     }
@@ -107,6 +150,6 @@ public final class GhastDeferredWork {
     void restore(JsonObject row){var pos=new BlockPos(row.get("x").getAsInt(),row.get("y").getAsInt(),row.get("z").getAsInt());
             String state=row.get("state").getAsString(),wanted=row.get("wanted").getAsString(),reason=row.get("reason").getAsString();
             if(!Set.of("waiting","retrying","failed","unverified","route_pending").contains(state)||wanted.length()>4096||reason.length()>2048||entries.containsKey(pos))throw new IllegalArgumentException("遗留位置记录无效");
-            entries.put(pos,new Entry(pos,wanted,reason,state));
+            var entry=new Entry(pos,wanted,reason,state);entries.put(pos,entry);count(entry,1);
     }
 }

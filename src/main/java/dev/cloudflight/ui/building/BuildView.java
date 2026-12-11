@@ -17,7 +17,8 @@ public final class BuildView implements HubView {
     private HubShellScreen shell;
     private int left,top,w,h,page,rows,scroll,tab,checkTicks,visible,contentRows;
     private int dx,dw,headerY,bodyY,bodyH,footerY,heroH,listW;
-    private boolean narrow,hasBanner,showCraftHint;
+    private boolean narrow,compact,hasBanner,showCraftHint,showPolicy;
+    private int policyY,policyH,scopeY,scopeH,materialGridY,materialStride,materialTileH;
     private String selectedId="",message="",revision="";
     private String materialRefreshId="";
     private boolean messageError;
@@ -230,6 +231,10 @@ public final class BuildView implements HubView {
         }
         if(next.action()==BuildWorkflow.Action.START||next.action()==BuildWorkflow.Action.RESUME){
             String label=next.action()==BuildWorkflow.Action.START?"开始自动建造":"继续自动建造";
+            var stop=BuildProjects.data().interruption(p.id());
+            if(p.phase().equals("paused")&&stop!=null&&stop.advice().title().equals("本轮分块已完成"))
+                return new HeroPlan(stop.advice().title(),stop.reason(),stop.advice().next(),HubTheme.ACCENT_BORDER,HubTheme.CARD,HubTheme.ACCENT,
+                    label,HubButton.Variant.PRIMARY,true,stop.advice().next(),this::tryStart,"查看材料",()->selectTab(TAB_MATERIALS));
             if(missingCount>0)return new HeroPlan("缺料警告 · 可先施工",missingCount+" 种材料存在缺口；先使用当前可用材料","施工时按路线合成和补货，实际用料不足且无法补齐时自动暂停",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,label,HubButton.Variant.PRIMARY,true,next.hint(),
                 this::tryStart,"查看缺料",()->{shell.state().buildingOnlyMissing=true;selectTab(TAB_MATERIALS);});
@@ -238,7 +243,7 @@ public final class BuildView implements HubView {
                 this::tryStart,"",null);
         }
         var checked=BuildProjects.data().check(p.id());
-        boolean stockFresh=BuildProjects.reusableCheck(p.id())&&BuildCheckCache.stock(checked,p.scope(),cloud.owner());
+        boolean stockFresh=BuildProjects.reusableCheck(p.id())&&BuildCheckCache.stock(checked,p.scope(),cloud.owner(),BuildProjects.zonePolicy(p.id()));
         if(stockFresh&&missingCount>0){
             if(craftableCount>0){
                 String why=BuildMaterialsModal.craftBlocker(p.id(),"");
@@ -270,7 +275,12 @@ public final class BuildView implements HubView {
     @Override public void init(HubShellScreen shell,int x,int y,int width,int height){
         this.shell=shell;left=x;top=y;w=width;h=height;
         projection=refreshBtn=scanBtn=craftBtn=stopBtn=heroPrimaryBtn=null;heroPlan=null;
-        if(!BuildProjects.supported())return;
+        if (!BuildProjects.supported()) {
+            int guideX = left + Math.max(10, (w - 480) / 2);
+            button("前往插件管理一键安装 →", guideX + 12, top + 80, Math.min(186, w - 46), HubButton.Variant.PRIMARY,
+                () -> shell.openTab(NavTab.MODS)).tooltip("打开插件目录，查看当前 Minecraft 版本可用的建造模组。安装变更重启后生效。");
+            return;
+        }
         var state=shell.state();projects=BuildProjects.list();var selected=BuildProjects.selected();selectedId=selected==null?"":selected.id();
         if(!selectedId.equals(state.buildingViewedProject)){state.buildingTab=state.buildingScroll=0;materialGrid=List.of();}
         tab=Math.clamp(state.buildingTab,0,2);scroll=state.buildingScroll;page=state.buildingListPage;
@@ -281,6 +291,8 @@ public final class BuildView implements HubView {
         if(selected!=null)BuildProjects.requestHistory(selectedId);
 
         narrow=w<540;
+        compact=h<235&&selected!=null;
+        showPolicy=selected!=null&&selected.type()==BuildProjectData.Type.BUILDING;
         if(!narrow){
             listW=Math.min(184,Math.max(138,w/4));
             int sbW=listW-4;
@@ -310,7 +322,13 @@ public final class BuildView implements HubView {
             dx=left+listW+22;dw=w-listW-32;headerY=top+10;
         }else{
             dx=left+8;dw=w-16;headerY=top+34;
-            if(projects.isEmpty()){
+            if(compact){
+                headerY=top+3;
+                int pickerW=dw-250;
+                button(selected.name(),dx,headerY,pickerW,HubButton.Variant.SECONDARY,this::openProjectPicker)
+                    .chevron(true).tooltip(selected.name()+" · "+selected.stateLabel());
+                button("+ 新建",dx+pickerW+4,headerY,52,HubButton.Variant.GHOST,()->shell.openModal(new BuildCreateModal()));
+            }else if(projects.isEmpty()){
                 int newW=Math.min(136,dw-82);
                 button("+ 新建建筑",dx,top+8,newW,HubButton.Variant.PRIMARY,()->shell.openModal(new BuildCreateModal()));
                 button("云端档案",dx+dw-76,top+8,76,HubButton.Variant.GHOST,()->shell.openModal(new BuildRecordsModal()));
@@ -347,11 +365,11 @@ public final class BuildView implements HubView {
         projection=button("载入投影",dx+dw-moreW-4-projW,headerY,projW,HubButton.Variant.SECONDARY,()->{try{BuildProjects.toggleProjection(selectedId);refreshState();}catch(Exception e){failure(e);}});
         button("更多 ▾",dx+dw-moreW,headerY,moreW,HubButton.Variant.GHOST,()->openProjectMenu(selected)).tooltip("工程详情日志、搁置或删除建筑");
 
-        var type=button(selected.type().label,dx,headerY,Math.min(100,dw-projW-moreW-12),HubButton.Variant.SECONDARY,()->shell.openModal(new BuildTypeModal(selected.id())));
+        var type=button(selected.type().label,compact&&narrow?dx+dw-190:dx,headerY,compact&&narrow?66:Math.min(100,dw-projW-moreW-12),HubButton.Variant.SECONDARY,()->shell.openModal(new BuildTypeModal(selected.id())));
         type.tooltip("建筑类型 · 点击查看或切换普通建筑与立体地图画");
 
         // 3 clear workflow tabs with live count badges
-        int tabY=headerY+25,tabW=(dw-8)/3;
+        int tabY=headerY+(compact?22:25),tabW=(dw-8)/3;
         String[] tabNames={"概览","条件","材料"};
         for(int i=0;i<3;i++){
             int idx=i;
@@ -369,20 +387,21 @@ public final class BuildView implements HubView {
 
         // Contextual persistent alert banner on non-overview tabs (overview already shows it in Hero Card)
         hasBanner=tab!=TAB_OVERVIEW&&(BuildProjects.materialBusy()||BuildProjects.materialPending(selectedId)||selected.unresolvedOrder());
-        int bannerY=tabY+25;
+        int bannerY=tabY+(compact?22:25);
+        int bannerH=compact?20:26,bannerPad=compact?1:4;
         if(hasBanner){
             int bw=68;
             if(BuildProjects.materialBusy()){
-                stopBtn=shell.button("停止后续",dx+dw-bw-6,bannerY+4,bw,18,HubButton.Variant.SECONDARY,()->attempt(BuildProjects::stopMaterialWork));
+                stopBtn=shell.button("停止后续",dx+dw-bw-6,bannerY+bannerPad,bw,18,HubButton.Variant.SECONDARY,()->attempt(BuildProjects::stopMaterialWork));
             }else if(BuildProjects.materialPending(selectedId)){
-                shell.button("核对结果",dx+dw-bw-6,bannerY+4,bw,18,HubButton.Variant.PRIMARY,()->BuildMaterialsModal.confirmOriginal(shell,selectedId));
+                shell.button("核对结果",dx+dw-bw-6,bannerY+bannerPad,bw,18,HubButton.Variant.PRIMARY,()->BuildMaterialsModal.confirmOriginal(shell,selectedId));
             }else{
-                shell.button("查看详情",dx+dw-bw-6,bannerY+4,bw,18,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildInfoModal(selectedId,BuildInfoModal.Mode.DETAILS)));
+                shell.button("查看详情",dx+dw-bw-6,bannerY+bannerPad,bw,18,HubButton.Variant.SECONDARY,()->shell.openModal(new BuildInfoModal(selectedId,BuildInfoModal.Mode.DETAILS)));
             }
         }
 
-        bodyY=hasBanner?bannerY+31:tabY+26;
-        footerY=top+h-26;
+        bodyY=hasBanner?bannerY+bannerH+3:tabY+(compact?22:26);
+        footerY=top+h-(compact?21:26);
         bodyH=Math.max(40,footerY-bodyY-6);
 
         if(tab==TAB_OVERVIEW)initOverview(selected);
@@ -394,11 +413,11 @@ public final class BuildView implements HubView {
 
     private void initOverview(BuildProjectData.Project selected){
         heroPlan=buildHeroPlan(selected);
-        heroH=bodyH>=168?92:Math.max(68,bodyH-58);
-        int btnY=bodyY+heroH-26;
+        heroH=compact?30:bodyH>=250||!showPolicy&&bodyH>=168?92:58;
+        int btnY=bodyY+heroH-(compact?25:24);
         boolean hasSec=!heroPlan.secondaryLabel().isEmpty()&&heroPlan.secondaryAction()!=null;
-        int pW=Math.min(156,hasSec?(dw-32)/2+16:dw-24);
-        int sW=hasSec?Math.min(110,dw-28-pW):0;
+        int pW=Math.min(compact?126:156,hasSec?(dw-32)/2+16:dw-24);
+        int sW=hasSec?Math.min(compact?78:110,dw-28-pW):0;
         int rightEdge=dx+dw-10;
         heroPrimaryBtn=button(heroPlan.primaryLabel(),rightEdge-pW,btnY,pW,heroPlan.primaryStyle(),this::triggerHeroPrimary);
         heroPrimaryBtn.active=heroPlan.primaryEnabled();
@@ -406,11 +425,68 @@ public final class BuildView implements HubView {
         if(hasSec&&sW>=56){
             button(heroPlan.secondaryLabel(),rightEdge-pW-6-sW,btnY,sW,HubButton.Variant.SECONDARY,heroPlan.secondaryAction());
         }
+        heroTextWidth=compact?rightEdge-pW-(hasSec&&sW>=56?sW+6:0)-dx-19:dw-24;
+        policyY=bodyY+heroH+(compact?3:6);policyH=showPolicy?(compact?55:74):0;
+        if(showPolicy)initZonePolicy(selected);
         int scanW=dw<340?64:74,refW=dw<340?64:74;
         scanBtn=button("重扫现场",dx+dw-scanW,footerY,scanW,HubButton.Variant.GHOST,()->runCheck(true));
         scanBtn.tooltip("重新扫描建筑投影范围内所有方块（改动过建筑或投影后使用）");
         refreshBtn=button("刷新状态",dx+dw-scanW-6-refW,footerY,refW,HubButton.Variant.SECONDARY,()->runCheck(false));
         refreshBtn.tooltip("复用有效现场，快速刷新云仓库存与开工条件");
+    }
+
+    private int heroTextWidth,scopeTextX,scopeTextY;
+    private void changePolicy(String id,BuildProjectData.ZonePolicy policy){
+        try{
+            if(!id.equals(selectedId))return;
+            boolean rangeChanged=!BuildProjects.zonePolicy(id).sameMaterialRange(policy);
+            BuildProjects.setZonePolicy(id,policy);
+            message=rangeChanged?"备料范围已保存，请刷新库存":"分块建造节奏已保存";messageError=false;
+            if(rangeChanged)scroll=0;
+            saveView();shell.rebuildPreservingFocus();
+        }catch(Exception error){failure(error);}
+    }
+    private void initZonePolicy(BuildProjectData.Project project){
+        String id=project.id();var policy=BuildProjects.zonePolicy(id);boolean editable=BuildProjects.canSetZonePolicy(id);
+        int inset=dx+8,axis=dx+124,paceY=policyY+(compact?19:24),rangeY=policyY+(compact?37:48),controlH=compact?16:20;
+        var toggle=shell.widget(new ToggleSwitch("连续建造",inset,paceY+(controlH-15)/2,policy.continuousZones(),()->changePolicy(id,
+            new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),!policy.continuousZones(),policy.buildZoneLimit()))));
+        toggle.active=editable;toggle.tooltip(editable?"分区施工时，关闭后每次只建完一个 64×64 层区":"暂停施工并结清合成任务后可以修改");
+        if(policy.continuousZones()){
+            stepper(axis,paceY,controlH,policy.buildZoneLimit(),0,editable,"建造限额",value->changePolicy(id,
+                new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),true,value)));
+            var unlimited=shell.button("不限",axis+92,paceY,48,controlH,HubButton.Variant.GHOST,()->changePolicy(id,
+                new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),true,0)));
+            unlimited.active=editable&&policy.buildZoneLimit()!=0;unlimited.tooltip("取消本轮分块限额，连续建造至完工");
+        }
+        initScopeControls(id,policy,inset,rangeY,controlH,editable);
+        if(project.journals().isEmpty()){
+            var start=BuildProjects.data().startLayer(id);
+            var button=shell.button(start==null?"起始层：自动(minY)":"起始层：Y"+start,dx+dw-137,policyY+2,129,compact?16:19,HubButton.Variant.SECONDARY,
+                ()->openStartLayer(project,start,shell::closeModal));
+            button.active=editable&&!project.unresolvedOrder();button.tooltip("首次开工前可指定 Y；低于起始层的方块不进入施工");
+        }
+    }
+    private void initScopeControls(String id,BuildProjectData.ZonePolicy policy,int controlX,int controlY,int controlH,boolean editable){
+        for(boolean zones:new boolean[]{false,true}){
+            var mode=shell.button(zones?"按分块":"全工程",controlX+(zones?54:0),controlY,52,controlH,
+                policy.materialByZones()==zones?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->changePolicy(id,
+                    new BuildProjectData.ZonePolicy(zones,policy.materialZoneCount(),policy.continuousZones(),policy.buildZoneLimit())));
+            mode.active=editable;mode.tooltip((zones?"按接下来的 64×64 层区核料":"按整座工程核料")
+                +(zones&&policy.materialByZones()?"\n"+BuildMaterialsModal.scopeSummary(id,false):"")+(editable?"":"\n暂停施工并结清合成后可修改"));
+        }
+        if(policy.materialByZones())stepper(controlX+112,controlY,controlH,policy.materialZoneCount(),1,editable,"备料分块数",value->changePolicy(id,
+            new BuildProjectData.ZonePolicy(true,value,policy.continuousZones(),policy.buildZoneLimit())));
+    }
+    private void stepper(int controlX,int controlY,int height,int value,int min,boolean editable,String label,java.util.function.IntConsumer save){
+        var minus=shell.button("−",controlX,controlY,22,height,HubButton.Variant.SECONDARY,()->save.accept(value-1));
+        var plus=shell.button("+",controlX+64,controlY,22,height,HubButton.Variant.SECONDARY,()->save.accept(value+1));
+        minus.active=editable&&value>min;plus.active=editable&&value<256;
+        minus.tooltip(label+"减一（最少 "+(min==0?"不限":min)+"）");plus.tooltip(label+"加一（最多 256）");
+    }
+    private static void renderStepValue(GuiGraphicsExtractor graphics,net.minecraft.client.gui.Font font,int controlX,int controlY,int height,int value){
+        HubTheme.panel(graphics,controlX+25,controlY,36,height,HubTheme.CARD_ALT,HubTheme.BORDER);
+        HubTheme.textCenter(graphics,font,value==0?"不限":Integer.toString(value),controlX+43,controlY+(height-8)/2,HubTheme.ACCENT_TEXT);
     }
 
     private void initConditions(BuildProjectData.Project selected){
@@ -446,7 +522,7 @@ public final class BuildView implements HubView {
     private void initMaterials(BuildProjectData.Project selected,List<BuildMaterialPlan.Material> allList,long missingCount,long craftableCount){
         String owner=FlightClient.instance().warehouse().owner();
         String craftWhy=BuildMaterialsModal.craftBlocker(selectedId,"");
-        showCraftHint=!craftWhy.isEmpty()&&missingCount>0;
+        showCraftHint=!compact&&!craftWhy.isEmpty()&&missingCount>0;
         int unit=(dw-8)/2;
         String craftLabel=craftableCount>0?"一键合成缺料 ("+craftableCount+")":"一键合成缺料";
         craftBtn=button(craftLabel,dx,bodyY,unit,HubButton.Variant.PRIMARY,()->{
@@ -478,9 +554,18 @@ public final class BuildView implements HubView {
         addGroup(grid,enough,"已备齐（随身+云仓） · "+enough.size()+" 种",HubTheme.SUCCESS,columns);
         materialGrid=List.copyOf(grid);
 
-        int gridTop=bodyY+(showCraftHint?36:25),gridH=Math.max(58,footerY-gridTop-4);
-        int rowStride=62;
-        visible=Math.max(1,gridH/rowStride);
+        scopeY=bodyY+23;scopeH=0;
+        if(showPolicy){
+            var policy=BuildProjects.zonePolicy(selected.id());
+            boolean wrap=!compact&&dw<490;
+            scopeH=wrap?43:24;
+            initScopeControls(selected.id(),policy,dx+46,scopeY+2,20,BuildProjects.canSetZonePolicy(selected.id()));
+            scopeTextX=wrap?dx+9:dx+(policy.materialByZones()?253:160);
+            scopeTextY=scopeY+(wrap?29:8);
+        }
+        materialGridY=scopeY+scopeH+(showCraftHint?15:3);
+        materialTileH=compact?36:44;materialStride=materialTileH+18;
+        visible=Math.max(0,(footerY-materialGridY-2)/materialStride);
         contentRows=grid.size();
         scroll=Math.clamp(scroll,0,Math.max(0,contentRows-visible));
         for(int i=0;i<visible&&i+scroll<grid.size();i++){
@@ -494,7 +579,7 @@ public final class BuildView implements HubView {
                 String tag=isMissing?(isCraft?"合":"缺"):"✓";
                 int tagBg=isMissing?(isCraft?HubTheme.WARN_BG:HubTheme.DANGER_BG):HubTheme.SUCCESS_BG;
                 int tagFg=isMissing?(isCraft?HubTheme.WARN:HubTheme.DANGER):HubTheme.SUCCESS;
-                shell.button(BuildMaterialsModal.display(row),dx+col*(tile+4),gridTop+14+i*rowStride,tile,44,v,()->BuildMaterialsModal.inspect(shell,selectedId,row.itemId()))
+                shell.button(BuildMaterialsModal.display(row),dx+col*(tile+4),materialGridY+14+i*materialStride,tile,materialTileH,v,()->BuildMaterialsModal.inspect(shell,selectedId,row.itemId()))
                     .materialTile(row.itemId(),num,prefix,tag,tagBg,tagFg)
                     .tooltip(BuildMaterialsModal.display(row)+"\n"+row.itemId()
                         +"\n工程还需 "+row.required()+" · 随身 "+row.carried()+" · 云仓可分配 "+row.warehouse()
@@ -504,7 +589,7 @@ public final class BuildView implements HubView {
         }
         int refW=Math.min(84,(dw-8)/2),listWBtn=Math.min(96,dw-refW-8);
         refreshBtn=button("刷新库存",dx,footerY,refW,HubButton.Variant.SECONDARY,()->runCheck(false));
-        refreshBtn.tooltip("复用有效现场，刷新云仓剩余库存");
+        refreshBtn.tooltip("按当前备料范围刷新随身与云仓库存；范围改变时重新核算");
         button("列表明细",dx+dw-listWBtn,footerY,listWBtn,HubButton.Variant.GHOST,()->shell.openModal(new BuildMaterialsModal(selectedId))).tooltip("以文字列表查看全部材料与数量分项");
     }
 
@@ -533,6 +618,10 @@ public final class BuildView implements HubView {
                 String reason=BuildProjects.deleteBlocker(project.id());
                 del.active=reason.isEmpty();
                 del.tooltip(reason.isEmpty()?"仅从列表移除，保留现场建筑、投影文件与历史日志":reason);
+                if(project.type()==BuildProjectData.Type.BUILDING && project.journals().isEmpty() && !project.unresolvedOrder()){
+                    var start=BuildProjects.data().startLayer(project.id());
+                    host.button(start==null?"设置起始层":"起始层：Y"+start,x+12,y+170,bw,22,HubButton.Variant.SECONDARY,()->openStartLayer(project,start));
+                }
                 host.button("关闭",x+mw-76,y+mh-28,64,20,HubButton.Variant.GHOST,host::closeModal);
             }
             @Override public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int mw,int mh){
@@ -541,6 +630,31 @@ public final class BuildView implements HubView {
                 String reason=BuildProjects.deleteBlocker(project.id());
                 if(!reason.isEmpty())HubTheme.text(g,font,"暂不可删除："+reason,x+12,y+146,mw-24,HubTheme.WARN);
                 else HubTheme.text(g,font,"删除仅移出列表，不会破坏已建成的方块。",x+12,y+146,mw-24,HubTheme.MUTED);
+            }
+        });
+    }
+
+    private void openStartLayer(BuildProjectData.Project project,Integer current){
+        openStartLayer(project,current,()->openProjectMenu(project));
+    }
+    private void openStartLayer(BuildProjectData.Project project,Integer current,Runnable back){
+        shell.openModal(new ModalDialog(){
+            private String value=current==null?"":current.toString(),error="";
+            @Override public String title(){return "首次施工起始层";}
+            @Override public int preferredWidth(){return 320;}
+            @Override public int preferredHeight(){return 124;}
+            @Override public void init(HubShellScreen host,int x,int y,int width,int height){
+                host.editBox("起始层 Y","世界坐标 Y，留空恢复自动",value,x+12,y+18,width-24,20,11,text->value=text);
+                host.button("取消",x+12,y+height-30,70,20,HubButton.Variant.GHOST,back);
+                host.button("保存",x+width-82,y+height-30,70,20,HubButton.Variant.PRIMARY,()->{
+                    try{BuildProjects.setStartLayer(project.id(),value.isBlank()?null:Integer.valueOf(value.strip()));back.run();}
+                    catch(NumberFormatException invalid){error="请输入整数 Y，或留空清除。";}
+                    catch(Exception failure){error=FlightClient.message(failure);}
+                });
+            }
+            @Override public void render(GuiGraphicsExtractor graphics,int mx,int my,float tick,int x,int y,int width,int height){
+                HubTheme.text(graphics,Minecraft.getInstance().font,error.isEmpty()?"指定后只核对该层及以上，低层不计入总量。":error,
+                    x+12,y+48,width-24,error.isEmpty()?HubTheme.MUTED:HubTheme.WARN);
             }
         });
     }
@@ -583,6 +697,7 @@ public final class BuildView implements HubView {
         var check=BuildProjects.data().check(selectedId);
         String key=selectedId+tab+narrow+querying()+BuildProjects.materialBusy()+BuildProjects.materialPending(selectedId)
             +FlightClient.instance().warehouse().loggedIn()+blockers.hashCode()+check.toString().hashCode();
+        key+=BuildProjects.zonePolicy(selectedId).toString()+(!selectedId.isEmpty()&&BuildProjects.canSetZonePolicy(selectedId));
         key+=BuildProjects.list().stream().map(p->p.id()+p.updatedAt()).toList()+BuildProjects.syncStatus();
         if(tab==TAB_MATERIALS)key+=materials().stream().map(r->r.itemId()+":"+r.missing()+":"+r.carried()+":"+r.warehouse()).toList();
         if(!key.equals(revision)){revision=key;shell.rebuildPreservingFocus();}
@@ -605,9 +720,22 @@ public final class BuildView implements HubView {
 
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float delta,int x,int y,int width,int height){
         var font=shell.fontRenderer();
-        if(!BuildProjects.supported()){
-            int at=top+22;
-            for(var line:font.split(Component.literal(dev.cloudflight.compat.PrinterCapabilities.unavailableReason()),w-30)){g.text(font,line,left+15,at,HubTheme.WARN);at+=13;}
+        if (!BuildProjects.supported()) {
+            int guideX = left + Math.max(10, (w - 480) / 2), guideY = top + 12;
+            int guideW = Math.min(480, w - 20);
+            var fabric = net.fabricmc.loader.api.FabricLoader.getInstance();
+            var missing = new ArrayList<String>();
+            if (!fabric.isModLoaded("malilib")) missing.add("MaLiLib");
+            if (!fabric.isModLoaded("litematica")) missing.add("Litematica 投影");
+            if (!BuildTarget.MINECRAFT.equals("26.2") && !fabric.isModLoaded("litematica-printer")) missing.add("EMT 打印器");
+            HubTheme.panel(g, guideX, guideY, guideW, 98, HubTheme.CARD, HubTheme.WARN_BORDER);
+            HubTheme.badge(g, font, "自动建造 · 环境检查", guideX + 12, guideY + 8, HubTheme.WARN_BG, HubTheme.WARN_BORDER, HubTheme.WARN);
+            HubTheme.text(g, font, missing.isEmpty() ? "当前自动建造环境不兼容" : "缺少自动建造依赖模组",
+                guideX + 12, guideY + 28, guideW - 24, HubTheme.TEXT);
+            HubTheme.text(g, font, missing.isEmpty() ? dev.cloudflight.compat.PrinterCapabilities.unavailableReason()
+                : "缺少：" + String.join("、", missing), guideX + 12, guideY + 41, guideW - 24, HubTheme.MUTED);
+            HubTheme.text(g, font, "在插件管理查看当前版本支持范围；云端仓库不受影响。",
+                guideX + 12, guideY + 54, guideW - 24, HubTheme.MUTED);
             return;
         }
         if(!narrow)g.fill(left+listW+12,top+8,left+listW+13,top+h-8,HubTheme.BORDER);
@@ -615,15 +743,15 @@ public final class BuildView implements HubView {
         if(p==null){renderEmptyGuide(g,font);return;}
 
         int typeWidth=Math.min(100,dw-(dw<320?58:66)-52-12);
-        if(dw-typeWidth-(dw<320?58:66)-52>92)HubTheme.badge(g,font,p.stateLabel(),dx+typeWidth+6,headerY+3,stateBg(p.buildingState()),stateColor(p.buildingState()),stateColor(p.buildingState()));
+        if(!(compact&&narrow)&&dw-typeWidth-(dw<320?58:66)-52>92)HubTheme.badge(g,font,p.stateLabel(),dx+typeWidth+6,headerY+3,stateBg(p.buildingState()),stateColor(p.buildingState()),stateColor(p.buildingState()));
 
         // Contextual task/pending alert banner
         if(hasBanner){
-            int bannerY=headerY+50;
+            int bannerY=headerY+(compact?44:50);
             boolean busy=BuildProjects.materialBusy();
-            HubTheme.panel(g,dx,bannerY,dw,26,busy?HubTheme.ACCENT_BG:HubTheme.WARN_BG,busy?HubTheme.ACCENT_BORDER:HubTheme.WARN_BORDER);
+            HubTheme.panel(g,dx,bannerY,dw,compact?20:26,busy?HubTheme.ACCENT_BG:HubTheme.WARN_BG,busy?HubTheme.ACCENT_BORDER:HubTheme.WARN_BORDER);
             String bText=busy?"云仓合成中 · "+BuildProjects.materialStatus(p.id()):BuildProjects.materialPending(p.id())?"上次合成待核对 · 不会自动重发，请先核对结果":"原取货单待核对 · 继续时先在原乐魂核对实收";
-            HubTheme.text(g,font,bText,dx+8,bannerY+9,dw-86,busy?HubTheme.ACCENT_TEXT:HubTheme.WARN);
+            HubTheme.text(g,font,bText,dx+8,bannerY+(compact?6:9),dw-86,busy?HubTheme.ACCENT_TEXT:HubTheme.WARN);
         }
 
         if(tab==TAB_OVERVIEW)renderOverview(g,font,p);
@@ -658,16 +786,16 @@ public final class BuildView implements HubView {
         if(heroPlan!=null){
             HubTheme.panel(g,dx,bodyY,dw,heroH,heroPlan.bg(),heroPlan.border());
             g.fill(dx+1,bodyY+1,dx+4,bodyY+heroH-1,heroPlan.border());
-            HubTheme.text(g,font,heroPlan.title(),dx+12,bodyY+9,dw-24,heroPlan.titleColor());
-            HubTheme.text(g,font,heroPlan.detail(),dx+12,bodyY+25,dw-24,HubTheme.TEXT);
+            HubTheme.text(g,font,heroPlan.title(),dx+12,bodyY+(compact?4:7),heroTextWidth,heroPlan.titleColor());
+            HubTheme.text(g,font,heroPlan.detail(),dx+12,bodyY+(compact?17:21),heroTextWidth,HubTheme.TEXT);
             if(heroH>=82)HubTheme.text(g,font,heroPlan.detail2(),dx+12,bodyY+40,dw-24,HubTheme.MUTED);
         }
         // 2. Progress & Material Summary Cards
-        int cardsY=bodyY+heroH+8;
-        int cardsH=Math.min(58,Math.max(44,footerY-cardsY-8));
-        if(cardsH>=42){
+        if(showPolicy)renderZonePolicy(g,font,p);
+        int cardsY=policyY+policyH+(showPolicy?(compact?3:6):0);
+        int cardsH=Math.min(54,footerY-cardsY-3);
+        if(cardsH>=18){
             var checked=BuildProjects.data().check(p.id());
-            var metrics=BuildProjects.data().metrics(p.id());
             long total=BuildProjects.metric(checked,"totalTargets");
             long remaining=p.journals().isEmpty()?BuildProjects.metric(checked,"remaining"):p.remaining();
             if(p.unresolvedOrder() && p.confirmed()==0 && remaining==0)total=0;
@@ -682,28 +810,43 @@ public final class BuildView implements HubView {
             int gap=8,half=(dw-gap)/2;
             // Left: Build progress
             HubTheme.panel(g,dx,cardsY,half,cardsH,HubTheme.CARD,HubTheme.BORDER);
-            HubTheme.text(g,font,"施工进度",dx+8,cardsY+7,half-48,HubTheme.MUTED);
-            HubTheme.textRight(g,font,total>0?Math.round(built*100)+"%":"未核算",dx+half-8,cardsY+7,HubTheme.ACCENT);
-            HubTheme.progressBar(g,dx+8,cardsY+21,half-16,5,built,HubTheme.ACCENT);
+            HubTheme.text(g,font,"施工进度",dx+8,cardsY+4,half-48,HubTheme.MUTED);
+            HubTheme.textRight(g,font,total>0?Math.round(built*100)+"%":"未核算",dx+half-8,cardsY+4,HubTheme.ACCENT);
+            HubTheme.progressBar(g,dx+8,cardsY+15,half-16,Math.min(5,cardsH-16),built,HubTheme.ACCENT);
             String buildSub=total>0?"剩 "+HubTheme.compactCount(remaining)+" 格 · 累计 "+BuildProjectHistory.duration(BuildProjects.totalActiveMillis(p.id())):"首次检查后显示剩余方块数，后续使用缓存";
-            HubTheme.text(g,font,buildSub,dx+8,cardsY+31,half-16,HubTheme.TEXT);
+            if(cardsH>=39)HubTheme.text(g,font,buildSub,dx+8,cardsY+26,half-16,HubTheme.TEXT);
 
             // Right: Material coverage
             int rx=dx+half+gap,rw=dw-half-gap;
             HubTheme.panel(g,rx,cardsY,rw,cardsH,HubTheme.CARD,HubTheme.BORDER);
-            HubTheme.text(g,font,"材料覆盖",rx+8,cardsY+7,rw-48,HubTheme.MUTED);
-            HubTheme.textRight(g,font,stock.isEmpty()?"未查询":Math.round(covered*100)+"%",rx+rw-8,cardsY+7,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
-            HubTheme.progressBar(g,rx+8,cardsY+21,rw-16,5,covered,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
+            HubTheme.text(g,font,BuildProjects.zonePolicy(p.id()).materialByZones()?"备料范围覆盖":"材料覆盖",rx+8,cardsY+4,rw-48,HubTheme.MUTED);
+            HubTheme.textRight(g,font,stock.isEmpty()?"待刷新":Math.round(covered*100)+"%",rx+rw-8,cardsY+4,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
+            HubTheme.progressBar(g,rx+8,cardsY+15,rw-16,Math.min(5,cardsH-16),covered,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
             String matSub=stock.isEmpty()?"刷新后查看随身与云仓可用配额":missingKinds==0?"已备齐（随身 + 云仓可覆盖全部）":"缺 "+missingKinds+" 种（可合 "+craftKinds+" · 需补 "+(missingKinds-craftKinds)+"）";
-            HubTheme.text(g,font,matSub,rx+8,cardsY+31,rw-16,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
+            if(cardsH>=39)HubTheme.text(g,font,matSub,rx+8,cardsY+26,rw-16,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
         }
         // 3. Footer freshness note on left
         var checked=BuildProjects.data().check(p.id());
-        boolean stale=checked.has("materialsComplete")&&(!BuildCheckCache.stock(checked,p.scope(),FlightClient.instance().warehouse().owner())||!BuildProjects.reusableCheck(p.id()));
+        boolean stale=checked.has("materialsComplete")&&(!BuildCheckCache.stock(checked,p.scope(),FlightClient.instance().warehouse().owner(),BuildProjects.zonePolicy(p.id()))||!BuildProjects.reusableCheck(p.id()));
         int leftMax=Math.max(40,dw-(dw<340?138:158));
         if(!message.isEmpty())HubTheme.text(g,font,message,dx,footerY+6,leftMax,messageError?HubTheme.DANGER:HubTheme.ACCENT);
         else if(stale)HubTheme.text(g,font,"⚠ 快照已过期，建议点刷新",dx,footerY+6,leftMax,HubTheme.WARN);
         else HubTheme.text(g,font,"上次检查："+time(checked,"materialsQueriedAt"),dx,footerY+6,leftMax,HubTheme.MUTED);
+    }
+
+    private void renderZonePolicy(GuiGraphicsExtractor graphics,net.minecraft.client.gui.Font font,BuildProjectData.Project project){
+        var policy=BuildProjects.zonePolicy(project.id());
+        int paceY=policyY+(compact?19:24),rangeY=policyY+(compact?37:48),controlH=compact?16:20;
+        HubTheme.panel(graphics,dx,policyY,dw,policyH,HubTheme.CARD,HubTheme.BORDER);
+        HubTheme.text(graphics,font,"分块施工与备料策略",dx+8,policyY+6,dw-(project.journals().isEmpty()?150:16),HubTheme.TEXT);
+        HubTheme.text(graphics,font,"连续建造 · "+(policy.continuousZones()?"开":"关"),dx+44,paceY+(controlH-8)/2,78,HubTheme.TEXT);
+        if(policy.continuousZones())renderStepValue(graphics,font,dx+124,paceY,controlH,policy.buildZoneLimit());
+        else HubTheme.badge(graphics,font,"每次建 1 个分块后暂停",dx+124,paceY+(controlH-14)/2,HubTheme.ACCENT_BG,HubTheme.ACCENT_BORDER,HubTheme.ACCENT_TEXT);
+        if(policy.materialByZones())renderStepValue(graphics,font,dx+120,rangeY,controlH,policy.materialZoneCount());
+        int summaryX=dx+(policy.materialByZones()?213:123);
+        int summaryWidth=dx+dw-8-summaryX;
+        String summary=BuildMaterialsModal.scopeSummary(project.id(),true);
+        HubTheme.text(graphics,font,font.width(summary)>summaryWidth?summary.replace(" ",""):summary,summaryX,rangeY+(controlH-8)/2,summaryWidth,HubTheme.MUTED);
     }
 
     private void renderConditions(GuiGraphicsExtractor g,net.minecraft.client.gui.Font font){
@@ -729,20 +872,29 @@ public final class BuildView implements HubView {
     }
 
     private void renderMaterials(GuiGraphicsExtractor g,net.minecraft.client.gui.Font font){
+        if(showPolicy){
+            var policy=BuildProjects.zonePolicy(selectedId);
+            HubTheme.panel(g,dx,scopeY,dw,scopeH,HubTheme.CARD,HubTheme.BORDER);
+            HubTheme.text(g,font,"范围：",dx+8,scopeY+8,36,HubTheme.MUTED);
+            if(policy.materialByZones())renderStepValue(g,font,dx+158,scopeY+2,20,policy.materialZoneCount());
+            HubTheme.text(g,font,BuildMaterialsModal.scopeSummary(selectedId,compact||scopeTextX!=dx+9&&dw<660),scopeTextX,scopeTextY,dx+dw-8-scopeTextX,HubTheme.TEXT);
+        }
         if(showCraftHint){
             String why=BuildMaterialsModal.craftBlocker(selectedId,"");
-            HubTheme.text(g,font,"暂不可自动合成："+why,dx,bodyY+23,dw,HubTheme.WARN);
+            HubTheme.text(g,font,"暂不可自动合成："+why,dx,scopeY+scopeH+2,dw,HubTheme.WARN);
         }
-        int gridTop=bodyY+(showCraftHint?36:25),rowStride=62;
         for(int i=0;i<visible&&i+scroll<materialGrid.size();i++){
             var row=materialGrid.get(i+scroll);
-            HubTheme.text(g,font,row.label(),dx,gridTop+2+i*rowStride,dw,row.color());
+            HubTheme.text(g,font,row.label(),dx,materialGridY+2+i*materialStride,dw,row.color());
         }
-        if(materialGrid.isEmpty()){
-            String emptyText=querying()?"正在查询材料，已有现场缓存保留":shell.state().buildingOnlyMissing?"当前清单没有缺少的材料":"暂无材料缓存；首次点击“刷新库存”建立，之后仅按需重扫";
-            HubTheme.text(g,font,emptyText,dx,gridTop+14,dw,shell.state().buildingOnlyMissing?HubTheme.SUCCESS:HubTheme.MUTED);
+        if((materialGrid.isEmpty()||visible==0)&&materialGridY+14<footerY){
+            boolean scopeReady=BuildProjects.reusableCheck(selectedId);
+            String emptyText=querying()?"正在核对当前范围…":!scopeReady?"请按当前范围刷新库存":!materialGrid.isEmpty()?"打开列表明细查看材料":shell.state().buildingOnlyMissing?"当前清单没有缺少的材料":"当前范围没有剩余材料需求";
+            HubTheme.text(g,font,emptyText,dx,materialGridY+4,dw,HubTheme.MUTED);
         }
-        if(contentRows>visible){
+        if(!message.isEmpty()&&(messageError||contentRows<=visible)){
+            int leftEdge=dx+92;HubTheme.text(g,font,message,leftEdge,footerY+6,Math.max(0,dw-192),messageError?HubTheme.DANGER:HubTheme.ACCENT);
+        }else if(contentRows>visible&&visible>0){
             HubTheme.textCenter(g,font,"滚轮 "+(scroll+1)+"/"+contentRows,dx+dw/2,footerY+6,HubTheme.MUTED);
         }
     }

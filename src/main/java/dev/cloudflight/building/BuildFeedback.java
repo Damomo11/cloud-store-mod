@@ -20,8 +20,12 @@ public final class BuildFeedback {
         }
         public Advice advice(){return describe(phase,reason,pendingOrder);}
         public void addFailureDetails(com.google.gson.JsonObject row){
-            row.addProperty("failureReason",text(reason,480));
-            row.addProperty("failureStep",text(phaseName(phase)+(step.isBlank()?"":" · "+step),160));
+            addFailureDetails(row,"");
+        }
+        void addFailureDetails(com.google.gson.JsonObject row,String location){
+            String where=location.isEmpty()?"":location+" · ";
+            row.addProperty("failureReason",text(where+reason,480));
+            row.addProperty("failureStep",text(where+phaseName(phase)+(step.isBlank()?"":" · "+step),160));
             row.addProperty("failureAt",at);
         }
         public Stop withCleanup(List<String> failures){return new Stop(at,phase,step,reason,layer,pendingOrder,failures);}
@@ -36,10 +40,18 @@ public final class BuildFeedback {
         return clean.length()>limit?clean.substring(0,limit-1)+"…":clean;
     }
     private static boolean has(String text,String... words){for(var word:words)if(text.contains(word))return true;return false;}
+    static boolean zoneQuotaPause(String reason){return reason.startsWith("已完成本轮 ")&&reason.contains(" 个分块（");}
     public static Advice describe(String phase,String reason,boolean pending) {
         String lower=reason.toLowerCase(Locale.ROOT),title,next;boolean manual=false;
-        if(has(reason,"玩家按","已结束本次任务","客户端退出","交还手动操作")) {
+        if(!pending&&zoneQuotaPause(reason)){
+            title="本轮分块已完成";next="已保存分块进度；点击继续自动建造，从下一分块开始新一轮。";manual=true;
+        }else if(has(reason,"玩家按","已结束本次任务","客户端退出","交还手动操作")) {
             title="已暂停";next="准备好后，在自动建造页继续所选建筑。";manual=true;
+        }else if(has(reason,"区间通道")) {
+            title="分区转场通道受阻";next="按报错坐标检查已建方块与乐魂通行空间；清出安全路线后回原工程继续。";
+        }else if(has(reason,"等待分区","区块加载超时")) {
+            title=phase.equals("zone_transit")||has(reason,"等待分区")?"分区转场等待区块超时":"施工区块加载超时";
+            next="回绑定乐魂并确认目标区与相邻区块加载；必要时提高服务器视距，再从原工程继续，不要跳区。";
         }else if(has(reason,"施工记录","工程记录","检查点","工程索引","订单意图记录")) {
             title="施工记录无法读写";next="检查磁盘空间与施工记录目录权限；保留原文件，修复后再继续。";
         }else if(has(lower,"nullpointerexception","cannot invoke","nosuchmethod","classnotfound","linkageerror","exceptionininitializer")) {
@@ -66,7 +78,7 @@ public final class BuildFeedback {
     }
     public static String phaseName(String phase){return switch(phase){
         case "idle","start"->"开工检查";case "ready"->"待开工";case "scan"->"扫描现场";case "projection"->"恢复工程投影";case "back"->"站到乐魂背顶";case "preflight"->"核料与合成";
-        case "choose"->"规划本层";case "arm"->"回到驾驶位";case "fly","recover_flight"->"移动与避障";
+        case "choose"->"规划本层";case "arm"->"回到驾驶位";case "fly","recover_flight"->"移动与避障";case "zone_transit"->"分区转场";
         case "strip"->"地图画条带施工";case "cruise"->"移动打印";case "settle"->"停稳";case "print","confirm"->"打印与放置确认";
         case "supply"->"背顶补货";case "packing"->"整理背包";case "unpack"->"从盒中取料";case "verify","complete"->"整座复核";
         case "paused"->"已暂停";default->phase;

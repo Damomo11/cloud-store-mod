@@ -30,6 +30,20 @@ final class HubUpdateTransport {
         return fetch(http,uri,maximum,Duration.ofMinutes(2));
     }
     static byte[] fetch(HttpClient http,URI uri,int maximum,Duration budget) throws Exception {
+        return fetch(http,uri,maximum,budget,null);
+    }
+    static URI sameOrigin(URI source,URI url) {
+        source=secureUri(source.toString());
+        url=secureUri(url.toString());
+        if(!source.getHost().equalsIgnoreCase(url.getHost())||port(source)!=port(url))
+            throw new IllegalArgumentException("模组下载必须与目录使用相同的 HTTPS 主机与端口");
+        return url;
+    }
+    private static int port(URI uri){return uri.getPort()==-1?443:uri.getPort();}
+    static byte[] fetchSameOrigin(HttpClient http,URI source,URI uri,int maximum) throws Exception {
+        return fetch(http,sameOrigin(source,uri),maximum,Duration.ofMinutes(2),source);
+    }
+    private static byte[] fetch(HttpClient http,URI uri,int maximum,Duration budget,URI origin) throws Exception {
         if(http.followRedirects()!=HttpClient.Redirect.NEVER)throw new IllegalArgumentException("Update redirects must be verified explicitly");
         if(maximum<0||budget.isNegative()||budget.isZero())throw new IllegalArgumentException("Invalid update response limit");
         uri=secureUri(uri.toString());
@@ -49,7 +63,12 @@ final class HubUpdateTransport {
             if(status==200)return response.body();
             if(status==301||status==302||status==303||status==307||status==308) {
                 String location=response.headers().firstValue("Location").orElseThrow(()->new IOException("更新重定向缺少地址"));
-                uri=redirect(uri,location);continue;
+                if(origin==null)uri=redirect(uri,location);
+                else {
+                    try{uri=sameOrigin(origin,uri.resolve(location));}
+                    catch(IllegalArgumentException error){throw new IOException("模组下载重定向不安全",error);}
+                }
+                continue;
             }
             throw new IOException("更新源 HTTP "+status);
         }

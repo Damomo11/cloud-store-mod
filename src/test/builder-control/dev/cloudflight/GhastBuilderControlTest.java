@@ -73,8 +73,9 @@ public final class GhastBuilderControlTest {
         set(plan,"costs",new IdentityHashMap<>());
         set(plan,"manualTargets",new LinkedHashSet<>());
         set(plan,"buildItems",new LinkedHashSet<>(wanted.values().stream().map(s->s.getBlock().asItem()).toList()));
-        var bounds=Class.forName("dev.cloudflight.building.GhastProjectionPlan$Bounds").getDeclaredConstructor(BlockPos.class,BlockPos.class);bounds.setAccessible(true);
-        set(plan,"boxes",List.of(bounds.newInstance(new BlockPos(-80000,200,-39000),new BlockPos(1000,260,1000))));
+        var box=new AABB(-80000,200,-39000,1001,261,1001);
+        var grid=new BuildZoneGrid(List.of(box),chunk->true);set(grid,"zoned",false);
+        set(plan,"boxes",List.of(box));set(plan,"grid",grid);
         set(run,"journal",journal);set(run,"plan",plan);set(run,"printer",new GhastPrinter());set(run,"mountId",mountId);
         int y=wanted.keySet().iterator().next().getY();set(run,"layer",retry?y+1:y);set(run,"workY",y+1.8+(retry?1:0));
         set(run,"retryingLayer",retry);set(run,"layerStarted",!retry);set(run,"continuous",true);set(run,"routeRound",3);set(run,"totalTargets",(long)wanted.size());
