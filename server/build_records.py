@@ -430,7 +430,7 @@ class Archive:
     def shared_view(self, db, row):
         value = {"project": json.loads(row["data"]), "revision": row["revision"], "writer": row["writer"],
                  "writerName": row["writer_name"], "active": row["lease_until"] > time.time(),
-                 "leaseUntil": row["lease_until"], "updatedAt": row["updated_at"], "deleted": bool(row["deleted"])}
+                 "leaseUntil": int(row["lease_until"]), "updatedAt": row["updated_at"], "deleted": bool(row["deleted"])}
         value["activeMillis"] = db.execute("""SELECT COALESCE(SUM(d.value),0) FROM daily d JOIN shared_members m
           ON m.user_id=d.user_id AND m.local_id=d.project_id WHERE m.owner=? AND m.project_id=? AND d.metric='activeMillis'""",
                                           (row["owner"], row["id"])).fetchone()[0]

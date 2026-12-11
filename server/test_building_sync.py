@@ -66,6 +66,16 @@ class BuildingSyncTests(unittest.TestCase):
         self.assertTrue(all(row["active"] for row in rows))
         self.assertEqual({row["writer"] for row in rows}, {self.a["uuid"], self.b["uuid"]})
 
+    def test_lease_wire_time_is_an_exact_integer_for_the_client(self):
+        body = self.body()
+        body["active"] = True
+        result = self.archive.shared_save(self.a, body)
+        self.assertIs(type(result["leaseUntil"]), int)
+        ttl = result["leaseUntil"] - dt.datetime.fromisoformat(result["updatedAt"]).timestamp()
+        self.assertGreater(ttl, 59)
+        self.assertLessEqual(ttl, 60)
+        self.assertIs(type(self.archive.shared_list(self.b, self.server)["projects"][0]["leaseUntil"]), int)
+
     def test_handoff_and_compare_revision_prevent_old_progress_overwrite(self):
         body = self.body()
         body["active"] = True
