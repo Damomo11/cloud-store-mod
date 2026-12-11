@@ -197,7 +197,7 @@ public final class GhastSupply {
     }
     private boolean failedWithdrawalForReview(){
         return originalOnly&&!trackedRequest&&deliveryKind==HubDeliveryReply.Kind.FAILED
-            &&Set.of("操作失败：源潜影盒已不在原背包槽位。","操作失败：cushion Shift dismount was not confirmed").contains(deliveryMessage);
+            &&HubDeliveryReply.kind(deliveryMessage)==HubDeliveryReply.Kind.FAILED;
     }
     private static boolean reviewableFailure(String reason){
         return reason.startsWith("机器人任务已结束，但实物仍未收齐")||reason.startsWith("原取货单超过五分钟仍未结清")||reason.equals("订单响应不明确，保留原单等待核对，尚未补发");

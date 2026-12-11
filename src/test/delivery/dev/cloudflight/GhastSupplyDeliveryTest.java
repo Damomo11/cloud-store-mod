@@ -19,7 +19,7 @@ public final class GhastSupplyDeliveryTest {
     }
     static void failedReviewedOrder()throws Exception{
         var cloud=FlightClient.instance().cloud;
-        for(String reason:List.of("操作失败：源潜影盒已不在原背包槽位。","操作失败：cushion Shift dismount was not confirmed"))for(long received:new long[]{0,21}){
+        for(String reason:List.of("操作失败：源潜影盒已不在原背包槽位。","操作失败：cushion Shift dismount was not confirmed","操作失败：server did not confirm the craft window click and cursor","操作失败：future server-defined terminal error","取货失败：服务器未确认窗口","取货已取消：操作超时"))for(long received:new long[]{0,21}){
             var saved=start().checkpoint();
             saved.addProperty("requestId","cb9a5983-5554-4b04-8370-161801b6900c");
             saved.addProperty("deliveryKind","FAILED");saved.addProperty("deliveryMessage",reason);saved.addProperty("fatal",reason);
@@ -40,7 +40,35 @@ public final class GhastSupplyDeliveryTest {
         saved.addProperty("fatal",saved.get("deliveryMessage").getAsString());saved.addProperty("trackedRequest",true);saved.addProperty("requestId",UUID.randomUUID().toString());
         retained=GhastSupply.recover(saved);
         try{retained.tick();throw new AssertionError("tracked failure bypassed authoritative receipt verification");}catch(IllegalStateException expected){check(retained.pending()&&cloud.requests==0&&cloud.posts==0,"tracked failed order was resubmitted or cleared");}
-        System.out.println("FAILED_ORDER_REVIEW_OK source box and cushion dismount, zero/partial pickup, fresh active/idle proof, stable receipt, no reissue and unrelated fatal protection");
+        saved.addProperty("trackedRequest",false);saved.addProperty("deliveryMessage","取货完成：1种物品，共64个。");saved.addProperty("fatal",saved.get("deliveryMessage").getAsString());
+        retained=GhastSupply.recover(saved);
+        try{retained.tick();throw new AssertionError("inconsistent saved failure receipt was cleared");}catch(IllegalStateException expected){check(retained.pending()&&cloud.requests==0&&cloud.posts==0,"invalid failure receipt changed the original order");}
+        var live=start();live.message("[Stranger ➥ Fixture] 操作失败：future server-defined terminal error");live.message("[XMCBot01 ➥ AnotherPlayer] 操作失败：future server-defined terminal error");
+        check(get(live,"fatal").equals(""),"foreign failure was attributed to the current order");
+        live.message("[XMCBot01 ➥ Fixture] 操作失败：future server-defined terminal error");
+        try{live.tick();throw new AssertionError("new live failure was silently retried without original-order review");}catch(IllegalStateException expected){check(live.pending()&&cloud.requests==0&&cloud.posts==0,"live failure was resubmitted");}
+        System.out.println("FAILED_ORDER_REVIEW_OK terminal failure categories, zero/partial pickup, fresh active/idle proof, stable receipt, no reissue, unrelated fatal, live failure and sender/recipient protection");
+    }
+    static void capturedCraftWindowOrder(java.nio.file.Path fixtures)throws Exception{
+        for(long amount:new long[]{0,16}){
+            start();var cloud=FlightClient.instance().cloud;
+            var saved=JsonParser.parseString(java.nio.file.Files.readString(fixtures.resolve("failed-craft-window-481.json"))).getAsJsonObject();saved.addProperty("started",System.currentTimeMillis()-120000);
+            var original=GhastSupply.recover(saved);cloud.active=true;original.tick();
+            check(original.pending()&&!original.ready()&&cloud.requests>0&&cloud.posts==0,"captured failed order skipped active-task verification");
+            cloud.active=false;set(original,"next",0L);original.tick();check(original.pending(),"captured failure skipped the fresh idle window");
+            var window=get(original,"deliveryWindow");long stable=System.currentTimeMillis()-6000;set(window,"idleAt",stable);set(window,"changeAt",stable);
+            if(amount>0){
+                GhastInventory.have=Map.of(Items.STONE_BRICKS,amount);set(original,"next",0L);original.tick();
+                check(original.pending()&&!original.ready(),"late partial pickup skipped receipt stability");
+            }
+            // Restarting a review must obtain fresh task/receipt stability again.
+            int reads=cloud.requests;original=GhastSupply.recover(original.checkpoint());original.tick();
+            check(original.pending()&&cloud.requests>reads&&cloud.posts==0,"restart reused the previous idle proof");
+            window=get(original,"deliveryWindow");stable=System.currentTimeMillis()-6000;set(window,"idleAt",stable);set(window,"changeAt",stable);set(original,"next",0L);original.tick();
+            check(original.ready()&&!original.pending()&&(long)get(original,"receivedCount")==amount&&cloud.posts==0,"captured craft-window failure invented receipts or resubmitted its original order");
+            check(original.checkpoint().getAsJsonObject("expected").size()==12&&original.checkpoint().getAsJsonObject("expected").entrySet().stream().mapToLong(e->e.getValue().getAsLong()).sum()==481,"captured original quantities changed");
+        }
+        System.out.println("CAPTURED_CRAFT_WINDOW_481_OK 12 materials, zero and late partial pickup, fresh active/idle proof, restart, receipt stability and zero withdrawal/craft requests");
     }
     static void capturedCushionOrder(java.nio.file.Path fixtures)throws Exception{
         start();var cloud=FlightClient.instance().cloud;
@@ -234,7 +262,7 @@ public final class GhastSupplyDeliveryTest {
         try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
-        failedReviewedOrder();capturedCushionOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
+        failedReviewedOrder();capturedCushionOrder(java.nio.file.Path.of(args[0]));capturedCraftWindowOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
