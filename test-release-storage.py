@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory(prefix='tsl-release-storage-') as folder:
   (previous/'history.json').write_text('["previous"]')
   (previous/'SHA256SUMS').write_text('previous checksums\n')
   (previous/'old-version.jar').write_bytes(b'immutable historical plugin')
+  (previous/'mods').mkdir()
+  (previous/'mods/catalog.json').write_text('{"schema":1,"mods":[]}')
+  (previous/'mods/historical.jar').write_bytes(b'immutable catalog mod')
   for name,data in payload.items():
    if name.endswith('.jar') and name!=package:(previous/name).write_bytes(data)
   if conflict:(previous/package).write_bytes(b'previously published different bytes')
@@ -47,6 +50,7 @@ with tempfile.TemporaryDirectory(prefix='tsl-release-storage-') as folder:
    else:assert (current/name).stat().st_ino!=(previous/name).stat().st_ino,'Mutable metadata shares storage'
   assert json.loads((current/'universal/latest.json').read_text())['version']==manifest['version']
   assert hashlib.sha256((current/package).read_bytes()).hexdigest()==manifest['sha256']
+  assert (current/'mods/catalog.json').read_bytes()==before[Path('mods/catalog.json')]
   assert all((current/name).read_bytes()==data for name,data in payload.items()),'Published payload changed'
 
 print('Passed immutable JAR sharing, independent rollback metadata, payload integrity and overwrite rejection')

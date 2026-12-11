@@ -275,7 +275,12 @@ public final class BuildView implements HubView {
     @Override public void init(HubShellScreen shell,int x,int y,int width,int height){
         this.shell=shell;left=x;top=y;w=width;h=height;
         projection=refreshBtn=scanBtn=craftBtn=stopBtn=heroPrimaryBtn=null;heroPlan=null;
-        if(!BuildProjects.supported())return;
+        if (!BuildProjects.supported()) {
+            int guideX = left + Math.max(10, (w - 480) / 2);
+            button("前往插件管理一键安装 →", guideX + 12, top + 80, Math.min(186, w - 46), HubButton.Variant.PRIMARY,
+                () -> shell.openTab(NavTab.MODS)).tooltip("打开插件目录，查看当前 Minecraft 版本可用的建造模组。安装变更重启后生效。");
+            return;
+        }
         var state=shell.state();projects=BuildProjects.list();var selected=BuildProjects.selected();selectedId=selected==null?"":selected.id();
         if(!selectedId.equals(state.buildingViewedProject)){state.buildingTab=state.buildingScroll=0;materialGrid=List.of();}
         tab=Math.clamp(state.buildingTab,0,2);scroll=state.buildingScroll;page=state.buildingListPage;
@@ -715,9 +720,22 @@ public final class BuildView implements HubView {
 
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float delta,int x,int y,int width,int height){
         var font=shell.fontRenderer();
-        if(!BuildProjects.supported()){
-            int at=top+22;
-            for(var line:font.split(Component.literal(dev.cloudflight.compat.PrinterCapabilities.unavailableReason()),w-30)){g.text(font,line,left+15,at,HubTheme.WARN);at+=13;}
+        if (!BuildProjects.supported()) {
+            int guideX = left + Math.max(10, (w - 480) / 2), guideY = top + 12;
+            int guideW = Math.min(480, w - 20);
+            var fabric = net.fabricmc.loader.api.FabricLoader.getInstance();
+            var missing = new ArrayList<String>();
+            if (!fabric.isModLoaded("malilib")) missing.add("MaLiLib");
+            if (!fabric.isModLoaded("litematica")) missing.add("Litematica 投影");
+            if (!BuildTarget.MINECRAFT.equals("26.2") && !fabric.isModLoaded("litematica-printer")) missing.add("EMT 打印器");
+            HubTheme.panel(g, guideX, guideY, guideW, 98, HubTheme.CARD, HubTheme.WARN_BORDER);
+            HubTheme.badge(g, font, "自动建造 · 环境检查", guideX + 12, guideY + 8, HubTheme.WARN_BG, HubTheme.WARN_BORDER, HubTheme.WARN);
+            HubTheme.text(g, font, missing.isEmpty() ? "当前自动建造环境不兼容" : "缺少自动建造依赖模组",
+                guideX + 12, guideY + 28, guideW - 24, HubTheme.TEXT);
+            HubTheme.text(g, font, missing.isEmpty() ? dev.cloudflight.compat.PrinterCapabilities.unavailableReason()
+                : "缺少：" + String.join("、", missing), guideX + 12, guideY + 41, guideW - 24, HubTheme.MUTED);
+            HubTheme.text(g, font, "在插件管理查看当前版本支持范围；云端仓库不受影响。",
+                guideX + 12, guideY + 54, guideW - 24, HubTheme.MUTED);
             return;
         }
         if(!narrow)g.fill(left+listW+12,top+8,left+listW+13,top+h-8,HubTheme.BORDER);

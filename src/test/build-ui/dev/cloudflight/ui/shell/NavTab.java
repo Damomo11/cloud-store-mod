@@ -1,2 +1,2 @@
 package dev.cloudflight.ui.shell;
-public enum NavTab {WAREHOUSE,BUILDING,ASSISTANT,ADMIN,SETTINGS}
+public enum NavTab {WAREHOUSE,BUILDING,ASSISTANT,MODS,ADMIN,SETTINGS}

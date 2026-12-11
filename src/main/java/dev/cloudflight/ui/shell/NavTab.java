@@ -8,6 +8,7 @@ public enum NavTab {
     WAREHOUSE("云端仓库", Items.CHEST),
     BUILDING("自动建造", Items.SCAFFOLDING),
     ASSISTANT("日常助手", Items.ENDER_PEARL),
+    MODS("插件管理", Items.ANVIL),
     ADMIN("管理台", Items.COMMAND_BLOCK),
     SETTINGS("设置与更新", Items.COMPARATOR);
 

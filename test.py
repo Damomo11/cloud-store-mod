@@ -18,9 +18,11 @@ if not args.targets_only:
     subprocess.run(['python3', str(root / 'test-login.py')], check=True)
     subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)
     subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
+    subprocess.run(['python3', str(root / 'test-mod-manager.py'), '--shared-only'], check=True)
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 for target in (TARGETS if args.minecraft == 'all' else (args.minecraft,)):
     print('Testing Minecraft',target,flush=True)
+    subprocess.run(['python3', str(root / 'test-mod-manager.py'), '--client-only', '--minecraft', target], check=True)
     subprocess.run(['python3', str(root / 'test-emt-backend.py'), '--minecraft', target], check=True)
     subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-update-history.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)

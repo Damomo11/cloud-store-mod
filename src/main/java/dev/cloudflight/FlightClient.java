@@ -40,6 +40,7 @@ public final class FlightClient implements ClientModInitializer {
     private GeneralData general;
     private HubWarehouse warehouse;
     private HubUpdater updater;
+    private HubModManager mods;
     private HubBuildRecords records;
     private HubConstruction construction;
     private HubProjectSync projectSync;
@@ -63,6 +64,7 @@ public final class FlightClient implements ClientModInitializer {
         general = new GeneralData(directory.resolve("general.json"));
         warehouse = new HubWarehouse(this, directory);
         updater = new HubUpdater(this, directory);
+        mods = new HubModManager(directory);
         records = new HubBuildRecords(this,directory);
         construction = new HubConstruction(this);
         projectSync = new HubProjectSync(this,directory);
@@ -86,6 +88,7 @@ public final class FlightClient implements ClientModInitializer {
                 ? new dev.cloudflight.ui.warehouse.WarehouseContainerTooltip(container.item()) : null);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> updater.stopping());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> mods.stopping());
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","speed_diagnostics"),(graphics,delta)->{
             if(MinecraftCompat.screen(Minecraft.getInstance())==null){FlightHud.render(this,graphics,8);}
         });
@@ -124,6 +127,7 @@ public final class FlightClient implements ClientModInitializer {
     public GeneralData general() { return general; }
     public HubWarehouse warehouse() { return warehouse; }
     public HubUpdater updater() { return updater; }
+    public HubModManager mods() { return mods; }
     public HubBuildRecords records(){return records;}
     public HubConstruction construction(){return construction;}
     public HubProjectSync projectSync(){return projectSync;}

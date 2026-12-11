@@ -7,6 +7,7 @@ import dev.cloudflight.FlightClient;
 import dev.cloudflight.ui.admin.AdminView;
 import dev.cloudflight.ui.assistant.AssistantView;
 import dev.cloudflight.ui.building.BuildView;
+import dev.cloudflight.ui.mods.ModsView;
 import dev.cloudflight.ui.settings.SettingsView;
 import dev.cloudflight.ui.settings.UpdateNoticeModal;
 import dev.cloudflight.ui.theme.HubTheme;
@@ -75,6 +76,7 @@ public final class HubShellScreen extends Screen {
         views.put(NavTab.WAREHOUSE, new WarehouseView(app, state));
         views.put(NavTab.BUILDING, new BuildView());
         views.put(NavTab.ASSISTANT, new AssistantView(app, state));
+        views.put(NavTab.MODS, new ModsView(app.mods()));
         views.put(NavTab.ADMIN, new AdminView(app));
         views.put(NavTab.SETTINGS, new SettingsView(app, state));
     }
@@ -239,15 +241,16 @@ public final class HubShellScreen extends Screen {
         tabs.add(NavTab.WAREHOUSE);
         tabs.add(NavTab.BUILDING);
         tabs.add(NavTab.ASSISTANT);
+        tabs.add(NavTab.MODS);
         if (showAdmin) tabs.add(NavTab.ADMIN);
         tabs.add(NavTab.SETTINGS);
 
         // Compact brand width on the left; keep name small so nav has plenty of room
-        int brandReserved = shellW < 540 ? 64 : 74;
+        int brandReserved = shellW < 400 ? 54 : shellW < 540 ? 64 : 74;
         int closeW = 22;
         int availNavW = shellW - brandReserved - closeW - 14;
-        int gap = 4;
-        int maxTabW = Math.min(118, Math.max(38, (availNavW - gap * (tabs.size()-1)) / tabs.size()));
+        int gap = shellW < 440 ? 3 : 5;
+        int maxTabW = Math.clamp((availNavW - gap * (tabs.size()-1)) / tabs.size(), 1, 118);
 
         int tx = shellX + brandReserved;
         int ty = shellY + 4;
@@ -262,12 +265,13 @@ public final class HubShellScreen extends Screen {
                 activeTab ? HubButton.Variant.TAB_ACTIVE : HubButton.Variant.TAB,
                 () -> openTab(tab)
             );
-            if (maxTabW >= 80) btn.icon(tab.icon());
-            if (tab == NavTab.WAREHOUSE && app.warehouse().cart().size() > 0) {
+            if (maxTabW >= 86) btn.icon(tab.icon());
+            else btn.tooltip(tab.label());
+            if (tab == NavTab.WAREHOUSE && app.warehouse().cart().size() > 0 && maxTabW >= 70) {
                 btn.badge(Integer.toString(app.warehouse().cart().size()), HubTheme.CARD_ALT, HubTheme.ACCENT);
             } else if (tab == NavTab.ASSISTANT && (app.flying() || app.repairing())) {
                 btn.dot(true, app.flying() ? HubTheme.ACCENT : HubTheme.WARN);
-            } else if (tab == NavTab.ADMIN) {
+            } else if (tab == NavTab.ADMIN && maxTabW >= 65) {
                 btn.badge("OP", HubTheme.OP_BG, HubTheme.OP_TEXT);
             } else if (tab == NavTab.SETTINGS && app.updater().hasUpdate()) {
                 btn.dot(true, HubTheme.SUCCESS);
