@@ -316,6 +316,12 @@ final class BuildReconciler {
     }
     private void startZones(){
         var saved=session.savedZoning;
+        var legacy=session.explicitRepair||session.reconciling||GhastBuilder.pendingOrder()?null
+            :BuildProjects.legacyZoneResume(BuildProjects.running(),session.plan,saved);
+        if(legacy!=null){
+            saved=legacy.checkpoint();session.cells.deferred=legacy.deferred();
+            session.recordLocal("legacy_zone_resume",Map.of("layer",saved.layer(),"verified",saved.verified(),"retained",session.cells.deferred.failures()));
+        }
         int start=saved!=null?saved.start(session.plan):session.startLayer==null?session.plan.minY():session.startLayer;
         session.totalTargets=session.plan.targetsFrom(start);
         session.retainedEntities=session.plan.unsupportedEntities(start);

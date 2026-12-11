@@ -84,6 +84,7 @@ final class GhastBuildJournal {
 final class BuildProjects {
     static BuildProjectData.Project project;
     static BuildProjectData store;
+    static java.util.function.Function<GhastProjectionPlan,BuildZoneCheckpoint.LegacyResume> legacyResume;
     // External material preparation is exercised by the material-work and real coordinator fixtures.
     public static boolean materialOwnsRobot(){return false;}
     public static BuildProjectData.Project selected(){return null;}
@@ -96,6 +97,9 @@ final class BuildProjects {
     static List<String> blockers(boolean onBack){return List.of();}
     static void recordMaterials(GhastProjectionPlan plan){}
     static void requireCapacity(GhastProjectionPlan plan){}
+    static BuildZoneCheckpoint.LegacyResume legacyZoneResume(BuildProjectData.Project ignored,GhastProjectionPlan plan,BuildZoneCheckpoint current){
+        return legacyResume==null || current!=null && current.layer()>plan.minY()?null:legacyResume.apply(plan);
+    }
     public static void checkpoint(Map<String,?> state,Path directory){}
     public static void interrupted(BuildFeedback.Stop stop){if(project!=null)store.interrupted(project.id(),stop);}
 }

@@ -257,7 +257,7 @@ public final class GhastProjectionPlan {
     long preflightRemaining(){return targetCells-preflightMatched;}
 
     record LayerZone(int layer,ZoneId zone) {}
-    record MaterialSlice(Map<Item,Long> demand,long scopedTargets,int selectedZones,long totalPendingZones,String summary) {}
+    record MaterialSlice(Map<Item,Long> demand,long scopedTargets,int selectedZones,long totalPendingZones,String startZone,String summary) {}
 
     List<LayerZone> upcomingZones(int limit,int start,ZoneId near,BuildZoneCheckpoint saved,boolean includeActive){
         if(limit<=0)return List.of();
@@ -286,10 +286,11 @@ public final class GhastProjectionPlan {
     }
     MaterialSlice materialSlice(int count,Integer configuredStart,BuildZoneCheckpoint saved){
         if(!done)throw new IllegalStateException("请等待投影索引完成后再核对分块备料");
-        if(!zoned())return new MaterialSlice(Map.copyOf(previewDemand()),targets.values().stream().mapToLong(Map::size).sum(),0,0,"小投影未启用分区 · 核对整座工程总料");
+        if(!zoned())return new MaterialSlice(Map.copyOf(previewDemand()),targets.values().stream().mapToLong(Map::size).sum(),0,0,"","小投影未启用分区 · 核对整座工程总料");
         int start=configuredStart==null?minY():configuredStart;
         if(saved!=null)saved.checkOrder(this);
-        var selected=upcomingZones(count,start,ZoneId.of(mc.player.blockPosition()),saved,true);
+        var near=ZoneId.of(mc.player.blockPosition());
+        var selected=upcomingZones(count,start,near,saved,true);
         long pending=saved==null?unverifiedFrom(start,Set.of()):unverifiedFrom(saved.layer(),saved.completed());
         var demand=new LinkedHashMap<Item,Long>();var layers=new LinkedHashMap<Integer,Integer>();var palette=new IdentityHashMap<BlockState,long[]>();long targets=0;
         for(var entry:selected){
@@ -300,7 +301,14 @@ public final class GhastProjectionPlan {
         var heights=layers.entrySet().stream().limit(3).map(entry->"Y"+entry.getKey()+"("+entry.getValue()+"区)").toList();
         String summary=selected.isEmpty()?"没有剩余待施工层区":"接下来 "+selected.size()+" 个层区 · "+String.join("、",heights)
             +(layers.size()>3?" 等 "+layers.size()+" 层":"")+" · 共 "+String.format(Locale.ROOT,"%,d",targets)+" 格";
-        return new MaterialSlice(Map.copyOf(demand),targets,selected.size(),pending,summary);
+        String startZone="";
+        if(!selected.isEmpty()){
+            var first=selected.getFirst();
+            var order=saved!=null && first.layer()==saved.layer() && !saved.indexPending()
+                ?saved.order():BuildZoneGrid.orderForLayer(near,zonesAt(first.layer()));
+            startZone="起始 Y"+first.layer()+" 第 "+(order.indexOf(first.zone())+1)+"/"+order.size()+" 区 ("+first.zone().key()+")";
+        }
+        return new MaterialSlice(Map.copyOf(demand),targets,selected.size(),pending,startZone,summary);
     }
 
     private void indexZones(){

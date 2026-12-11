@@ -57,8 +57,11 @@ public final class BuildMaterialsModal implements ModalDialog {
         if(!BuildProjects.reusableCheck(id))return "前 "+policy.materialZoneCount()+" 区 · 待刷新";
         if(HubCloudApi.flag(check,"materialScopeFallback"))return brief?"小投影 · 全图备料":"小投影未启用分区 · 核对整座工程总料";
         long zones=HubCloudApi.number(check,"materialScopeZones",0);
-        if(!brief)return HubCloudApi.text(check,"materialScopeSummary","核对接下来的 "+policy.materialZoneCount()+" 个层区");
-        return zones==0?"无待施工层区":zones+" 区 · "+HubTheme.compactCount(HubCloudApi.number(check,"materialScopeTargets",0))+" 格";
+        String start=HubCloudApi.text(check,"materialStartZone","");
+        if(brief&&zones==0)return "无待施工层区";
+        String range=brief?zones+" 区 · "+HubTheme.compactCount(HubCloudApi.number(check,"materialScopeTargets",0))+" 格"
+            :HubCloudApi.text(check,"materialScopeSummary","核对接下来的 "+policy.materialZoneCount()+" 个层区");
+        return start.isEmpty()?range:start+" · "+range;
     }
     public BuildMaterialsModal(String id){this.id=id;}
     @Override public String title(){var p=BuildProjects.data().get(id);return (p==null?"建筑":p.name())+" · 材料清单";}

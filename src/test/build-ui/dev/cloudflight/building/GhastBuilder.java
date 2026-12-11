@@ -1,1 +1,1 @@
-package dev.cloudflight.building;public final class GhastBuilder {public static boolean running;public static boolean active(){return running;}}
+package dev.cloudflight.building;public final class GhastBuilder {public static boolean running;public static String zone="";public static boolean active(){return running;}public static String currentZone(String id){return zone;}}

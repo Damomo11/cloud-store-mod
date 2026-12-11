@@ -797,7 +797,8 @@ public final class BuildView implements HubView {
         if(cardsH>=18){
             var checked=BuildProjects.data().check(p.id());
             long total=BuildProjects.metric(checked,"totalTargets");
-            long remaining=p.journals().isEmpty()?BuildProjects.metric(checked,"remaining"):p.remaining();
+            boolean legacyPreview=checked.has("legacyResumeLayer")&&BuildProjects.reusableCheck(p.id());
+            long remaining=p.journals().isEmpty()||legacyPreview?BuildProjects.metric(checked,"remaining"):p.remaining();
             if(p.unresolvedOrder() && p.confirmed()==0 && remaining==0)total=0;
             var stock=materials();
             long need=stock.stream().mapToLong(BuildMaterialPlan.Material::required).sum();
@@ -814,7 +815,10 @@ public final class BuildView implements HubView {
             HubTheme.textRight(g,font,total>0?Math.round(built*100)+"%":"未核算",dx+half-8,cardsY+4,HubTheme.ACCENT);
             HubTheme.progressBar(g,dx+8,cardsY+15,half-16,Math.min(5,cardsH-16),built,HubTheme.ACCENT);
             String buildSub=total>0?"剩 "+HubTheme.compactCount(remaining)+" 格 · 累计 "+BuildProjectHistory.duration(BuildProjects.totalActiveMillis(p.id())):"首次检查后显示剩余方块数，后续使用缓存";
-            if(cardsH>=39)HubTheme.text(g,font,buildSub,dx+8,cardsY+26,half-16,HubTheme.TEXT);
+            String currentZone=GhastBuilder.currentZone(p.id());
+            if(currentZone.isEmpty()&&legacyPreview)currentZone="从 Y"+BuildProjects.metric(checked,"legacyResumeLayer")+" 续建";
+            if(cardsH>=39)HubTheme.text(g,font,cardsH<52&&!currentZone.isEmpty()?currentZone:buildSub,dx+8,cardsY+26,half-16,HubTheme.TEXT);
+            if(cardsH>=52&&!currentZone.isEmpty())HubTheme.text(g,font,currentZone,dx+8,cardsY+40,half-16,HubTheme.MUTED);
 
             // Right: Material coverage
             int rx=dx+half+gap,rw=dw-half-gap;

@@ -56,7 +56,12 @@ public final class GhastBuilder {
             case RETRY -> " · 补放 Y"+(state.layer()-1);
             case SEAM -> " · 接缝补放";
             default -> "";
-        }+(zone==null?" · 当前无活动区":" · 当前区 ("+zoneIndex(state)+"/"+state.order().size()+") ("+zone.zx()+", "+zone.zz()+")");
+        }+(zone==null?" · 正在准备下一施工区":" · 本轮第 "+zoneIndex(state)+"/"+state.order().size()+" 区 ("+zone.key()+")");
+    }
+    public static String currentZone(String id){
+        var run=instance;var project=BuildProjects.running();
+        if(run==null || project==null || !project.id().equals(id))return "";
+        var zoning=run.zoning();return zoning==null?"":zoneLocation(zoning);
     }
     private String retainedText(){
         var parts=new ArrayList<String>();

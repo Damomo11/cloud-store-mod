@@ -99,13 +99,19 @@ public final class BuildUiFlowTest {
   BuildProjects.job=null;
   int refreshes=BuildProjects.refreshes;button(shell,"−").action.run();check(BuildProjects.zonePolicy(id).materialZoneCount()==3,"materials stepper did not save");
   shell.buttons.clear();view.init(shell,0,0,832,414);button(shell,"刷新库存").action.run();check(BuildProjects.refreshes==refreshes+1,"materials did not request a refresh for the new range");
-  BuildProjects.job=null;BuildProjects.store.check(id,JsonParser.parseString("{\"materialScope\":\"zones\",\"materialZoneCount\":3,\"materialScopeZones\":3,\"materialScopeTargets\":64,\"materialScopeSummary\":\"接下来 3 个层区 · Y64(3区)\",\"materials\":{\"minecraft:stone\":64},\"materialsComplete\":true}").getAsJsonObject());
+  BuildProjects.job=null;BuildProjects.store.check(id,JsonParser.parseString("{\"materialScope\":\"zones\",\"materialZoneCount\":3,\"materialScopeZones\":3,\"materialScopeTargets\":64,\"materialStartZone\":\"起始 Y65 第 2/4 区 (-1,0)\",\"materialScopeSummary\":\"接下来 3 个层区 · Y65(3区)\",\"materials\":{\"minecraft:stone\":64},\"materialsComplete\":true}").getAsJsonObject());
   shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);
   check(buttonStartingWith(shell,"一键合成缺料").active&&shell.buttons.stream().anyMatch(control->"minecraft:stone".equals(control.tileItem)),"fresh scoped results did not unlock matching tile and craft");
   button(shell,"列表明细").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,394,196);layout(shell,394,196);
   var canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();shell.modal.render(canvas,0,0,0,0,0,394,196);
-  check(canvas.texts.stream().anyMatch(text->text.text().contains("范围：3 区")),"material modal did not use refreshed scope");
+  check(canvas.texts.stream().anyMatch(text->text.text().contains("范围：起始 Y65 第 2/4 区")),"material modal did not show the first zone of the refreshed range");
   GhastBuilder.running=true;try{shell.buttons.clear();view.init(shell,0,0,417,182);check(!button(shell,"全工程").active&&!button(shell,"−").active,"busy construction left range editable");}finally{GhastBuilder.running=false;}
+  GhastBuilder.zone="层 Y65 · 本轮第 2/4 区 (-1,0)";
+  try{
+   shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,832,414);layout(shell,832,414);
+   canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,832,414);
+   check(canvas.texts.stream().anyMatch(text->text.text().contains("本轮第 2/4 区")),"project overview did not show the current zone");
+  }finally{GhastBuilder.zone="";}
   BuildProjects.store.type(id,BuildProjectData.Type.MAP_ART);shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);
   check(shell.buttons.stream().noneMatch(control->control.label.equals("按分块")),"zone strategy controls shown for map art");
  }

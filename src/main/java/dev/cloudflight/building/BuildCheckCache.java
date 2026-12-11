@@ -6,7 +6,7 @@ import java.util.*;
 
 /** Reusable observation data is separate from current equipment and a new order's authoritative preview. */
 public final class BuildCheckCache {
-    static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback");
+    static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback","materialStartZone","legacyResumeLayer");
     private BuildCheckCache(){}
     public static String sceneKey(BuildProjectData.Project p){return (p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
     public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
@@ -47,8 +47,10 @@ public final class BuildCheckCache {
         if(flag(previous,"materialRangeInvalid")||flag(result,"materialRangeInvalid")||zonedMaterials(previous)!=zonedMaterials(result)
                 ||flag(previous,"materialScopeFallback")!=flag(result,"materialScopeFallback")||materialZoneCount(previous)!=materialZoneCount(result))return result;
         boolean sameOwner=HubCloudApi.text(previous,"owner","").equals(HubCloudApi.text(result,"owner",""));
+        boolean newSiteEvidence=List.of("materials","materialStartZone","legacyResumeLayer").stream()
+            .anyMatch(key->!Objects.equals(result.get(key),previous.get(key)));
         if(flag(result,"scanComplete")&&!sceneFailure(result)&&!flag(result,"cancelled")&&HubCloudApi.number(result,"unknown",1)==0&&HubCloudApi.number(result,"unknownCost",1)==0
-                &&result.has("materials")&&!Objects.equals(result.get("materials"),previous.get("materials"))){
+                &&result.has("materials")&&newSiteEvidence){
             // New world evidence remains useful even when the subsequent warehouse query failed.
             result.add("warehouseQuote",new JsonObject());result.addProperty("materialsFresh",false);
             result.addProperty("refreshError",HubCloudApi.text(result,"summary","云仓查询未完成，已更新现场剩余需求"));return result;

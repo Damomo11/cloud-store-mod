@@ -22,7 +22,7 @@ final class SimZoneResumeTest {
     private static final BlockPos FIRST_RETRY=new BlockPos(33,LOW,29),SECOND_RETRY=new BlockPos(35,LOW,29);
 
     static void run(int limit)throws Throwable {
-        activeWork(limit);pendingOrder(limit);startLayer(limit,false);startLayer(limit,true);
+        activeWork(limit);pendingOrder(limit);startLayer(limit,false);startLayer(limit,true);migrateLegacy(limit);
         System.out.println("ZONE_RESUME_OK: work, zone_transit, seam, deferred_retry, unresolved original, legacy and explicit start; closed ledgers");
     }
     private static BuildSimEngine fixture(int limit,String name)throws Exception {
@@ -104,11 +104,11 @@ final class SimZoneResumeTest {
         try{
             GhastBuilder.pause("等待分区 1,0 区块加载超时");
             String hud=String.join("\n",GhastBuilder.progress());var remote=GhastBuilder.remoteStatus();
-            check(hud.contains("层 Y64")&&hud.contains("当前区 (2/2) (1, 0)")&&hud.contains("已确认")&&hud.contains("本区待施工")&&hud.contains("远区待核对")
+            check(hud.contains("层 Y64")&&hud.contains("本轮第 2/2 区 (1,0)")&&hud.contains("已确认")&&hud.contains("本区待施工")&&hud.contains("远区待核对")
                 &&hud.contains("不支持自动放置 1 格")&&hud.contains("保护禁拆 1 格"),"HUD lost zoning or retained categories: "+hud);
             check(remote.get("majorFailure").getAsBoolean()&&remote.get("layer").getAsInt()==LOW&&remote.get("activeZone").getAsString().equals("1,0")
                 &&remote.get("zoneIndex").getAsInt()==2&&remote.get("zoneTotal").getAsInt()==2&&remote.get("unverifiedZones").getAsLong()==4
-                &&remote.get("failureStep").getAsString().contains("分区转场")&&remote.get("failureReason").getAsString().contains("层 Y64 · 当前区 (2/2) (1, 0)"),"QQ lost zone fault context: "+remote);
+                &&remote.get("failureStep").getAsString().contains("分区转场")&&remote.get("failureReason").getAsString().contains("层 Y64 · 本轮第 2/2 区 (1,0)"),"QQ lost zone fault context: "+remote);
         }finally{BuildProjects.project=null;BuildProjects.store=null;}
     }
     private static void pendingOrder(int limit)throws Throwable {
@@ -145,5 +145,28 @@ final class SimZoneResumeTest {
         zoning.addProperty("size",64);zoning.addProperty("verifiedBlocks",0);
         try{BuildZoneCheckpoint.read(result).validate(sim.run.plan,sim.run.cells.deferred,sim.run.totalTargets);throw new AssertionError("accepted corrupt verified count");}
         catch(IllegalStateException invalid){check(invalid.getMessage().contains("账本"),invalid.toString());}
+    }
+    private static void migrateLegacy(int limit)throws Throwable {
+        var sim=fixture(limit,"zone_migrate_verified_legacy");sim.add(Items.STONE,128);
+        var built=stone(29,LOW,29);blocks.put(built,blueprint.get(built));
+        var retained=stone(30,LOW,29);
+        stone(29,LOW+1,29);var far=stone(93,LOW+1,29);blocks.put(far.below(),Blocks.STONE.defaultBlockState());
+        var retainedLedger=new GhastDeferredWork();retainedLedger.defer(retained,blueprint.get(retained).toString(),"人工遗留",true);retainedLedger.completed(LOW);
+        BuildProjects.legacyResume=plan->{
+            check(BuildZoneCheckpoint.migrateLegacy(plan,LOW+1,4,retainedLedger,NEAR)==null,"unexplained legacy lower-layer holes were treated as built");
+            return BuildZoneCheckpoint.migrateLegacy(plan,LOW+1,3,retainedLedger,NEAR);
+        };
+        try{
+            sim.start();
+            waitFor(sim,()->sim.count("legacy_zone_resume")==1,"legacy zone resume");
+            check(sim.run.layer==LOW+1&&sim.run.totalTargets==4&&sim.run.verifiedBlocks==1&&sim.run.remainingBlocks()==3
+                &&sim.run.cells.deferred.failed(retained),"legacy frontier, confirmed count or retained positions were lost");
+            var slice=sim.run.plan.materialSlice(1,null,sim.run.zoning());
+            check(slice.scopedTargets()==1&&slice.startZone().contains("Y65 第 1/2 区 (0,0)"),"material slice restarted at the first layer or lost its zone number");
+            var before=restart(sim);restored(sim,before);
+            check(sim.count("legacy_zone_resume")==1,"a saved zoned frontier was migrated again");
+            finish(sim,4,1);
+            check(sim.serverState(retained).isAir(),"historical retained position was printed again");
+        }finally{BuildProjects.legacyResume=null;}
     }
 }

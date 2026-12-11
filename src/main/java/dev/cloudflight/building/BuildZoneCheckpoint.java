@@ -10,6 +10,29 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
     BuildZoneCheckpoint {
         completed=Set.copyOf(completed);seams=Set.copyOf(seams);order=List.copyOf(order);retryDone=Set.copyOf(retryDone);
     }
+    record LegacyResume(BuildZoneCheckpoint checkpoint,GhastDeferredWork deferred) {}
+
+    static LegacyResume migrateLegacy(GhastProjectionPlan plan,int layer,long remaining,GhastDeferredWork deferred,ZoneId near){
+        if(!plan.zoned() || layer<=plan.minY() || plan.zonesAt(layer).isEmpty()
+                || deferred.completedThrough()!=layer-1 || deferred.retrying())return null;
+        long retained=0;
+        for(var entry:deferred.entries()){
+            int y=entry.pos().getY();
+            if(y<plan.minY() || y>layer || plan.zoneTargets(y,ZoneId.of(entry.pos()))==0)return null;
+            if(y<layer){
+                if(!deferred.failed(entry.pos()))return null;
+                retained++;
+            }
+        }
+        long ahead=plan.targetsFrom(layer),total=plan.targetsFrom(plan.minY());
+        if(remaining<retained || remaining-retained>ahead || total-ahead<retained)return null;
+        var migrated=new BuildZoneCheckpoint(layer,ZonePass.WORK,null,Set.of(),Set.of(),
+            BuildZoneGrid.orderForLayer(near,plan.zonesAt(layer)),Set.of(),total-ahead-retained,
+            plan.unverifiedFrom(layer,Set.of()),null,false);
+        migrated.validate(plan,deferred,total);
+        return new LegacyResume(migrated,deferred);
+    }
+
     static BuildZoneCheckpoint read(JsonObject checkpoint){
         if(!checkpoint.has("zoning"))return null;
         try{

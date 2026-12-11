@@ -337,6 +337,30 @@ public final class BuildProjects {
             throw BuildZoneCheckpoint.invalid("工程或投影绑定不一致");
         return BuildZoneCheckpoint.read(saved);
     }
+    static BuildZoneCheckpoint.LegacyResume legacyZoneResume(BuildProjectData.Project project,GhastProjectionPlan plan,BuildZoneCheckpoint current){
+        if(project==null || !plan.zoned() || project.phase().equals("complete") || data().startLayer(project.id())!=null
+                || current!=null && (current.startLayer()!=null || current.layer()!=plan.minY()
+                    || current.pass()!=GhastProjectionPlan.ZonePass.WORK))return null;
+        for(var name:project.journals().reversed()){
+            try{
+                var directory=checkedJournal(Path.of(name));
+                var saved=GhastBuildJournal.readCheckpoint(directory,null);
+                if(saved==null || saved.has("zoning") || !saved.has("deferredWork") || !saved.has("mainLayer") || !saved.has("remainingBlocks")
+                        || HubCloudApi.flag(saved,"repairMode") || Set.of("scan","preflight","complete").contains(HubCloudApi.text(saved,"phase",""))
+                        || !project.id().equals(HubCloudApi.text(saved,"projectId",""))
+                        || !plan.fingerprint().equals(HubCloudApi.text(saved,"projection","")))continue;
+                int layer=saved.get("mainLayer").getAsInt();
+                if(layer<=plan.minY() || layer>plan.maxY())continue;
+                var inline=new GhastDeferredWork[1];
+                GhastBuildJournal.readCheckpoint(directory,inline);
+                var deferred=inline[0]!=null?inline[0]:GhastBuildJournal.readLedger(directory,saved.getAsJsonObject("deferredWork"));
+                var resume=BuildZoneCheckpoint.migrateLegacy(plan,layer,saved.get("remainingBlocks").getAsLong(),deferred,
+                    BuildZoneGrid.ZoneId.of(Minecraft.getInstance().player.blockPosition()));
+                if(resume!=null)return resume;
+            }catch(Exception error){org.slf4j.LoggerFactory.getLogger(BuildProjects.class).warn("读取旧版施工断点失败",error);}
+        }
+        return null;
+    }
     static GhastDeferredWork materialLedger(BuildProjectData.Project p)throws Exception{
         if(p.journal().isEmpty()||p.type()==BuildProjectData.Type.MAP_ART||p.phase().equals("complete"))return null;
         var dir=checkedJournal(Path.of(p.journal()));var inline=new GhastDeferredWork[1];
