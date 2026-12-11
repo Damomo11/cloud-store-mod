@@ -41,6 +41,7 @@ record GhastEquipment(UUID mount,boolean driver,boolean onBack,boolean harness,b
 }
 
 final class GhastBuildJournal {
+    Path snapshot;
     final Map<String,Integer> events=new HashMap<>();
     final List<Map<String,?>> zones=new ArrayList<>();
     record Receipt(long tick,int layer) {}
@@ -69,26 +70,38 @@ final class GhastBuildJournal {
         observe.accept(type,data);
         if(Boolean.getBoolean("sim.trace") && Set.of("failure","phase","batch_planned","cruise_degraded_to_stationary","placement_deferred","paused").contains(type))System.err.println(SimClient.time+" "+type+" "+data);
     }
-    public JsonObject ledger(GhastDeferredWork work){return work.header();}
-    public void checkpoint(Map<String,?> state,List<Map<String,Object>> inventory){}
+    public JsonObject ledger(GhastDeferredWork work){return snapshot==null?work.header():work.snapshot();}
+    public void checkpoint(Map<String,?> state,List<Map<String,Object>> inventory){
+        if(snapshot!=null)try{java.nio.file.Files.writeString(snapshot,new com.google.gson.Gson().toJson(state));}
+        catch(java.io.IOException error){throw new java.io.UncheckedIOException(error);}
+    }
+    static GhastDeferredWork readLedger(Path directory,JsonObject header){return GhastDeferredWork.read(header);}
+    static long previousFullPickup(BuildProjectData.Project project,Path root,JsonObject order){return 0;}
     public void flush(){}
     public void close(){}
 }
 
 final class BuildProjects {
+    static BuildProjectData.Project project;
+    static BuildProjectData store;
     // External material preparation is exercised by the material-work and real coordinator fixtures.
     public static boolean materialOwnsRobot(){return false;}
     public static BuildProjectData.Project selected(){return null;}
-    public static BuildProjectData.Project running(){return null;}
+    public static BuildProjectData.Project running(){return project;}
+    public static BuildProjectData data(){return store;}
+    public static Path projectRoot(BuildProjectData.Project ignored){return Path.of(".");}
+    static void requestHistory(String id,boolean refresh){}
     public static String warning(){return "";}
     static List<String> blockers(boolean onBack){return List.of();}
     static void recordMaterials(GhastProjectionPlan plan){}
     static void requireCapacity(GhastProjectionPlan plan){}
     public static void checkpoint(Map<String,?> state,Path directory){}
-    public static void interrupted(BuildFeedback.Stop stop){}
+    public static void interrupted(BuildFeedback.Stop stop){if(project!=null)store.interrupted(project.id(),stop);}
 }
 
 final class BuildAutoResume {
+    public static boolean waiting(){return false;}
+    static boolean noticeSuppressed(String id){return false;}
     public static void paused(String reason){}
     public static void finished(){}
     static void transientPause(String reason,long confirmed){}

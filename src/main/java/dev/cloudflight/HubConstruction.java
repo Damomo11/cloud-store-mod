@@ -78,6 +78,9 @@ public final class HubConstruction {
         row.addProperty("remaining",project.remaining());
         row.addProperty("retained",project.phase().equals("complete")?project.remaining():0);
     }
+    static void liveProgress(JsonObject row,JsonObject live){
+        if(HubCloudApi.text(row,"projectId","").equals(HubCloudApi.text(live,"projectId","")))live.entrySet().forEach(entry->row.add(entry.getKey(),entry.getValue()));
+    }
     void tick(){
         var session=app.warehouse().recordsSession();String present=session==null?"":session.scope();
         if(!present.equals(scope)){scope=present;generation++;preferences=new JsonObject();code=candidate="";next=refreshAt=0;sequence=0;lastState="";revision++;}
@@ -96,7 +99,7 @@ public final class HubConstruction {
             row.addProperty("active",false);row.addProperty("status",p.status());row.addProperty("majorFailure",false);
             savedProgress(row,p);
             row.addProperty("runId",p.journal().isEmpty()?"unstarted":Path.of(p.journal()).getFileName().toString());row.addProperty("layer",p.layer());
-            if(p.id().equals(HubCloudApi.text(live,"projectId","")))for(var e:live.entrySet())row.add(e.getKey(),e.getValue());
+            liveProgress(row,live);
             rows.add(row);
         }
         if(!busy.compareAndSet(false,true))return;

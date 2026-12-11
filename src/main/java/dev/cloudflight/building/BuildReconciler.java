@@ -136,7 +136,7 @@ final class BuildReconciler {
         var blockers=BuildProjects.blockers(GhastBuilder.onBack());if(!blockers.isEmpty())throw new IllegalStateException(String.join("；",blockers));
         if(session.mapArt()){session.totalTargets=session.mapSession.total(session.totalTargets);session.mapSession.scanned(session.explicitRepair);session.explicitRepair=false;return;}
         selectScannedWork();
-        if((session.plan.zoned()?session.totalTargets==0:session.cells.targets.isEmpty()) && !session.reconciling){session.complete();return;}
+        if(!session.plan.zoned() && session.cells.targets.isEmpty() && !session.reconciling){session.complete();return;}
         session.printer.layer(session.layer);
         session.stock.back(session.reconciling?"supply":"preflight");
     }
@@ -159,6 +159,7 @@ final class BuildReconciler {
         if(session.plan.zoned()){startZones();return;}
         loadScannedTargets();session.routeRound=0;
         session.totalTargets=session.plan.totalTargets();
+        session.retainedEntities=session.plan.unsupportedEntities(Integer.MIN_VALUE);
         if(!session.cells.targets.isEmpty() && !session.reconciling && !session.cells.deferred.retrying() && !session.explicitRepair){
             int previous=session.resumeLayer;
             session.resumeLayer=GhastProjectionPlan.startingLayer(session.cells.targets,session.plan.highestPlaced()).orElse(session.plan.highestPlaced());
@@ -314,31 +315,59 @@ final class BuildReconciler {
         session.transition("arm",session.retryingLayer?"保持当前高度，准备补试缓存位置":"准备前往施工工位");
     }
     private void startZones(){
-        session.cells.loadTargets(Map.of());session.cells.deferred.restartZonedFrontier();
-        session.totalTargets=session.plan.totalTargets();session.confirmed=0;session.routeRound=0;
+        var saved=session.savedZoning;
+        int start=saved!=null?saved.start(session.plan):session.startLayer==null?session.plan.minY():session.startLayer;
+        session.totalTargets=session.plan.targetsFrom(start);
+        session.retainedEntities=session.plan.unsupportedEntities(start);
+        session.cells.loadTargets(Map.of());session.routeRound=0;
         session.resumeLayer=Integer.MIN_VALUE;session.resumeHeight=Double.NaN;
         session.activeZone=null;session.zoneScanned=false;session.zonePass=ZonePass.WORK;
         session.completedZones=new HashSet<>();session.seamZones=new LinkedHashSet<>();
         session.deferredRetryZonesDone.clear();
-        session.layer=session.plan.minY();session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));
+        session.layer=start;session.verifiedBlocks=0;
+        if(saved==null || saved.indexPending()){
+            if(saved!=null){
+                if(session.cells.deferred.size()!=0 || session.cells.deferred.completedThrough()!=Integer.MIN_VALUE)
+                    throw BuildZoneCheckpoint.invalid("未建索引却包含遗留位置");
+                session.startLayer=saved.startLayer();
+            }
+            session.layerZones=zoneOrder(session.plan.zonesAt(start));
+            session.plan.restoreUnverified(session.plan.unverifiedFrom(start,Set.of()));
+            if(session.startLayer!=null)session.recordLocal("explicit_start_layer",Map.of("layer",start,"minY",session.plan.minY(),"totalTargets",session.totalTargets));
+        }else{
+            session.plan.restoreUnverified(saved.validate(session.plan,session.cells.deferred,session.totalTargets));
+            session.startLayer=saved.startLayer();session.layer=saved.layer();session.activeZone=saved.active();session.zonePass=saved.pass();
+            session.completedZones.addAll(saved.completed());session.seamZones.addAll(saved.seams());
+            session.layerZones=saved.order();session.deferredRetryZonesDone.addAll(saved.retryDone());session.verifiedBlocks=saved.verified();
+            session.recordLocal("zoning_restored",Map.of("layer",session.layer,"zoning",saved.fields()));
+        }
+        session.savedZoning=null;session.confirmed=session.verifiedBlocks;
         session.retryingLayer=session.layerStarted=session.finishingLayer=session.workHeightKnown=session.stock.layerMaterialsChecked=false;
+        session.retryingLayer=session.zonePass==ZonePass.RETRY;
         session.newBatch();session.motion.resetWorkRoute();
         session.recordLocal("projection_scanned",Map.of("targets",session.totalTargets,"unverifiedZones",session.plan.unverifiedZones(),"layer",session.layer,"materials",GhastSupply.ids(session.stock.allDemand())));
+        GhastBuilder.checkpoint();
     }
     private List<ZoneId> zoneOrder(Collection<ZoneId> zones){return BuildZoneGrid.orderForLayer(ZoneId.of(MC.player.blockPosition()),zones);}
     private void endZone(){
-        if(session.cells.targets.values().stream().flatMap(row->row.keySet().stream()).anyMatch(pos->!session.cells.deferred.excluded(pos)))
+        if(session.cells.targets.values().stream().flatMap(row->row.keySet().stream()).anyMatch(pos->!session.cells.deferred.excluded(pos)
+                || session.zonePass==ZonePass.RETRY&&session.cells.deferred.retryScheduled(pos)))
             throw new IllegalStateException("当前分区仍有未确认的施工目标，不能切区");
         if(session.zonePass==ZonePass.RETRY){
+            var remaining=session.cells.targets.getOrDefault(session.layer-1,Map.of());
+            session.verifiedBlocks+=session.cells.deferred.finishRetryZone(pos->session.plan.zoneObserved(pos)&&!remaining.containsKey(pos));
             session.deferredRetryZonesDone.add(session.activeZone);
             session.recordLocal("deferred_retry_zone_completed",Map.of("afterLayer",session.layer,"zone",session.activeZone.toString()));
         }else if(session.zonePass==ZonePass.WORK && session.plan.zoneSeam())session.seamZones.add(session.activeZone);
         else{
+            session.verifiedBlocks+=session.plan.zoneTargets(session.layer,session.activeZone)-session.cells.deferred.retainedIn(session.layer,session.activeZone);
             session.completedZones.add(session.activeZone);session.plan.zoneVerified();
-            session.recordLocal("zone_completed",Map.of("layer",session.layer,"zone",session.activeZone.toString(),"confirmed",session.confirmed));
+            session.recordLocal("zone_completed",Map.of("layer",session.layer,"zone",session.activeZone.toString(),"confirmed",session.verifiedBlocks));
         }
+        session.confirmed=session.verifiedBlocks;
         session.activeZone=null;session.zoneScanned=session.layerStarted=false;
         session.plan.clearZone();session.cells.loadTargets(Map.of());session.newBatch();session.motion.resetWorkRoute();
+        GhastBuilder.checkpoint();
     }
     List<ZoneId> pendingZones(){
         return session.layerZones.stream().filter(zone->!zone.equals(session.activeZone) && switch(session.zonePass){
@@ -352,9 +381,11 @@ final class BuildReconciler {
         if(session.zoneScanned)endZone();
         if(session.activeZone==null){
             var pending=pendingZones();
-            if(!pending.isEmpty())session.activeZone=pending.stream().filter(session.plan::chunksReady).findFirst().orElse(pending.getFirst());
+            if(!pending.isEmpty()){
+                session.activeZone=pending.stream().filter(session.plan::chunksReady).findFirst().orElse(pending.getFirst());GhastBuilder.checkpoint();
+            }
             else if(session.zonePass==ZonePass.WORK && !session.seamZones.isEmpty()){
-                session.zonePass=ZonePass.SEAM;session.layerZones=zoneOrder(session.seamZones);return false;
+                session.zonePass=ZonePass.SEAM;session.layerZones=zoneOrder(session.seamZones);GhastBuilder.checkpoint();return false;
             }else{
                 if(session.zonePass!=ZonePass.RETRY){
                     session.cells.deferred.completed(session.layer);
@@ -364,27 +395,31 @@ final class BuildReconciler {
                         session.zonePass=ZonePass.RETRY;session.retryingLayer=true;
                         session.deferredRetryZonesDone.clear();
                         session.layerZones=zoneOrder(due.stream().map(ZoneId::of).toList());
-                        session.recordLocal("deferred_retry_started",Map.of("afterLayer",session.layer,"count",due.size()));return false;
+                        session.recordLocal("deferred_retry_started",Map.of("afterLayer",session.layer,"count",due.size()));GhastBuilder.checkpoint();return false;
                     }
                 }else session.cells.deferred.finishRetry();
                 if(session.layer>=session.plan.maxY()){session.transition("verify","各层分区已核对，结算实收和遗留");return false;}
                 session.layer++;session.printer.layer(session.layer);session.zonePass=ZonePass.WORK;session.retryingLayer=false;
-                session.completedZones.clear();session.seamZones.clear();session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));return false;
+                session.completedZones.clear();session.seamZones.clear();session.deferredRetryZonesDone.clear();
+                session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));GhastBuilder.checkpoint();return false;
             }
         }
         int height=session.retryingLayer?session.layer-1:session.layer;
-        if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::retryScheduled)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){session.motion.zoneTransit.begin();return false;}
+        if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::recorded)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){session.motion.zoneTransit.begin();return false;}
         if(session.motion.zoneTransit.needsLoadedApproach(session.plan.targets().getOrDefault(height,Map.of()).keySet())){
             session.motion.zoneTransit.begin();return false;
         }
+        if(session.retryingLayer)session.cells.deferred.holdRetryZone(height,session.activeZone);
+        loadScannedTargets();session.seedNativeRepairs();
         session.cells.deferred.entries().forEach(entry->{
             var pos=entry.pos();
-            if(session.plan.zoneObserved(pos) && !session.plan.targets().getOrDefault(height,Map.of()).containsKey(pos))session.cells.deferred.resolved(pos);
+            if(session.plan.zoneObserved(pos) && !session.cells.targets.getOrDefault(height,Map.of()).containsKey(pos))session.cells.deferred.resolved(pos);
         });
-        loadScannedTargets();session.seedNativeRepairs();session.confirmProgress(session.plan.zoneMatched());
+        session.confirmProgress(session.plan.zoneMatched(height));
         session.advanceLayer(session.layer);session.zoneScanned=true;
         if(session.retryingLayer){
-            session.cells.beginRetry(session.plan.targets().getOrDefault(height,Map.of()).keySet());
+            var due=new LinkedHashSet<>(session.cells.targets.getOrDefault(height,Map.of()).keySet());due.removeIf(pos->!session.cells.deferred.retryScheduled(pos));
+            session.cells.beginRetry(due);
             session.motion.workY=session.layer+1.3;session.cells.deferred.retryHeight(session.motion.workY);
             session.workHeightKnown=true;
         }
@@ -419,7 +454,7 @@ final class BuildReconciler {
             session.cells.deferred.finishTop();long remaining=session.cells.deferred.failures();
             if(session.plan.unverifiedZones()!=0 || session.confirmed+remaining!=session.totalTargets)
                 throw new IllegalStateException("分区核对未闭合，请保留现场与遗留清单");
-            session.recordLocal("final_audit",Map.of("confirmed",session.confirmed,"remaining",remaining,"retained",remaining));session.complete();return;
+            session.finalAudit(remaining);session.complete();return;
         }
         if(session.age==1)session.rescan();session.plan.tick();session.status="核对施工结果与遗留清单 · "+session.plan.progress();
         if(!session.plan.done())return;
@@ -428,6 +463,6 @@ final class BuildReconciler {
         session.cells.targets.values().forEach(row->row.forEach((pos,state)->{if(!session.cells.deferred.excluded(pos))session.cells.deferred.defer(pos,state.toString(),"最终核对仍未确认，保留记录不自动返工",true);}));
         session.cells.deferred.finishTop();session.totalTargets=session.plan.totalTargets();
         long remaining=session.cells.targets.values().stream().mapToLong(Map::size).sum();session.confirmed=session.totalTargets-remaining;
-        session.recordLocal("final_audit",Map.of("confirmed",session.confirmed,"remaining",remaining,"retained",session.cells.deferred.failures()));session.complete();
+        session.finalAudit(remaining);session.complete();
     }
 }

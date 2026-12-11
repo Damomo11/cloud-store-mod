@@ -7,9 +7,11 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 
 public final class BuildZoneGrid {
+    static final int SIZE=64;
     public record ZoneId(int zx,int zz) {
         public static ZoneId of(BlockPos pos){return of(pos.getX(),pos.getZ());}
-        static ZoneId of(int blockX,int blockZ){return new ZoneId(Math.floorDiv(blockX,64),Math.floorDiv(blockZ,64));}
+        static ZoneId of(int blockX,int blockZ){return new ZoneId(Math.floorDiv(blockX,SIZE),Math.floorDiv(blockZ,SIZE));}
+        String key(){return zx+","+zz;}
         public int minX(){return zx*64;}
         public int maxX(){return minX()+63;}
         public int minZ(){return zz*64;}
@@ -26,8 +28,11 @@ public final class BuildZoneGrid {
     private final boolean zoned;
 
     public BuildZoneGrid(List<AABB> boxes,Predicate<ChunkPos> loaded){
+        this(boxes,loaded,false);
+    }
+    BuildZoneGrid(List<AABB> boxes,Predicate<ChunkPos> loaded,boolean forceZoning){
         bounds=boxes.stream().reduce(AABB::minmax).orElseThrow(()->new IllegalArgumentException("所选投影没有已启用的子区域"));
-        zoned=!ZoneId.of((int)bounds.minX,(int)bounds.minZ).equals(ZoneId.of((int)bounds.maxX-1,(int)bounds.maxZ-1))
+        zoned=forceZoning || !ZoneId.of((int)bounds.minX,(int)bounds.minZ).equals(ZoneId.of((int)bounds.maxX-1,(int)bounds.maxZ-1))
             || boxes.stream().anyMatch(box->!chunksLoaded(box,loaded));
     }
     public AABB bounds(){return bounds;}

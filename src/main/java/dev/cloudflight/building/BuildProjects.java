@@ -64,6 +64,20 @@ public final class BuildProjects {
         return Minecraft.getInstance().player==null || Minecraft.getInstance().level==null?null:data().selected(scope());
     }
     public static BuildProjectData.Project running(){return data().get(runningId);}
+    public static void setStartLayer(String id,Integer height)throws Exception {
+        var project=data().get(id);
+        if(project==null || !project.scope().equals(scope()) || project.type()!=BuildProjectData.Type.BUILDING
+                || !project.journals().isEmpty() || project.unresolvedOrder() || GhastBuilder.active() || syncStarting(id))
+            throw new IllegalStateException("只能在当前服务器的普通建筑首次开工前设置起始层");
+        if(height!=null){
+            var placement=SchematicPlacement.fromJson(enabledPlacement(project.placement()));
+            if(placement==null || !project.fingerprint().equals(GhastProjectionPlan.fingerprint(placement)))
+                throw new IllegalStateException("无法读取工程投影的楼层范围");
+            var bounds=new BuildZoneGrid(List.copyOf(GhastProjectionPlan.bounds(placement).values()),chunk->true).bounds();
+            if(height<bounds.minY || height>=bounds.maxY)throw new IllegalArgumentException("起始层必须在投影的 Y"+(int)bounds.minY+"–"+((int)bounds.maxY-1)+" 内");
+        }
+        data().startLayer(id,height);
+    }
     public static void interrupted(BuildFeedback.Stop stop){
         if(running()==null)return;
         data().interrupted(runningId,stop);dirty=true;flush();

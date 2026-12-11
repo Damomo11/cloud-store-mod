@@ -113,6 +113,11 @@ public final class BuildUiFlowTest {
   BuildProjects.store.update(id,"ready","fixture",0,0,0,false,"","");shell.buttons.clear();view.init(shell,0,0,560,300);
   button(shell,"载入投影").action.run();check(BuildProjects.loaded,"manual projection load missing");
   button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
+  button(shell,"设置起始层").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,320,124);
+  shell.edits.get("起始层 Y").accept("66");button(shell,"保存").action.run();check(BuildProjects.store.startLayer(id)==66,"cannot set start layer from project menu");
+  shell.buttons.clear();shell.modal.init(shell,0,0,360,232);button(shell,"起始层：Y66").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,320,124);
+  shell.edits.get("起始层 Y").accept("");button(shell,"保存").action.run();check(BuildProjects.store.startLayer(id)==null,"cannot clear start layer from project menu");
+  shell.buttons.clear();shell.modal.init(shell,0,0,360,232);
   button(shell,"搁置此建筑").action.run();check(BuildProjects.store.get(id).buildingState()==BuildProjectData.BuildingState.SHELVED&&!BuildProjects.loaded,"shelving lost state or kept projection forced");
   BuildProjects.store.update(id,"paused","等待原单",0,0,0,true,"","");shell.buttons.clear();view.init(shell,0,0,560,300);
   button(shell,"更多 ▾").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,360,232);

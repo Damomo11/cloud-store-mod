@@ -18,6 +18,13 @@ public final class HubConstructionTest {
         var legacy=JsonParser.parseString(Files.readString(file)).getAsJsonObject();legacy.remove("finalCountsAudited");Files.writeString(file,legacy.toString());
         var restored=new BuildProjectData(file);var row=new JsonObject();HubConstruction.savedProgress(row,restored.get(p.id()));
         if(row.get("total").getAsLong()!=24705||row.get("retained").getAsLong()!=8||restored.get(p.id()).confirmed()!=24697)throw new AssertionError("QQ reported per-run progress after restart");
+        row.addProperty("projectId",p.id());var live=new JsonObject();live.addProperty("projectId",UUID.randomUUID().toString());
+        live.addProperty("activeZone","-1,2");live.addProperty("zoneIndex",2);live.addProperty("zoneTotal",4);live.addProperty("unverifiedZones",7);
+        HubConstruction.liveProgress(row,live);
+        if(row.has("activeZone"))throw new AssertionError("zone diagnostics crossed projects");
+        live.addProperty("projectId",p.id());HubConstruction.liveProgress(row,live);
+        if(!row.get("activeZone").getAsString().equals("-1,2")||row.get("zoneIndex").getAsInt()!=2||row.get("unverifiedZones").getAsInt()!=7||row.get("total").getAsLong()!=24705)
+            throw new AssertionError("live zone diagnostics replaced saved counts or were dropped");
         restored.update(p.id(),"complete","重新验收",24000,2,110,false,"","");restored.save();
         if(new BuildProjectData(file).get(p.id()).confirmed()!=24000)throw new AssertionError("past geometry overrode a new final audit");
         legacy.getAsJsonObject("checks").getAsJsonObject(p.id()).addProperty("sourceSha256","c".repeat(64));Files.writeString(file,legacy.toString());

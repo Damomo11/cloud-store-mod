@@ -38,6 +38,34 @@ public final class GhastBuilder {
     List<BuildZoneGrid.ZoneId> layerZones=List.of();
     GhastProjectionPlan.ZonePass zonePass;
     boolean zoneScanned;
+    long verifiedBlocks;
+    long retainedEntities;
+    Integer startLayer;
+    BuildZoneCheckpoint savedZoning;
+    BuildZoneCheckpoint zoning(){
+        if(savedZoning!=null)return savedZoning;
+        return zonePass==null?null:new BuildZoneCheckpoint(layer,zonePass,activeZone,completedZones,seamZones,layerZones,
+            deferredRetryZonesDone,verifiedBlocks,plan.unverifiedZones(),startLayer,false);
+    }
+    private static int zoneIndex(BuildZoneCheckpoint state){return state.active()==null?0:state.order().indexOf(state.active())+1;}
+    static String zoneLocation(BuildZoneCheckpoint state){
+        var zone=state.active();
+        return "层 Y"+state.layer()+switch(state.pass()){
+            case RETRY -> " · 补放 Y"+(state.layer()-1);
+            case SEAM -> " · 接缝补放";
+            default -> "";
+        }+(zone==null?" · 当前无活动区":" · 当前区 ("+zoneIndex(state)+"/"+state.order().size()+") ("+zone.zx()+", "+zone.zz()+")");
+    }
+    private String retainedText(){
+        var parts=new ArrayList<String>();
+        cells.deferred.retainedSummary().forEach((label,count)->{if(count>0)parts.add(label+" "+count+" 格");});
+        if(retainedEntities>0)parts.add("不支持自动放置实体 "+retainedEntities+" 个（不计入方块）");
+        return "遗留 "+cells.deferred.failures()+" 格"+(parts.isEmpty()?"":" · "+String.join(" · ",parts));
+    }
+    void finalAudit(long remaining){
+        recordLocal("final_audit",Map.of("confirmed",confirmed,"remaining",remaining,"retained",cells.deferred.failures(),
+            "retainedSummary",cells.deferred.retainedSummary(),"retainedEntities",retainedEntities,"totalTargets",totalTargets));
+    }
     void tick(){reconciler.tick();}
 
     private static GhastBuilder instance;
@@ -62,9 +90,17 @@ public final class GhastBuilder {
     private int lastCheckpointTick=-100;
     boolean mapArt(){return mapSession.active();}
     void rescan(){
+        savedZoning=zoning();zoneScanned=false;
         var previous=mapSession.beforeScan(journal);
-        var next=new GhastProjectionPlan(BuildProjects.running()==null?BuildProjects.selected():BuildProjects.running(),previous);cells.pendingEvidence.forEach(next::requireEcho);
-        for(var entry:cells.deferred.entries())if(cells.deferred.failed(entry.pos())){
+        var project=BuildProjects.running();if(project==null)project=BuildProjects.selected();
+        var next=new GhastProjectionPlan(project,previous,savedZoning!=null,savedZoning==null?startLayer:savedZoning.startLayer());
+        if(savedZoning!=null){
+            if(plan!=null && !plan.fingerprint().equals(next.fingerprint()))throw BuildZoneCheckpoint.invalid("投影位置或变换已改变");
+            savedZoning.checkBounds(next);
+        }else if(startLayer!=null && (!next.zoned()||startLayer<next.minY()||startLayer>next.maxY()))
+            throw new IllegalArgumentException("起始层必须在投影的 Y"+next.minY()+"–"+next.maxY()+" 内");
+        cells.pendingEvidence.forEach(next::requireEcho);
+        for(var entry:cells.deferred.entries())if(!next.zoned() && cells.deferred.failed(entry.pos())){
             var pos=entry.pos();var wanted=cells.targets.getOrDefault(pos.getY(),Map.of()).get(pos);
             if(wanted==null || !hasMatchingEcho(pos,wanted))next.requireEcho(pos);
         }
@@ -281,47 +317,22 @@ public final class GhastBuilder {
         var run=new GhastBuilder();
         run.mountId=equipment.mount();run.connection=MC.getConnection();
         run.observeMount();
-        run.rescan();
         var base=FabricLoader.getInstance().getConfigDir().resolve("flight-console/build-runs")
             .resolve(app.serverScope()).resolve(MC.player.getUUID().toString());
         Path old=BuildProjects.previousJournal(base);
-        String previousMount="";
+        boolean repair=project!=null && project.phase().equals("complete") && BuildProjects.workflow().action()==BuildWorkflow.Action.REPAIR;
+        run.startLayer=project==null?null:BuildProjects.data().startLayer(project.id());
+        var legacy=new GhastDeferredWork[1];
+        var saved=old!=null && Files.isRegularFile(old.resolve("checkpoint.json"))?GhastBuildJournal.readCheckpoint(old,legacy):null;
+        run.restoreCheckpoint(saved,old,legacy[0],repair);
+        String previousMount=saved==null?"":dev.cloudflight.HubCloudApi.text(saved,"mount","");
         long priorMillis=project==null?0:BuildProjects.metric(BuildProjects.data().metrics(project.id()),"activeMillis");
-        if(old!=null) {
-            if(Files.isRegularFile(old.resolve("checkpoint.json"))) {
-                var legacy=new GhastDeferredWork[1];var saved=GhastBuildJournal.readCheckpoint(old,legacy);
-                run.explicitRepair=dev.cloudflight.HubCloudApi.flag(saved,"repairMode");
-                if(saved.has("mainLayer"))run.resumeLayer=saved.get("mainLayer").getAsInt();
-                else if(saved.has("layer")&&!Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase","")))run.resumeLayer=saved.get("layer").getAsInt();
-                if(saved.has("replacementCells"))for(var v:saved.getAsJsonArray("replacementCells"))run.cells.replacements.add(BlockPos.of(v.getAsLong()));
-                if(saved.has("materialShortages"))for(var v:saved.getAsJsonArray("materialShortages"))run.cells.materialShortages.add(BlockPos.of(v.getAsLong()));
-                if(saved.has("workingHeight")){run.resumeHeight=saved.get("workingHeight").getAsDouble();if(!Double.isFinite(run.resumeHeight))throw new IllegalStateException("施工高度记录无效");}
-                if(saved.has("deferredWork"))run.cells.deferred=legacy[0]!=null?legacy[0]:GhastBuildJournal.readLedger(old,saved.getAsJsonObject("deferredWork"));
-                else if(saved.has("layer") && !Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase","")))run.cells.deferred.completed(saved.get("layer").getAsInt()-1);
-                if(project!=null && project.id().equals(dev.cloudflight.HubCloudApi.text(saved,"projectId","")))
-                    priorMillis=Math.max(priorMillis,dev.cloudflight.HubCloudApi.number(saved,"activeMillis",0));
-                if(saved.has("mount"))previousMount=saved.get("mount").getAsString();
-                if(saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean()) {
-                    if(!saved.get("projection").getAsString().equals(run.plan.fingerprint())
-                            || !saved.get("mount").getAsString().equals(run.mountId.toString()))
-                        throw new IllegalStateException("上一工程有未决订单，需要先回原投影和乐魂核对");
-                    run.stock.supply=GhastSupply.recover(saved.getAsJsonObject("supply"));run.reconciling=true;
-                    if(saved.has("supplyAnchor")) {
-                        var anchor=saved.getAsJsonObject("supplyAnchor");var pos=anchor.getAsJsonArray("position");
-                        double x=pos.get(0).getAsDouble(),y=pos.get(1).getAsDouble(),z=pos.get(2).getAsDouble();
-                        if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z))throw new IllegalStateException("补货工位记录无效");
-                        run.stock.supplyPosition=new Vec3(x,y,z);run.stock.supplyLayer=anchor.get("layer").getAsInt();
-                    }
-                }
-            }
-        }
-        if(project!=null && project.phase().equals("complete") && BuildProjects.workflow().action()==BuildWorkflow.Action.REPAIR){
-            run.explicitRepair=true;run.cells.deferred=new GhastDeferredWork();run.resumeLayer=Integer.MIN_VALUE;run.resumeHeight=Double.NaN;
-        }
+        if(saved!=null && project!=null && project.id().equals(dev.cloudflight.HubCloudApi.text(saved,"projectId","")))
+            priorMillis=Math.max(priorMillis,dev.cloudflight.HubCloudApi.number(saved,"activeMillis",0));
         run.usageClock.restore(priorMillis);
         run.journal=new GhastBuildJournal(BuildProjects.journalBase(base));
         try {
-            int restored=run.cells.deferred.recoverFrontier(run.resumeLayer,run.resumeHeight);
+            int restored=run.plan.zoned()?run.resumeLayer:run.cells.deferred.recoverFrontier(run.resumeLayer,run.resumeHeight);
             if(restored!=run.resumeLayer){
                 run.recordLocal("frontier_recovered",Map.of("previousLayer",run.resumeLayer,"layer",restored,"previousHeight",run.resumeHeight,"reason","旧版未到工作高度即推进楼层"));
                 run.resumeLayer=restored;run.resumeHeight=Double.NaN;
@@ -343,10 +354,7 @@ public final class GhastBuilder {
             run.configureDriving();
             GhastPacketTrace.install();
             run.activate();
-            if(run.reconciling){
-                run.layer=run.stock.supplyPosition!=null?run.stock.supplyLayer:run.resumeLayer==Integer.MIN_VALUE?run.layer:run.resumeLayer;
-                run.resumeOriginalSupply();
-            }else run.transition("scan","核算投影与现场");
+            run.beginCheckpointWork();
             BuildAutoResume.started();
             run.recordLocal("started",Map.of("projection",run.plan.fingerprint(),"mount",run.mountId.toString(),"position",position(),
                 "equipment",equipment,"reach",MC.player.blockInteractionRange(),"inventory",GhastInventory.snapshot(),"clientVersion",
@@ -359,6 +367,42 @@ public final class GhastBuilder {
             pause("启动失败 · "+FlightClient.message(failure));
             throw failure;
         }
+    }
+    void restoreCheckpoint(JsonObject saved,Path directory,GhastDeferredWork inline,boolean repair)throws Exception {
+        boolean pending=saved!=null && dev.cloudflight.HubCloudApi.flag(saved,"unresolvedOrder");
+        if(saved!=null && (!repair || pending))savedZoning=BuildZoneCheckpoint.read(saved);
+        rescan();
+        if(saved==null)return;
+        String projection=dev.cloudflight.HubCloudApi.text(saved,"projection","");
+        if(savedZoning!=null && !plan.fingerprint().equals(projection))throw BuildZoneCheckpoint.invalid("投影来源、位置或变换已改变");
+        explicitRepair=repair||dev.cloudflight.HubCloudApi.flag(saved,"repairMode");
+        boolean atWork=saved.has("layer")&&!Set.of("scan","preflight").contains(dev.cloudflight.HubCloudApi.text(saved,"phase",""));
+        if(!plan.zoned() && (!repair || pending)){
+            if(saved.has("mainLayer"))resumeLayer=saved.get("mainLayer").getAsInt();else if(atWork)resumeLayer=saved.get("layer").getAsInt();
+            if(saved.has("workingHeight")){resumeHeight=saved.get("workingHeight").getAsDouble();if(!Double.isFinite(resumeHeight))throw new IllegalStateException("施工高度记录无效");}
+            if(!saved.has("deferredWork") && atWork)cells.deferred.completed(saved.get("layer").getAsInt()-1);
+        }
+        if((!plan.zoned() && (!repair || pending) || savedZoning!=null) && saved.has("deferredWork"))
+            cells.deferred=inline!=null?inline:GhastBuildJournal.readLedger(directory,saved.getAsJsonObject("deferredWork"));
+        if(saved.has("replacementCells"))for(var value:saved.getAsJsonArray("replacementCells"))cells.replacements.add(BlockPos.of(value.getAsLong()));
+        if(saved.has("materialShortages"))for(var value:saved.getAsJsonArray("materialShortages"))cells.materialShortages.add(BlockPos.of(value.getAsLong()));
+        if(savedZoning!=null){layer=savedZoning.layer();confirmed=verifiedBlocks=savedZoning.verified();}
+        if(!pending)return;
+        if(!plan.fingerprint().equals(projection)||!mountId.toString().equals(dev.cloudflight.HubCloudApi.text(saved,"mount","")))
+            throw new IllegalStateException("上一工程有未决订单，需要先回原投影和乐魂核对");
+        stock.supply=GhastSupply.recover(saved.getAsJsonObject("supply"));reconciling=true;
+        if(saved.has("supplyAnchor")){
+            var anchor=saved.getAsJsonObject("supplyAnchor");var pos=anchor.getAsJsonArray("position");
+            double x=pos.get(0).getAsDouble(),y=pos.get(1).getAsDouble(),z=pos.get(2).getAsDouble();
+            if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z))throw new IllegalStateException("补货工位记录无效");
+            stock.supplyPosition=new Vec3(x,y,z);stock.supplyLayer=anchor.get("layer").getAsInt();
+        }
+    }
+    void beginCheckpointWork(){
+        if(reconciling){
+            layer=stock.supplyPosition!=null?stock.supplyLayer:resumeLayer==Integer.MIN_VALUE?layer:resumeLayer;
+            resumeOriginalSupply();
+        }else transition("scan","核算投影与现场");
     }
     private void resume() throws Exception {
         if(MC.player==null || MC.getConnection()!=connection || !plan.current())throw new IllegalStateException("世界或投影变化，需结束旧任务后重新核算");
@@ -480,7 +524,13 @@ public final class GhastBuilder {
         result.addProperty("projectId",project.id());result.addProperty("phase",run.phase());result.addProperty("active",running||recovering);
         result.addProperty("status",recovering?BuildAutoResume.status():run.status);result.addProperty("runId",run.journal.directory().getFileName().toString());
         result.addProperty("total",total);result.addProperty("remaining",Math.min(total,Math.max(remaining,retained)));result.addProperty("retained",retained);
-        result.addProperty("layer",run.layer);
+        var zoning=run.zoning();
+        result.addProperty("layer",zoning==null?run.layer:zoning.layer());
+        if(zoning!=null){
+            result.addProperty("activeZone",zoning.active()==null?"":zoning.active().key());
+            result.addProperty("zoneIndex",zoneIndex(zoning));result.addProperty("zoneTotal",zoning.order().size());
+            result.addProperty("unverifiedZones",zoning.unverified());result.addProperty("zonePass",zoning.pass().name());
+        }
         String activity="build",work="";
         if(recovering)activity="recover";
         else if(run.stock.supply!=null&&(run.phase().equals("supply")||run.phase().equals("preflight"))){activity=run.stock.supply.activity();work=run.stock.supply.activityProgress();}
@@ -498,7 +548,7 @@ public final class GhastBuilder {
         var stop=BuildProjects.data().interruption(project.id());
         boolean failure=!running&&!recovering&&!BuildAutoResume.noticeSuppressed(project.id())&&run.phase().equals("paused")&&stop!=null&&!stop.advice().manual();
         result.addProperty("majorFailure",failure);
-        if(failure)stop.addFailureDetails(result);
+        if(failure)stop.addFailureDetails(result,zoning==null?"":zoneLocation(zoning));
         return result;
     }
     public static boolean stripActive(){return running&&instance!=null&&instance.mapArt();}
@@ -719,11 +769,17 @@ public final class GhastBuilder {
             :place+(retryingLayer?" · 补放剩 ":" · 本层剩 ")+(cells.current.size()+cells.nextBatch.size())
                 +(cells.nextBatch.isEmpty()?"":" · 本批剩 "+cells.current.size())+" · 总剩 "+remaining+" 格";
         var map=mapSession.progress();if(map!=null){remaining=map.remaining();counts=map.location()+" · 全图剩 "+remaining+" 格 · 遗留 "+map.retained()+" 格";}
+        else if(zoning()!=null){
+            var zoning=zoning();long far=zoning.unverified()-(zoning.active()!=null&&zoning.pass()!=GhastProjectionPlan.ZonePass.RETRY?1:0);
+            long counted=savedZoning!=null?savedZoning.verified():confirmed;
+            counts=zoneLocation(zoning)+" · 已确认 "+counted+" 格 · "+(zoneScanned?"本区待施工 "+(cells.current.size()+cells.nextBatch.size())+" 格":"本区待施工：待到场核对")
+                +" · 远区待核对 "+far+" 层区"+(zoning.startLayer()==null?"":" · 范围 Y"+zoning.startLayer()+" 及以上");
+        }
         else if(phase().equals("complete"))remaining=Math.max(remaining,cells.deferred.failures());
-        else if(plan.zoned()&&plan.done())counts+=(activeZone==null?"":" · 区 "+activeZone.zx()+", "+activeZone.zz())+" · 待核对 "+plan.unverifiedZones()+" 层区";
         else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
         var lines=new ArrayList<>(List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
             BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts));
+        if(map==null && (plan.zoned()||cells.deferred.failures()>0||retainedEntities>0))lines.add(retainedText());
         if(!mapArt()&&motion.workRoute!=null&&!cells.current.isEmpty()&&!phase().equals("complete")&&!phase().equals("verify")){
             if(ticks-etaTick>=20){
                 etaTick=ticks;etaSeconds=motion.remainingSeconds();
@@ -754,7 +810,7 @@ public final class GhastBuilder {
         if(!running || instance==null)return;
         var run=instance;
         if(run.mapSession.echo(p,state))return;
-        if(run.plan.zoned() && !run.plan.zoneObserved(p))return;
+        if(run.plan.zoned() && (!run.zoneScanned || !run.plan.zoneObserved(p)))return;
         if(!run.plan.done()){
             if(run.plan.contains(p))run.cells.echoed.put(p.immutable(),state);
             return;
@@ -780,7 +836,7 @@ public final class GhastBuilder {
             }
             if(matches && receipt.timed() && run.phase().equals("cruise"))run.motion.observePlacement(expected.getBlock().asItem());
             if(matches && !run.cells.current.containsKey(p) && run.cells.confirmCell(p))run.confirmProgress(1);
-            if(!matches && run.layerStarted && p.getY()==run.layer && !run.cells.current.containsKey(p)){
+            if(!matches && run.layerStarted && (p.getY()==run.layer || run.plan.zoned()&&run.retryingLayer) && !run.cells.current.containsKey(p)){
                 run.reopenCell(p,expected);
             }
         }
@@ -795,11 +851,12 @@ public final class GhastBuilder {
             var wanted=layer.get(p);
             if(!matches && GhastProjectionPlan.requiresRepair(wanted,state))run.cells.replacements.add(p.immutable());
             if(!matches && run.cells.restoreMissing(p,wanted)){
-                if(run.layerStarted && p.getY()==run.layer && !run.cells.deferred.excluded(p))run.reopenCell(p,wanted);
+                if(run.layerStarted && (p.getY()==run.layer || run.plan.zoned()&&run.retryingLayer&&run.cells.deferred.retryScheduled(p))
+                        && (!run.cells.deferred.excluded(p) || run.plan.zoned()&&run.cells.deferred.retryScheduled(p)))run.reopenCell(p,wanted);
                 if(run.plan.done() && (run.layerStarted || matchedAtScan || run.totalTargets>=0 && !run.phase().equals("scan") && !run.phase().equals("projection"))){
                     run.cells.markReplacement(p);
                 }
-                run.confirmed=Math.max(0,run.confirmed-1);
+                run.confirmed=Math.max(run.verifiedBlocks,run.confirmed-1);
                 int count=run.cells.reversal(p,state,run.ticks);
                 if(count>=3){
                     String reason="同一位置反复从已确认状态变回 "+state+"，等待现场条件改变";
@@ -834,9 +891,16 @@ public final class GhastBuilder {
         if(run.explicitRepair)state.put("repairMode",true);
         if(!run.cells.replacements.isEmpty())state.put("replacementCells",run.cells.replacements.stream().map(BlockPos::asLong).toList());
         if(!run.cells.materialShortages.isEmpty())state.put("materialShortages",run.cells.materialShortages.stream().map(BlockPos::asLong).toList());
-        state.put("layer",run.layer);state.put("position",position());
+        var zoning=run.plan.zoned()?run.zoning():null;
+        if(zoning==null && run.plan.zoned())zoning=new BuildZoneCheckpoint(run.startLayer==null?run.plan.minY():run.startLayer,
+            GhastProjectionPlan.ZonePass.WORK,null,Set.of(),Set.of(),List.of(),Set.of(),0,0,run.startLayer,true);
+        if(zoning!=null)state.put("zoning",zoning.fields());
+        state.put("layer",zoning==null?run.layer:zoning.layer());state.put("position",position());
         state.put("activeMillis",run.usageClock.activeMillis());
         state.put("deferredWork",run.journal.ledger(run.cells.deferred));
+        if(!run.mapArt()){
+            state.put("retainedSummary",run.cells.deferred.retainedSummary());state.put("retainedEntities",run.retainedEntities);
+        }
         int main=run.layerStarted||run.retryingLayer||run.plan.done()?run.layer:run.resumeLayer;
         if(main!=Integer.MIN_VALUE)state.put("mainLayer",main);
         if(run.workHeightKnown)state.put("workingHeight",run.motion.workY);
@@ -1036,7 +1100,10 @@ public final class GhastBuilder {
         mapSession.flush(journal);
         recordUsage(phase(),false);
         var map=mapSession.progress();long failures=map==null?cells.deferred.failures():map.retained();
-        flight.release();closePrinter();running=false;moveState("complete",failures==0?"整座投影核对完成":"施工结束并保留遗留清单");status=failures==0?"整座投影核对完成":"施工流程结束 · 遗留 "+failures+" 格，可在工程日志查看";
+        boolean clean=failures==0&&retainedEntities==0;
+        String completed=startLayer==null?"整座投影核对完成":"Y"+startLayer+" 及以上范围核对完成";
+        flight.release();closePrinter();running=false;moveState("complete",clean?completed:"施工结束并保留遗留清单");
+        status=clean?completed:map==null?"施工流程结束 · "+retainedText():"施工流程结束 · 遗留 "+failures+" 格，可在工程日志查看";
         try{BuildAutoResume.finished();}catch(Exception error){recordLocal("auto_resume_save_failed",Map.of("reason",FlightClient.message(error)));report("自动续建停止状态保存失败 · "+FlightClient.message(error));}
         publishProgress();
         FlightClient.instance().warehouse().buildingStopped();

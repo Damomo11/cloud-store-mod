@@ -1,6 +1,7 @@
 package dev.cloudflight.building;
 import java.util.*;import com.google.gson.*;import java.nio.file.*;
 public final class BuildProjects {
+ public static void setStartLayer(String id,Integer value)throws Exception{store.startLayer(id,value);}
  public static boolean cancelStarting(){return false;}
  public static BuildProjectData store;public static String selected="";public static BuildStartCheck job;public static int starts,checks,refreshes,deletes,partialConfirmations;public static boolean current,checkFails,loaded,reusable;public static List<String> blocked=List.of();public static List<BuildMaterialPlan.Material> materials=List.of();public static JsonObject pending;
  public static String scope(){return store.get(selected).scope();}

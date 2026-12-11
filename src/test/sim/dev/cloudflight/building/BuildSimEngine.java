@@ -20,7 +20,7 @@ import static dev.cloudflight.building.SimClient.*;
 
 public final class BuildSimEngine {
     public static BuildSimEngine active;
-    final GhastBuilder run=new GhastBuilder();
+    GhastBuilder run;
     final GhastBuildJournal journal=new GhastBuildJournal();
     final String scenario;
     final Random random;
@@ -43,7 +43,7 @@ public final class BuildSimEngine {
     int withdrawPosts,debited;
     final NavigableMap<Long,List<Runnable>> events=new TreeMap<>();
     private long lastPacketAt;
-    final GhastBuildMachine machine;
+    GhastBuildMachine machine;
     int minDelay,maxDelay,delivered,attempts,drops,lostEchoes,rollbacks,nativeClicks,toggles,chunkReloads,obstacles,postsBeforeFault=-1;
     double loss;
     boolean drifted,stockLost,dismounted;
@@ -60,9 +60,12 @@ public final class BuildSimEngine {
 
     BuildSimEngine(String scenario,int seed,int limit)throws Exception{
         active=this;this.scenario=scenario;this.limit=limit;this.seed=seed;random=new Random(seed);
-        machine=(GhastBuildMachine)field(GhastBuilder.class,"machine").get(run);
         reset(new Vec3(-2,65.8,0));
         inventory=new SimInventory(this);
+        newSession();
+    }
+    void newSession()throws Exception {
+        run=new GhastBuilder();machine=run.machine;
         set(run,"journal",journal);run.printer=new GhastPrinter();run.mountId=ghast.getUUID();run.configureDriving();
         set(run,"observedMount",ghast);set(run,"mountHealth",ghast.getHealth());set(run,"connection",mc.getConnection());
         field(GhastBuilder.class,"instance").set(null,run);
@@ -471,6 +474,7 @@ public final class BuildSimEngine {
     public static void main(String[] args)throws Throwable{
         boot();checkCollision();int limit=Integer.parseInt(args[2]);
         if(args[0].equals("zone_window")){SimZoneLayerTest.checkTransforms(true);return;}
+        if(args[0].equals("trier_stress")){SimTrierPalaceStressTest.run(Path.of(args[3]));return;}
         if(args.length==4){replay(Path.of(args[3]),limit);return;}
         if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
         if(args[0].equals("environment"))return;
@@ -488,6 +492,8 @@ public final class BuildSimEngine {
         if(args[0].equals("zone_layer"))return;
         if(args[0].equals("all") || args[0].equals("zone_transit_supply"))SimZoneTransitSupplyTest.run(limit);
         if(args[0].equals("zone_transit_supply"))return;
+        if(args[0].equals("all") || args[0].equals("zone_resume"))SimZoneResumeTest.run(limit);
+        if(args[0].equals("zone_resume"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}

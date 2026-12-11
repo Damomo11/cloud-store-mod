@@ -533,6 +533,10 @@ public final class BuildView implements HubView {
                 String reason=BuildProjects.deleteBlocker(project.id());
                 del.active=reason.isEmpty();
                 del.tooltip(reason.isEmpty()?"仅从列表移除，保留现场建筑、投影文件与历史日志":reason);
+                if(project.type()==BuildProjectData.Type.BUILDING && project.journals().isEmpty() && !project.unresolvedOrder()){
+                    var start=BuildProjects.data().startLayer(project.id());
+                    host.button(start==null?"设置起始层":"起始层：Y"+start,x+12,y+170,bw,22,HubButton.Variant.SECONDARY,()->openStartLayer(project,start));
+                }
                 host.button("关闭",x+mw-76,y+mh-28,64,20,HubButton.Variant.GHOST,host::closeModal);
             }
             @Override public void render(GuiGraphicsExtractor g,int mx,int my,float tick,int x,int y,int mw,int mh){
@@ -541,6 +545,28 @@ public final class BuildView implements HubView {
                 String reason=BuildProjects.deleteBlocker(project.id());
                 if(!reason.isEmpty())HubTheme.text(g,font,"暂不可删除："+reason,x+12,y+146,mw-24,HubTheme.WARN);
                 else HubTheme.text(g,font,"删除仅移出列表，不会破坏已建成的方块。",x+12,y+146,mw-24,HubTheme.MUTED);
+            }
+        });
+    }
+
+    private void openStartLayer(BuildProjectData.Project project,Integer current){
+        shell.openModal(new ModalDialog(){
+            private String value=current==null?"":current.toString(),error="";
+            @Override public String title(){return "首次施工起始层";}
+            @Override public int preferredWidth(){return 320;}
+            @Override public int preferredHeight(){return 124;}
+            @Override public void init(HubShellScreen host,int x,int y,int width,int height){
+                host.editBox("起始层 Y","世界坐标 Y，留空恢复自动",value,x+12,y+18,width-24,20,11,text->value=text);
+                host.button("取消",x+12,y+height-30,70,20,HubButton.Variant.GHOST,()->openProjectMenu(project));
+                host.button("保存",x+width-82,y+height-30,70,20,HubButton.Variant.PRIMARY,()->{
+                    try{BuildProjects.setStartLayer(project.id(),value.isBlank()?null:Integer.valueOf(value.strip()));openProjectMenu(project);}
+                    catch(NumberFormatException invalid){error="请输入整数 Y，或留空清除。";}
+                    catch(Exception failure){error=FlightClient.message(failure);}
+                });
+            }
+            @Override public void render(GuiGraphicsExtractor graphics,int mx,int my,float tick,int x,int y,int width,int height){
+                HubTheme.text(graphics,Minecraft.getInstance().font,error.isEmpty()?"指定后只核对该层及以上，低层不计入总量。":error,
+                    x+12,y+48,width-24,error.isEmpty()?HubTheme.MUTED:HubTheme.WARN);
             }
         });
     }

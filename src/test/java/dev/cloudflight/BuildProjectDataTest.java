@@ -15,7 +15,12 @@ public final class BuildProjectDataTest {
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("build-projects-test");Path file=root.resolve("projects.json");var data=new BuildProjectData(file);
         var a=create(data,"宝塔",SCOPE);var b=create(data,"城堡",SCOPE);var other=create(data,"另一服务器",OTHER);
+        data.startLayer(a.id(),-12);
+        check(new BuildProjectData(file).startLayer(a.id())==-12 && new BuildProjectData(file).startLayer(b.id())==null,"start layer did not persist per project");
+        data.startLayer(a.id(),null);
+        check(new BuildProjectData(file).startLayer(a.id())==null,"start layer could not be cleared");
         data.update(a.id(),"paused","未结清订单",123,456,72,true,"",root.resolve("run-a").toString());data.save();
+        try{data.startLayer(a.id(),80);throw new AssertionError("edited start layer of a resumed project");}catch(IllegalStateException expected){}
         var stopped=dev.cloudflight.building.BuildFeedback.stopped("supply","等待机器人交货","原单尚未确认",72,true);
         data.interrupted(a.id(),stopped);data.save();
         var loaded=new BuildProjectData(file);

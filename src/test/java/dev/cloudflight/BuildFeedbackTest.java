@@ -20,6 +20,10 @@ public final class BuildFeedbackTest {
         check(cloud.title().contains("云仓") && !cloud.next().contains("关闭容器"),"bot window error instructed player to alter their inventory");
         var route=BuildFeedback.describe("cruise","乐魂前方通道被方块遮挡",false);
         check(route.next().contains("通道") && !route.next().contains("挽具"),"path obstruction was mistaken for missing equipment");
+        var blockedZone=BuildFeedback.describe("zone_transit","区间通道在 (34, 64, 29) 被已建方块阻挡",false);
+        var unloadedZone=BuildFeedback.describe("zone_transit","等待分区 1,0 区块加载超时",true);
+        check(BuildFeedback.phaseName("zone_transit").equals("分区转场") && blockedZone.title().equals("分区转场通道受阻")
+            && blockedZone.next().contains("坐标") && unloadedZone.title().contains("等待区块超时") && unloadedZone.next().contains("勿重复下单"),"lost zone failure cause or next step");
         check(BuildFeedback.describe("scan","施工记录写入失败 disk full",false).next().contains("磁盘空间"),"disk failure has no actionable advice");
         var raw="操作失败：withdrawing minecraft:spruce_planks";
         var failed=BuildFeedback.stopped("supply","等待送货",raw,85,true);

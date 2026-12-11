@@ -103,6 +103,8 @@ public final class SimClient {
         writer.visitEnd();return type.cast(allocate(MethodHandles.lookup().defineClass(writer.toByteArray())));
     }
     public static final class World {
+        private static final net.minecraft.world.scores.Scoreboard scoreboard=new net.minecraft.world.scores.Scoreboard();
+        public static net.minecraft.world.scores.Scoreboard getScoreboard(){return scoreboard;}
         public static net.minecraft.world.flag.FeatureFlagSet enabledFeatures(){return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;}
         static final net.minecraft.world.attribute.EnvironmentAttributeSystem environment=net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
         public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}

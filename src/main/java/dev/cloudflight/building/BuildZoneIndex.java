@@ -12,7 +12,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 final class BuildZoneIndex {
-    interface Cell { void accept(int height,BuildZoneGrid.ZoneId zone,BlockState state); }
+    interface Cell { void accept(BlockPos position,BuildZoneGrid.ZoneId zone,BlockState state); }
 
     private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets) {
         BlockState state(BlockPos pos){
@@ -75,7 +75,7 @@ final class BuildZoneIndex {
                 }
                 var pos=cells.next();visited++;
                 var state=chunkRegions.get(regionIndex-1).state(pos);
-                if(target(state) && !overwritten(chunkRegions,regionIndex,pos))accept.accept(pos.getY(),zone,state);
+                if(target(state) && !overwritten(chunkRegions,regionIndex,pos))accept.accept(pos,zone,state);
             }
         }while(System.nanoTime()<until);
         return false;

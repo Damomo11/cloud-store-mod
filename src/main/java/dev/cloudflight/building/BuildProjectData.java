@@ -62,6 +62,7 @@ public final class BuildProjectData {
         Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
         Map<String,JsonObject> shared=new LinkedHashMap<>();
         Map<String,List<String>> materials=new LinkedHashMap<>();
+        Map<String,Integer> startLayers=new LinkedHashMap<>();
         Map<String,JsonObject> continuations=new LinkedHashMap<>();
         Set<String> unstarted=new LinkedHashSet<>();
     }
@@ -91,9 +92,10 @@ public final class BuildProjectData {
             if(loaded.actions==null)loaded.actions=new LinkedHashMap<>();
             if(loaded.shared==null)loaded.shared=new LinkedHashMap<>();
             if(loaded.materials==null)loaded.materials=new LinkedHashMap<>();if(loaded.unstarted==null)loaded.unstarted=new LinkedHashSet<>();
+            if(loaded.startLayers==null)loaded.startLayers=new LinkedHashMap<>();
             if(loaded.continuations==null)loaded.continuations=new LinkedHashMap<>();
             if(loaded.continuations.size()>256 || !loaded.projects.keySet().containsAll(loaded.continuations.keySet()) || loaded.continuations.values().stream().anyMatch(Objects::isNull))throw new IOException("自动续建配置无效");
-            for(var map:List.of(loaded.metrics,loaded.checks,loaded.actions,loaded.materials,loaded.shared))if(map.size()>256 || !loaded.projects.keySet().containsAll(map.keySet()) || map.values().stream().anyMatch(Objects::isNull))throw new IOException("建筑附加记录无效");
+            for(var map:List.of(loaded.metrics,loaded.checks,loaded.actions,loaded.materials,loaded.shared,loaded.startLayers))if(map.size()>256 || !loaded.projects.keySet().containsAll(map.keySet()) || map.values().stream().anyMatch(Objects::isNull))throw new IOException("建筑附加记录无效");
             if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
             if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
@@ -184,6 +186,14 @@ public final class BuildProjectData {
     public List<String> materials(String id){return state.materials.getOrDefault(id,List.of());}
     public void materials(String id,Collection<String> items){Objects.requireNonNull(get(id));state.materials.put(id,List.copyOf(items));}
     public boolean firstStart(String id){return state.unstarted.contains(id);}
+    public Integer startLayer(String id){return state.startLayers.get(id);}
+    public void startLayer(String id,Integer value)throws IOException {
+        var project=Objects.requireNonNull(get(id),"建筑工程不存在");
+        if(project.type()!=Type.BUILDING || !project.journals().isEmpty() || project.unresolvedOrder())
+            throw new IllegalStateException("只能在普通建筑首次开工前设置起始层");
+        var old=value==null?state.startLayers.remove(id):state.startLayers.put(id,value);
+        try{save();}catch(IOException error){if(old==null)state.startLayers.remove(id);else state.startLayers.put(id,old);throw error;}
+    }
     public JsonObject continuation(String id){var value=state.continuations.get(id);return value==null?new JsonObject():value.deepCopy();}
     public void continuation(String id,JsonObject value)throws IOException {
         Objects.requireNonNull(get(id));var old=state.continuations.put(id,value.deepCopy());
@@ -251,9 +261,9 @@ public final class BuildProjectData {
         var archive=new LinkedHashMap<String,Object>();archive.put("deletedAt",Instant.now().toString());archive.put("project",p);archive.put("lastInterruption",state.interruptions.get(id));archive.put("metrics",metrics(id));archive.put("lastCheck",check(id));archive.put("materials",materials(id));archive.put("lastMaterialAction",action(id));archive.put("shared",shared(id));
         Path directory=file.getParent().resolve("deleted-buildings");Files.createDirectories(directory);
         Files.writeString(directory.resolve(id+"-"+UUID.randomUUID()+".json"),GSON.toJson(archive),StandardOpenOption.CREATE_NEW);
-        var selected=state.selected.get(p.scope());var stop=state.interruptions.remove(id);var stats=state.metrics.remove(id);var check=state.checks.remove(id);var action=state.actions.remove(id);var shared=state.shared.remove(id);var items=state.materials.remove(id);boolean first=state.unstarted.remove(id);var continuation=state.continuations.remove(id);state.projects.remove(id);
+        var selected=state.selected.get(p.scope());var stop=state.interruptions.remove(id);var stats=state.metrics.remove(id);var check=state.checks.remove(id);var action=state.actions.remove(id);var shared=state.shared.remove(id);var items=state.materials.remove(id);boolean first=state.unstarted.remove(id);var continuation=state.continuations.remove(id);var startLayer=state.startLayers.remove(id);state.projects.remove(id);
         if(id.equals(selected)){var next=list(p.scope());if(next.isEmpty())state.selected.remove(p.scope());else state.selected.put(p.scope(),next.getFirst().id());}
-        try{save();}catch(IOException e){state.projects.put(id,p);if(selected!=null)state.selected.put(p.scope(),selected);if(stop!=null)state.interruptions.put(id,stop);if(stats!=null)state.metrics.put(id,stats);if(check!=null)state.checks.put(id,check);if(action!=null)state.actions.put(id,action);if(shared!=null)state.shared.put(id,shared);if(items!=null)state.materials.put(id,items);if(first)state.unstarted.add(id);if(continuation!=null)state.continuations.put(id,continuation);throw e;}
+        try{save();}catch(IOException e){state.projects.put(id,p);if(selected!=null)state.selected.put(p.scope(),selected);if(stop!=null)state.interruptions.put(id,stop);if(stats!=null)state.metrics.put(id,stats);if(check!=null)state.checks.put(id,check);if(action!=null)state.actions.put(id,action);if(shared!=null)state.shared.put(id,shared);if(items!=null)state.materials.put(id,items);if(first)state.unstarted.add(id);if(continuation!=null)state.continuations.put(id,continuation);if(startLayer!=null)state.startLayers.put(id,startLayer);throw e;}
     }
     public void save()throws IOException {
         if(!warning.isEmpty())throw new IOException(warning);

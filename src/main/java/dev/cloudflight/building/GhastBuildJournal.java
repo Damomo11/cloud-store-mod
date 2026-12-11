@@ -97,6 +97,7 @@ public final class GhastBuildJournal {
         try(var reader=new com.google.gson.stream.JsonReader(Files.newBufferedReader(file))){
             reader.beginObject();while(reader.hasNext()){
                 String name=reader.nextName();
+                if(result.has(name))throw new java.io.IOException("施工检查点字段重复："+name);
                 if(!name.equals("deferredWork")){result.add(name,gson.fromJson(reader,JsonElement.class));continue;}
                 var header=new JsonObject();var work=new GhastDeferredWork();boolean inline=false;
                 reader.beginObject();while(reader.hasNext()){
@@ -109,6 +110,8 @@ public final class GhastBuildJournal {
                 result.add(name,header);
             }reader.endObject();
             if(reader.peek()!=com.google.gson.stream.JsonToken.END_DOCUMENT)throw new java.io.IOException("施工检查点尾部数据异常");
+        }catch(JsonParseException | IllegalStateException malformed){
+            throw new java.io.IOException("施工检查点格式无效，请保留原施工记录",malformed);
         }
         return result;
     }

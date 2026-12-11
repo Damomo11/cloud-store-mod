@@ -25,6 +25,7 @@ import net.minecraft.world.phys.AABB;
 
 /** A client-thread snapshot. Projected and real block states are only read, in bounded tick slices. */
 public final class GhastProjectionPlan {
+    static final String NO_PLACEMENT_ITEM="无可直接放置此方块的施工物品，需转换、组合或人工放置";
     public enum ZoneScan { READY, WAITING_CHUNKS }
     enum ZonePass { ALL, WORK, SEAM, RETRY }
     private final Minecraft mc = Minecraft.getInstance();
@@ -74,12 +75,13 @@ public final class GhastProjectionPlan {
     private final List<AABB> boxes;
     private List<BuildZoneGrid.NamedBounds> others;
     private final BuildZoneGrid grid;
+    private final int firstWorkY;
     private BuildZoneIndex zoneIndex;
-    private NavigableMap<Integer,Set<ZoneId>> zonesByLayer;
+    private NavigableMap<Integer,Map<ZoneId,Integer>> zonesByLayer;
     private Map<Item,Long> offlineDemand;
     private Map<BlockState,long[]> offlineStates;
     private ZoneId focusedZone;
-    private int zoneMatched,preflightMatched;
+    private int zoneSelected,preflightMatched;
     private long unverifiedZones;
     private boolean zoneSeam,firstZoneReady;
     private final String transform;
@@ -103,6 +105,10 @@ public final class GhastProjectionPlan {
     public GhastProjectionPlan(){this(null);}
     public GhastProjectionPlan(BuildProjectData.Project project){this(project,null);}
     GhastProjectionPlan(BuildProjectData.Project project,MapArtWork previous) {
+        this(project,previous,false,null);
+    }
+    GhastProjectionPlan(BuildProjectData.Project project,MapArtWork previous,boolean forceZoning,Integer startLayer) {
+        firstWorkY=startLayer==null?Integer.MIN_VALUE:startLayer;
         mapProject=project!=null&&project.type()==BuildProjectData.Type.MAP_ART?project:null;
         map=mapProject==null?null:previous!=null?previous:new MapArtWork(mapProject);
         if(map!=null){
@@ -116,7 +122,7 @@ public final class GhastProjectionPlan {
         if (boxes.isEmpty()) throw new IllegalStateException("所选投影没有已启用的子区域");
         others = otherBounds();
         BuildZoneGrid.requireDisjoint(boxes,others);
-        grid=new BuildZoneGrid(boxes,chunk->world.hasChunkAt(new BlockPos(chunk.x()<<4,0,chunk.z()<<4)));
+        grid=new BuildZoneGrid(boxes,chunk->world.hasChunkAt(new BlockPos(chunk.x()<<4,0,chunk.z()<<4)),forceZoning||startLayer!=null);
         targetWorld=new GhastTargetWorld(mc,placement);projected=targetWorld.world();
         if(zoned()){
             zonesByLayer=new TreeMap<>();offlineStates=new IdentityHashMap<>();
@@ -125,7 +131,7 @@ public final class GhastProjectionPlan {
         transform = signature();
     }
 
-    private static Map<String,AABB> bounds(SchematicPlacement placement){
+    static Map<String,AABB> bounds(SchematicPlacement placement){
         var result=new TreeMap<String,AABB>();
         placement.getSubRegionBoxes(RequiredEnabled.PLACEMENT_ENABLED).forEach((name,box)->result.put(name,BuildZoneGrid.box(box.getPos1(),box.getPos2())));
         return result;
@@ -235,19 +241,26 @@ public final class GhastProjectionPlan {
     public boolean zoned(){return grid!=null && grid.zoned();}
     int minY(){return (int)grid.bounds().minY;}
     int maxY(){return (int)grid.bounds().maxY-1;}
-    Set<ZoneId> zonesAt(int height){return zonesByLayer.getOrDefault(height,Set.of());}
+    Set<ZoneId> zonesAt(int height){return zonesByLayer.getOrDefault(height,Map.of()).keySet();}
+    int zoneTargets(int height,ZoneId zone){return zonesByLayer.getOrDefault(height,Map.of()).getOrDefault(zone,0);}
+    long targetsFrom(int start){return zonesByLayer.tailMap(start,true).values().stream().flatMap(row->row.values().stream()).mapToLong(Integer::longValue).sum();}
+    long unverifiedFrom(int height,Set<ZoneId> completed){
+        return zonesByLayer.tailMap(height,true).values().stream().mapToLong(Map::size).sum()-completed.size();
+    }
+    void restoreUnverified(long remaining){unverifiedZones=remaining;}
     public long unverifiedZones(){return unverifiedZones;}
     long preflightUnverifiedZones(){return unverifiedZones-(firstZoneReady?1:0);}
-    int zoneMatched(){return zoneMatched;}
+    int zoneMatched(int height){return zoneSelected-targets.getOrDefault(height,Map.of()).size();}
     boolean zoneObserved(BlockPos pos){return observedStates!=null && observedStates.containsKey(pos);}
     boolean zoneSeam(){return zoneSeam;}
     void zoneVerified(){unverifiedZones--;}
     long preflightRemaining(){return targetCells-preflightMatched;}
 
     private void indexZones(){
-        boolean indexed=zoneIndex.tick((height,zone,state)->{
-            if(zonesByLayer.computeIfAbsent(height,key->new LinkedHashSet<>()).add(zone))unverifiedZones++;
-            offlineStates.computeIfAbsent(state,key->new long[1])[0]++;targetCells++;
+        boolean indexed=zoneIndex.tick((position,zone,state)->{
+            if(zonesByLayer.computeIfAbsent(position.getY(),key->new LinkedHashMap<>()).merge(zone,1,Integer::sum)==1)unverifiedZones++;
+            if(position.getY()>=firstWorkY)offlineStates.computeIfAbsent(state,key->new long[1])[0]++;
+            targetCells++;
         });
         visited=zoneIndex.visited;
         if(!indexed)return;
@@ -255,11 +268,11 @@ public final class GhastProjectionPlan {
         offlineDemand=new LinkedHashMap<>();
         offlineStates.forEach((state,count)->addOfflineDemand(offlineDemand,state,count[0]));
         offlineStates=null;
-        if(!zonesByLayer.isEmpty()){
-            int first=zonesByLayer.firstKey();
+        var first=zonesByLayer.ceilingKey(firstWorkY);
+        if(first!=null){
             for(var zone:BuildZoneGrid.orderForLayer(ZoneId.of(mc.player.blockPosition()),zonesAt(first))){
                 if(scanZone(first,zone)==ZoneScan.WAITING_CHUNKS)continue;
-                firstZoneReady=true;preflightMatched=zoneMatched;break;
+                firstZoneReady=true;preflightMatched=zoneMatched(first);break;
             }
             clearZone();
         }
@@ -290,13 +303,13 @@ public final class GhastProjectionPlan {
     }
     void clearZone(){
         focusedZone=null;targets.clear();sourceChunks.clear();tallByLayer.clear();manualTargets.clear();obstructed.clear();buildItems.clear();layers.clear();deferredCosts.clear();
-        observedStates=null;cachedCosts=null;zoneMatched=0;zoneSeam=false;missing=wrongState=unknownCost=0;
+        observedStates=null;cachedCosts=null;zoneSelected=0;zoneSeam=false;missing=wrongState=unknownCost=0;
     }
+    void focusZone(ZoneId zone){targetWorld.focusZone(zone);}
     public ZoneScan scanZone(int layerY,ZoneId zone){return scanZone(layerY,zone,ZonePass.ALL,pos->true);}
     ZoneScan scanZone(int layerY,ZoneId zone,ZonePass pass,java.util.function.Predicate<BlockPos> retry){
         if(!chunksReady(zone))return ZoneScan.WAITING_CHUNKS;
-        clearZone();targetWorld.focusZone(zone);focusedZone=zone;
-        int selected=0;
+        clearZone();focusZone(zone);focusedZone=zone;
         var pos=new BlockPos.MutableBlockPos();
         for(int blockZ=zone.minZ();blockZ<=zone.maxZ();blockZ++)for(int blockX=zone.minX();blockX<=zone.maxX();blockX++){
             pos.set(blockX,layerY,blockZ);
@@ -308,11 +321,10 @@ public final class GhastProjectionPlan {
                 if(pass==ZonePass.WORK && seam){zoneSeam=true;continue;}
                 if(pass==ZonePass.SEAM && !seam)continue;
             }
-            selected++;
+            zoneSelected++;
             var cell=pos.immutable();sourceChunks.computeIfAbsent(chunkKey(blockX>>4,blockZ>>4),key->new ArrayList<>()).add(cell);
             inspectLoaded(cell,wanted);
         }
-        zoneMatched=selected-targets.getOrDefault(layerY,Map.of()).size();
         return ZoneScan.READY;
     }
     private boolean seamDependency(ZoneId zone,BlockPos pos,BlockState wanted){
@@ -526,7 +538,18 @@ public final class GhastProjectionPlan {
     String manualPlacementReason(BlockPos pos,BlockState wanted,BlockState actual){
         var protection=repairProtection(world,pos,wanted,actual);if(protection!=null)return protection;
         return !GhastPlacement.secondary(wanted) && placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
-            ?"无可直接放置此方块的施工物品，需转换、组合或人工放置":null;
+            ?NO_PLACEMENT_ITEM:null;
+    }
+    long unsupportedEntities(int fromY){
+        if(map!=null || placement.ignoreEntities())return 0;
+        long count=0;
+        for(var entry:placement.getEnabledRelativeSubRegionPlacements().entrySet()){
+            var region=entry.getValue();var entities=placement.getSchematic().getEntityListForRegion(entry.getKey());
+            if(region.ignoreEntities() || entities==null || entities.isEmpty())continue;
+            int base=placement.getOrigin().getY()+region.getPos().getY();
+            count+=entities.stream().filter(entity->base+entity.posVec().y()>=fromY).count();
+        }
+        return count;
     }
     public long unknownCost() { return unknownCost; }
     public long unsupportedSource() { return unsupportedSource; }
