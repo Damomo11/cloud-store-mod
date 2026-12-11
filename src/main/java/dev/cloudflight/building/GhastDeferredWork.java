@@ -65,10 +65,19 @@ public final class GhastDeferredWork {
         put(new Entry(pos.immutable(),wanted,reason,retry?"failed":"waiting"));
     }
     public Set<BlockPos> beginRetry(){
+        return beginRetry(entry->true);
+    }
+    Set<BlockPos> beginRetry(int height){return beginRetry(entry->entry.pos().getY()==height);}
+    boolean retryScheduled(BlockPos pos){var entry=entries.get(pos);return entry!=null && entry.state().equals("retrying");}
+    void restartZonedFrontier(){
+        completedThrough=Integer.MIN_VALUE;retryHeight=Double.NaN;
+        for(var entry:entries())if(entry.state().equals("retrying"))put(new Entry(entry.pos(),entry.wanted(),entry.reason(),"waiting"));
+    }
+    private Set<BlockPos> beginRetry(Predicate<Entry> selected){
         var result=new LinkedHashSet<BlockPos>();
-        for(var e:List.copyOf(entries.values()))if(e.state().equals("retrying")
-                || e.state().equals("waiting") && (long)e.pos().getY()+1<=completedThrough){
-            put(new Entry(e.pos(),e.wanted(),e.reason(),"retrying"));result.add(e.pos());
+        for(var entry:List.copyOf(entries.values()))if(selected.test(entry) && (entry.state().equals("retrying")
+                || entry.state().equals("waiting") && (long)entry.pos().getY()+1<=completedThrough)){
+            put(new Entry(entry.pos(),entry.wanted(),entry.reason(),"retrying"));result.add(entry.pos());
         }
         return result;
     }

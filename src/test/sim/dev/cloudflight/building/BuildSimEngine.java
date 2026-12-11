@@ -32,6 +32,8 @@ public final class BuildSimEngine {
     record MiningUse(boolean start,int tick,int switchTick,ItemStack clientHand,ItemStack serverHand){}
     final List<MiningUse> miningToolsUsed=new ArrayList<>();
     final Map<BlockPos,BlockState> server=new HashMap<>();
+    record Placement(int tick,BlockPos pos,Item item){}
+    final List<Placement> zonePlacements=new ArrayList<>();
     final SimInventory inventory;
     int quotes;
     final Set<BlockPos> inFlight=new HashSet<>();
@@ -71,6 +73,8 @@ public final class BuildSimEngine {
         var low=new BlockPos(blueprint.keySet().stream().mapToInt(BlockPos::getX).min().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getY).min().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getZ).min().orElseThrow());
         var high=new BlockPos(blueprint.keySet().stream().mapToInt(BlockPos::getX).max().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getY).max().orElseThrow(),blueprint.keySet().stream().mapToInt(BlockPos::getZ).max().orElseThrow());
         if(bounds==null)bounds=List.of(new Box(low,high,"sim"));server.putAll(blocks);
+        if(placement==fixturePlacement && new BuildZoneGrid(bounds.stream().map(box->BuildZoneGrid.box(box.getPos1(),box.getPos2())).toList(),chunk->World.hasChunk(chunk.x(),chunk.z())).zoned())
+            placement=realPlacement(bounds,blueprint,BlockPos.ZERO);
         run.plan=new GhastProjectionPlan();run.transition("scan","offline scan");
         if(scenario.equals("zero_863")||scenario.equals("partial_629")){
             set(rider,"vehicle",null);position(ghast.position());run.transition("back","recover saved pickup");
@@ -266,6 +270,10 @@ public final class BuildSimEngine {
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
+            if(scenario.equals("zone_layer")){
+                check(run.activeZone!=null && run.activeZone.contains(pos),"placed outside the active zone: "+pos);
+                zonePlacements.add(new Placement((int)time,pos,held.getItem()));
+            }
             if(scenario.equals("persistent_wrong_type"))placed=Blocks.COBBLESTONE.defaultBlockState();
             if(serverState(pos).getBlock() instanceof CandleBlock)candles++;
             inventory.slots.getItem(heldSlot).shrink(1);held.shrink(1);echo(pos,placed);
@@ -295,7 +303,7 @@ public final class BuildSimEngine {
             if(!protocol || !serverState(pos).canBeReplaced()){nativeClicks++;return state;}
             state=fi.dy.masa.litematica.util.PlacementHandler.applyPlacementProtocolV3(state,
                 new fi.dy.masa.litematica.util.PlacementHandler.UseContext(mc.level,pos,hit.getDirection(),hit.getLocation(),rider,hand,ctx));
-            if(state!=null && !scenario.equals("litematic") && !scenario.equals("v3_golden")){
+            if(state!=null && !scenario.equals("litematic") && !scenario.equals("v3_golden") && !scenario.equals("zone_layer")){
                 if(block.getBlock() instanceof StairBlock)state=state.cycle(StairBlock.FACING);
                 if(block.getBlock() instanceof TrapDoorBlock)state=state.setValue(TrapDoorBlock.OPEN,false);
             }
@@ -462,6 +470,7 @@ public final class BuildSimEngine {
     }
     public static void main(String[] args)throws Throwable{
         boot();checkCollision();int limit=Integer.parseInt(args[2]);
+        if(args[0].equals("zone_window")){SimZoneLayerTest.checkTransforms(true);return;}
         if(args.length==4){replay(Path.of(args[3]),limit);return;}
         if(args[0].equals("all") || args[0].equals("environment"))SimEnvironmentTest.run();
         if(args[0].equals("environment"))return;
@@ -475,6 +484,8 @@ public final class BuildSimEngine {
         if(args[0].equals("route_regressions"))return;
         if(args[0].equals("all") || args[0].equals("layer_optimizations"))SimLayerOptimizationTest.run(limit);
         if(args[0].equals("layer_optimizations"))return;
+        if(args[0].equals("all") || args[0].equals("zone_layer"))SimZoneLayerTest.run(limit);
+        if(args[0].equals("zone_layer"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}

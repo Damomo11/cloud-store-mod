@@ -5,10 +5,11 @@ import subprocess
 import argparse
 import os
 import sys
+from test_targets import TARGETS, compiled_target, production_sources
 
 root = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--minecraft', choices=('26.1.2','26.3','all'), default='all')
+parser.add_argument('--minecraft', choices=(*TARGETS,'all'), default='all')
 parser.add_argument('--targets-only', action='store_true', help='run all per-version suites without the shared installer, server and loopback login suites')
 args = parser.parse_args()
 if not args.targets_only:
@@ -18,7 +19,7 @@ if not args.targets_only:
     subprocess.run(['python3','-m','unittest','discover','-s',str(root/'server'),'-p','test_*.py'],check=True)
     subprocess.run(['python3', str(root / 'test-update-installer.py')], check=True)
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
-for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
+for target in (TARGETS if args.minecraft == 'all' else (args.minecraft,)):
     print('Testing Minecraft',target,flush=True)
     subprocess.run(['python3', str(root / 'test-emt-backend.py'), '--minecraft', target], check=True)
     subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
@@ -34,24 +35,19 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     subprocess.run(['python3', str(root / 'test-build-sim.py'), '--minecraft', target, '--scenario', 'all'], check=True)
     classes = root / 'build/test-classes' / target
     classes.mkdir(parents=True, exist_ok=True)
-    compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
+    compiled = compiled_target(target)
     classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_text()
-    production = {}
-    for folder in (root / 'src/main/java', root / 'src/versions' / target / 'java'):
-        production.update((path.relative_to(folder), path) for path in folder.rglob('*.java'))
     sources = sorted((root / 'src/test/java').rglob('*.java'))
     sources.append(root / 'src/test/sim/dev/cloudflight/building/SimVanillaData.java')
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-proc:none', '-cp', classpath, '-d', str(classes),
-                    *sorted(production.values()), *sources], check=True)
+                    *production_sources(target), *sources], check=True)
     for test in (
         'FlightDataTest', 'FlightClientMessageTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',
         'TeleportRequestsTest', 'RepairControllerTest', 'AdaptiveChargeTest', 'building.BuildCellLedgerTest',
-        'building.BuildProtocolCapabilityTest', 'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest', 'GhastBuildMachineTest', 'GhastRepairRouteTest', 'BuildWorkflowTest', 'GhastEmptyBoxesTest', 'GhastPackBatchTest', 'GhastWorkBatchTest', 'GhastDeferredRecoveryTest', 'GhastConstructionFrontierTest', 'GhastHorizontalRouteTest', 'GhastFlightClearanceTest',
+        'building.BuildProtocolCapabilityTest', 'building.BuildZoneGridTest', 'FastLandingTest', 'FlightSettingsTest', 'SpeedDiagnosticsTest', 'GhastBuildMachineTest', 'GhastRepairRouteTest', 'BuildWorkflowTest', 'GhastEmptyBoxesTest', 'GhastPackBatchTest', 'GhastWorkBatchTest', 'GhastDeferredRecoveryTest', 'GhastConstructionFrontierTest', 'GhastHorizontalRouteTest', 'GhastFlightClearanceTest',
         'WarehouseQuantityTest', 'WarehouseContainerTest', 'WarehouseResponseParserTest', 'HubCloudTaskTest', 'HubCraftReplyTest', 'HubConstructionTest', 'AssistantRegistryTest', 'LayerRouteTest', 'building.LayerSweepTest', 'GhastFlightTest', 'GhastWorkStopTest', 'BuildCameraTest', 'GhastDeliveryWindowTest', 'GhastMaterialWindowTest', 'WarehouseVanillaTooltipTest', 'GhastBlockMatchTest', 'GhastLayerSupportTest', 'GhastPlacementTest', 'GhastBoxDeltaTest', 'GhastAttackGuardTest', 'GhastBuildJournalTest', 'GhastRecoveryTest', 'ReconnectPolicyTest', 'GhastQuoteTest', 'BuildProjectDataTest', 'BuildProjectHistoryTest', 'BuildMaterialPlanTest', 'BuildCheckCacheTest', 'BuildFeedbackTest', 'BuildInventorySpaceTest', 'BuildCloudArchiveTest',
         'BuildSharedProjectsTest',
     ):
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:
             sys.exit(result.returncode)
-if args.minecraft == 'all':
-    subprocess.run(['python3', str(root / 'test-emt-backend.py'), '--minecraft', '26.2'], check=True)

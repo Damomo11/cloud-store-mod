@@ -1,0 +1,88 @@
+package dev.cloudflight.building;
+
+import fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer;
+import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
+import fi.dy.masa.litematica.util.PositionUtils;
+import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+
+final class BuildZoneIndex {
+    interface Cell { void accept(int height,BuildZoneGrid.ZoneId zone,BlockState state); }
+
+    private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets) {
+        BlockState state(BlockPos pos){
+            int blockX=pos.getX(),blockZ=pos.getZ();
+            int dx=blockX-(int)box.minX,dz=blockZ-(int)box.minZ;
+            int rx=(int)box.maxX-1-blockX,rz=(int)box.maxZ-1-blockZ;
+            return blocks.get(axis(east,dx,dz,rx,rz),pos.getY()-(int)box.minY,axis(south,dx,dz,rx,rz));
+        }
+        private static int axis(BlockPos direction,int dx,int dz,int rx,int rz){
+            return switch(direction.getX()) {case 1 -> dx;case -1 -> rx;default -> direction.getZ()==1?dz:rz;};
+        }
+        Iterator<BlockPos> cells(ChunkPos chunk){
+            if(!hasTargets)return Collections.emptyIterator();
+            return BlockPos.betweenClosed(Math.max(chunk.x()<<4,(int)box.minX),(int)box.minY,Math.max(chunk.z()<<4,(int)box.minZ),
+                Math.min((chunk.x()<<4)+15,(int)box.maxX-1),(int)box.maxY-1,Math.min((chunk.z()<<4)+15,(int)box.maxZ-1)).iterator();
+        }
+    }
+
+    private final SchematicPlacement placement;
+    private final Map<String,Region> regions=new HashMap<>();
+    private final Iterator<ChunkPos> chunks;
+    private List<Region> chunkRegions=List.of();
+    private Iterator<BlockPos> cells=Collections.emptyIterator();
+    private ChunkPos chunk;
+    private BuildZoneGrid.ZoneId zone;
+    private int regionIndex;
+    long visited;
+
+    BuildZoneIndex(SchematicPlacement placement,Map<String,AABB> boxes){
+        this.placement=placement;
+        var schematic=placement.getSchematic();
+        boxes.forEach((name,box)->{
+            var container=schematic.getSubRegionContainer(name);
+            if(container==null)throw new IllegalStateException("无法读取投影子区域《"+name+"》");
+            var region=placement.getRelativeSubRegionPlacement(name);
+            var east=PositionUtils.getTransformedPlacementPosition(BlockPos.ZERO.relative(Direction.EAST),placement,region);
+            var south=PositionUtils.getTransformedPlacementPosition(BlockPos.ZERO.relative(Direction.SOUTH),placement,region);
+            var palette=container.getPalette();boolean hasTargets=false;
+            for(int index=0;index<palette.getPaletteSize() && !hasTargets;index++)hasTargets=target(palette.getBlockState(index));
+            regions.put(name,new Region(box,container,east,south,hasTargets));
+        });
+        chunks=placement.getTouchedChunks().iterator();
+    }
+
+    boolean tick(Cell accept){
+        long until=System.nanoTime()+2_500_000L;
+        do{
+            for(int count=0;count<256;count++){
+                while(!cells.hasNext()){
+                    if(regionIndex>=chunkRegions.size()){
+                        if(!chunks.hasNext())return true;
+                        chunk=chunks.next();zone=BuildZoneGrid.ZoneId.of(chunk.x()<<4,chunk.z()<<4);
+                        chunkRegions=placement.getRegionsTouchingChunk(chunk.x(),chunk.z()).stream().map(regions::get).toList();
+                        regionIndex=0;
+                    }
+                    if(regionIndex<chunkRegions.size())cells=chunkRegions.get(regionIndex++).cells(chunk);
+                }
+                var pos=cells.next();visited++;
+                var state=chunkRegions.get(regionIndex-1).state(pos);
+                if(target(state) && !overwritten(pos))accept.accept(pos.getY(),zone,state);
+            }
+        }while(System.nanoTime()<until);
+        return false;
+    }
+    private static boolean target(BlockState state){return state!=null && !state.isAir() && !state.is(Blocks.STRUCTURE_VOID);}
+    private boolean overwritten(BlockPos pos){
+        for(int index=regionIndex;index<chunkRegions.size();index++){
+            var later=chunkRegions.get(index);
+            if(later.box().contains(pos.getX(),pos.getY(),pos.getZ()) && !later.state(pos).is(Blocks.STRUCTURE_VOID))return true;
+        }
+        return false;
+    }
+}

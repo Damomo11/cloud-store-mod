@@ -2,6 +2,8 @@ package dev.cloudflight.building;
 
 import com.google.common.collect.ImmutableMap;
 import fi.dy.masa.litematica.schematic.placement.*;
+import fi.dy.masa.litematica.schematic.LitematicaSchematic;
+import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.world.WorldSchematic;
 import java.lang.invoke.*;
@@ -51,6 +53,9 @@ public final class SimClient {
     public static WorldSchematic projection;
     public static SchematicPlacementManager manager;
     static SchematicPlacement placement;
+    static SchematicPlacement fixturePlacement;
+    static Set<net.minecraft.world.level.ChunkPos> projectionWindow;
+    static int viewRadius;
     static final Map<BlockPos,BlockState> blocks=new HashMap<>(),blueprint=new LinkedHashMap<>();
     static final Map<BlockPos,BlockEntity> blockEntities=new HashMap<>();
     static final List<ItemFrame> frames=new ArrayList<>();
@@ -68,6 +73,7 @@ public final class SimClient {
     private static WorldBorder border;
     private static LevelLightEngine daylight;
     private static RegistryAccess registries;
+    private static ClientLevel.ClientLevelData levelData;
     private static sun.misc.Unsafe memory;
     private static MethodHandle ridden;
     private static EntityDimensions mountSize;
@@ -101,11 +107,22 @@ public final class SimClient {
         static final net.minecraft.world.attribute.EnvironmentAttributeSystem environment=net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
         public static net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){return environment;}
         public static RegistryAccess registryAccess(){return registries;}
-        public static BlockState getBlockState(BlockPos pos){return readingServer?BuildSimEngine.active.serverState(pos):blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static ClientLevel.ClientLevelData getLevelData(){return levelData;}
+        public static Holder<net.minecraft.world.level.dimension.DimensionType> dimensionTypeRegistration(){
+            return registries.lookupOrThrow(net.minecraft.core.registries.Registries.DIMENSION_TYPE)
+                .getOrThrow(net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD);
+        }
+        public static BlockState getBlockState(BlockPos pos){
+            if(readingServer)return BuildSimEngine.active.serverState(pos);
+            return viewRadius>=0 && !hasChunkAt(pos)?Blocks.AIR.defaultBlockState():blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());
+        }
         public static BlockEntity getBlockEntity(BlockPos pos){return blockEntities.get(pos);}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static BlockGetter getChunkForCollisions(int x,int z){return hasChunk(x,z)?mc.level:null;}
-        public static boolean hasChunk(int x,int z){return !unloaded.contains(GhastProjectionPlan.chunkKey(x,z));}
+        public static boolean hasChunk(int chunkX,int chunkZ){
+            return (viewRadius<0 || Math.abs(chunkX-(rider.getBlockX()>>4))<=viewRadius && Math.abs(chunkZ-(rider.getBlockZ()>>4))<=viewRadius)
+                && !unloaded.contains(GhastProjectionPlan.chunkKey(chunkX,chunkZ));
+        }
         public static boolean hasChunkAt(BlockPos pos){return hasChunk(pos.getX()>>4,pos.getZ()>>4);}
         public static int getMinY(){return -64;}
         public static int getHeight(){return 384;}
@@ -120,7 +137,10 @@ public final class SimClient {
         }
     }
     public static final class Source {
-        public static BlockState getBlockState(BlockPos pos){return blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState());}
+        public static BlockState getBlockState(BlockPos pos){
+            if(projectionWindow!=null && !projectionWindow.contains(new net.minecraft.world.level.ChunkPos(pos.getX()>>4,pos.getZ()>>4)))return Blocks.AIR.defaultBlockState();
+            return blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState());
+        }
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static int getMinY(){return mc.level.getMinY();}
         public static int getHeight(){return mc.level.getHeight();}
@@ -227,6 +247,7 @@ public final class SimClient {
     }
     static void boot()throws Exception{
         registries=SimVanillaData.load();
+        levelData=new ClientLevel.ClientLevelData(net.minecraft.world.Difficulty.NORMAL,false,false);
         var unsafe=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafe.setAccessible(true);memory=(sun.misc.Unsafe)unsafe.get(null);
         mc=device(Minecraft.class,Client.class);field(Minecraft.class,"instance").set(null,mc);set(mc,"gameThread",Thread.currentThread());
         mc.level=device(ClientLevel.class,World.class);border=new WorldBorder();
@@ -234,7 +255,7 @@ public final class SimClient {
             public BlockGetter getLevel(){return mc.level;}
             public LightChunk getChunkForLighting(int chunkX,int chunkZ){return null;}
         },false,true);
-        projection=device(WorldSchematic.class,Source.class);placement=device(SchematicPlacement.class,Selection.class);manager=device(SchematicPlacementManager.class,Placements.class);
+        projection=device(WorldSchematic.class,Source.class);fixturePlacement=device(SchematicPlacement.class,Selection.class);manager=device(SchematicPlacementManager.class,Placements.class);
         set(projection,"mc",mc);
         for(var level:List.of(mc.level,projection))set(level,"random",RandomSource.create(0L));
         mc.player=rider=device(LocalPlayer.class,Passenger.class);ghast=device(HappyGhast.class,Mount.class);
@@ -260,6 +281,7 @@ public final class SimClient {
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();
+        viewRadius=-1;projectionWindow=null;placement=fixturePlacement;
         packetProbe=null;
         set(screenOwner,"screen",null);
         blockEntities.clear();frames.clear();
@@ -275,6 +297,18 @@ public final class SimClient {
         rider.containerMenu=new net.minecraft.world.inventory.InventoryMenu(rider.getInventory(),true,rider);set(rider,"inventoryMenu",rider.containerMenu);
         set(rider,"vehicle",ghast);ghast.setDeltaMovement(Vec3.ZERO);rider.input.keyPresses=Input.EMPTY;
         rider.setYRot(0);rider.setXRot(0);rider.setYHeadRot(0);ghast.setYRot(0);position(start);
+    }
+    static SchematicPlacement realPlacement(List<Box> boxes,Map<BlockPos,BlockState> cells,BlockPos origin){
+        var selection=new AreaSelection();selection.setName("Sim");selection.setExplicitOrigin(BlockPos.ZERO);
+        for(var box:boxes)selection.addSubRegionBox(box,false);
+        var schematic=LitematicaSchematic.createEmptySchematic(selection,"Sim");
+        for(var box:boxes){
+            var area=BuildZoneGrid.box(box.getPos1(),box.getPos2());var container=schematic.getSubRegionContainer(box.getName());
+            cells.forEach((pos,state)->{
+                if(area.contains(pos.getX(),pos.getY(),pos.getZ()))container.set(pos.getX()-(int)area.minX,pos.getY()-(int)area.minY,pos.getZ()-(int)area.minZ,state);
+            });
+        }
+        return SchematicPlacement.createTemporary(schematic,origin);
     }
     static void position(Vec3 foot){
         boolean driving=rider.getVehicle()==ghast;

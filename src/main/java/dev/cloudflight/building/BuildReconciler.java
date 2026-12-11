@@ -5,10 +5,14 @@ import static dev.cloudflight.building.BuildFaultLevel.*;
 import static dev.cloudflight.building.GhastBuilder.MC;
 
 import dev.cloudflight.FlightClient;
+import dev.cloudflight.building.BuildZoneGrid.ZoneId;
+import dev.cloudflight.building.GhastProjectionPlan.ZonePass;
 import java.util.*;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.item.*;
+import net.minecraft.world.phys.Vec3;
 
 final class BuildReconciler {
     private final GhastBuilder session;
@@ -82,6 +86,7 @@ final class BuildReconciler {
             case "preflight" -> session.stock.checkMaterials();
             case "supply" -> session.stock.service(equipment);
             case "choose" -> choose();
+            case "zone_transit" -> zoneTransit(equipment);
             case "arm" -> {
                 if(!session.mapArt() && !session.stock.hasLayerMaterial(GhastInventory.counts(false))){
                     session.printer.pause();session.flight.coast();session.transition("choose","骑乘前重新核对本批材料和放置回执");return;
@@ -125,13 +130,13 @@ final class BuildReconciler {
     void scan()throws Exception {
         session.plan.tick();session.status=session.plan.progress();
         if(!session.plan.done())return;
-        if(session.plan.unknown()>0 || session.plan.unknownCost()>0)throw new IllegalStateException("投影仍有待勘测或用料未知格 "+session.plan.omissions());
+        if(!session.plan.zoned() && (session.plan.unknown()>0 || session.plan.unknownCost()>0))throw new IllegalStateException("投影仍有待勘测或用料未知格 "+session.plan.omissions());
         BuildProjects.recordMaterials(session.plan);
         if(!session.reconciling)BuildProjects.requireCapacity(session.plan);
         var blockers=BuildProjects.blockers(GhastBuilder.onBack());if(!blockers.isEmpty())throw new IllegalStateException(String.join("；",blockers));
         if(session.mapArt()){session.totalTargets=session.mapSession.total(session.totalTargets);session.mapSession.scanned(session.explicitRepair);session.explicitRepair=false;return;}
         selectScannedWork();
-        if(session.cells.targets.isEmpty() && !session.reconciling){session.complete();return;}
+        if((session.plan.zoned()?session.totalTargets==0:session.cells.targets.isEmpty()) && !session.reconciling){session.complete();return;}
         session.printer.layer(session.layer);
         session.stock.back(session.reconciling?"supply":"preflight");
     }
@@ -151,6 +156,7 @@ final class BuildReconciler {
         }
     }
     void selectScannedWork(){
+        if(session.plan.zoned()){startZones();return;}
         loadScannedTargets();session.routeRound=0;
         session.totalTargets=session.plan.totalTargets();
         if(!session.cells.targets.isEmpty() && !session.reconciling && !session.cells.deferred.retrying() && !session.explicitRepair){
@@ -186,14 +192,16 @@ final class BuildReconciler {
     }
     void finishProjectionRepair()throws Exception {
         session.printer.pause();session.flight.release();session.plan.tick();session.status="恢复工程投影并重新核对现场 · "+session.plan.progress();if(!session.plan.done())return;
-        if(session.plan.unknown()>0 || session.plan.unknownCost()>0)throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+session.plan.omissions());
+        if(!session.plan.zoned() && (session.plan.unknown()>0 || session.plan.unknownCost()>0))throw new IllegalStateException("投影恢复后仍有未加载区域、重叠或未知用料 · "+session.plan.omissions());
         BuildProjects.recordMaterials(session.plan);
         if(BuildProjects.data().firstStart(BuildProjects.running().id()))BuildProjects.requireCapacity(session.plan);
-        loadScannedTargets();
-        session.totalTargets=session.plan.totalTargets();
-        session.seedNativeRepairs();
-        session.reconcileDeferred();boolean materialOperation=session.stock.supply!=null;
-        if(session.retryingLayer)session.cells.beginRetry(session.cells.deferred.beginRetry());else session.cells.advanceLayer(session.layer);
+        boolean materialOperation=session.stock.supply!=null;
+        if(session.plan.zoned())startZones();
+        else{
+            loadScannedTargets();session.totalTargets=session.plan.totalTargets();
+            session.seedNativeRepairs();session.reconcileDeferred();
+            if(session.retryingLayer)session.cells.beginRetry(session.cells.deferred.beginRetry());else session.cells.advanceLayer(session.layer);
+        }
         session.motion.discardApproach();session.routeRound=0;session.projectionRepair=session.stock.layerMaterialsChecked=false;
         session.recordLocal("projection_restored",Map.of("from",session.projectionFrom,"remaining",session.cells.targets.values().stream().mapToLong(Map::size).sum(),"pendingOrder",session.stock.supply!=null&&session.stock.supply.pending()));
         var p=BuildProjects.running();if(p!=null)BuildProjects.log(p,"projection_restored","已恢复绑定投影并重新核对现场",Map.of("from",session.projectionFrom));
@@ -203,6 +211,7 @@ final class BuildReconciler {
     }
     void choose() {
         if(session.mapArt()){session.transition("arm","准备地图画条带工位");return;}
+        if(session.plan.zoned() && session.activeZone!=null && !session.plan.chunksReady(session.activeZone)){waitForZone();return;}
         if(session.motion.continuous)session.flight.coast();session.prune();
         if(session.hasSelectedBatch() && session.stock.layerMaterialsChecked){
             var have=GhastInventory.counts(false);
@@ -233,7 +242,9 @@ final class BuildReconciler {
             // External placements in the queued portion can already have a server echo.
             session.prune();
         }
-        if(session.cells.current.isEmpty()){
+        if(session.cells.current.isEmpty() && session.plan.zoned()){
+            if(!chooseZone())return;
+        }else if(session.cells.current.isEmpty()){
             session.finishingLayer=session.stock.layerMaterialsChecked=false;
             if(session.retryingLayer){session.cells.deferred.finishRetry();session.retryingLayer=false;session.motion.retryTarget=null;}
             else if(session.layerStarted && session.layer>session.cells.deferred.completedThrough()){
@@ -272,7 +283,8 @@ final class BuildReconciler {
             else if(!session.retryingLayer && !GhastPlacement.secondary(wanted) && !GhastProjectionPlan.requiresRepair(wanted,actual)
                 && Direction.stream().allMatch(direction->MC.level.hasChunkAt(pos.relative(direction)))
                 && !GhastProjectionPlan.canWork(MC.level,pos,wanted)
-                && !GhastProjectionPlan.hasSupport(new LayerProjectedView(MC.level,session.layer,layerTargets,session.cells.deferred::failed,pos),pos,wanted))
+                && !GhastProjectionPlan.hasSupport(new LayerProjectedView(MC.level,session.layer,layerTargets,session.cells.deferred::failed,pos,
+                    session.plan.zoned()?session.plan::zoneNeighbor:null),pos,wanted))
                 session.deferPlacement(pos,"当前层施工期间无有效支撑，待相关层完成后补放");
         }
         if(session.cells.current.isEmpty()){session.transition("choose","本批无法放置位置已记录，继续向上");return;}
@@ -301,8 +313,102 @@ final class BuildReconciler {
         }
         session.transition("arm",session.retryingLayer?"保持当前高度，准备补试缓存位置":"准备前往施工工位");
     }
+    private void startZones(){
+        session.cells.loadTargets(Map.of());session.cells.deferred.restartZonedFrontier();
+        session.totalTargets=session.plan.totalTargets();session.confirmed=0;session.routeRound=0;
+        session.resumeLayer=Integer.MIN_VALUE;session.resumeHeight=Double.NaN;
+        session.activeZone=null;session.zoneScanned=false;session.zonePass=ZonePass.WORK;
+        session.completedZones=new HashSet<>();session.seamZones=new LinkedHashSet<>();
+        session.layer=session.plan.minY();session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));
+        session.retryingLayer=session.layerStarted=session.finishingLayer=session.workHeightKnown=session.stock.layerMaterialsChecked=false;
+        session.newBatch();session.motion.resetWorkRoute();
+        session.recordLocal("projection_scanned",Map.of("targets",session.totalTargets,"unverifiedZones",session.plan.unverifiedZones(),"layer",session.layer,"materials",GhastSupply.ids(session.stock.allDemand())));
+    }
+    private List<ZoneId> zoneOrder(Collection<ZoneId> zones){return BuildZoneGrid.orderForLayer(ZoneId.of(MC.player.blockPosition()),zones);}
+    private void endZone(){
+        if(session.cells.targets.values().stream().flatMap(row->row.keySet().stream()).anyMatch(pos->!session.cells.deferred.excluded(pos)))
+            throw new IllegalStateException("当前分区仍有未确认的施工目标，不能切区");
+        if(session.zonePass==ZonePass.WORK && session.plan.zoneSeam())session.seamZones.add(session.activeZone);
+        else if(session.zonePass!=ZonePass.RETRY){
+            session.completedZones.add(session.activeZone);session.plan.zoneVerified();
+            session.recordLocal("zone_completed",Map.of("layer",session.layer,"zone",session.activeZone.toString(),"confirmed",session.confirmed));
+        }
+        session.activeZone=null;session.zoneScanned=session.layerStarted=false;
+        session.plan.clearZone();session.cells.loadTargets(Map.of());session.newBatch();session.motion.resetWorkRoute();
+    }
+    private boolean chooseZone(){
+        if(session.zoneScanned)endZone();
+        if(session.activeZone==null){
+            var pending=session.layerZones.stream().filter(zone->switch(session.zonePass){
+                case WORK -> !session.completedZones.contains(zone) && !session.seamZones.contains(zone);
+                case SEAM -> session.seamZones.contains(zone) && !session.completedZones.contains(zone);
+                case RETRY -> true;
+                default -> false;
+            }).toList();
+            if(!pending.isEmpty())session.activeZone=pending.stream().filter(session.plan::chunksReady).findFirst().orElse(pending.getFirst());
+            else if(session.zonePass==ZonePass.WORK && !session.seamZones.isEmpty()){
+                session.zonePass=ZonePass.SEAM;session.layerZones=zoneOrder(session.seamZones);return false;
+            }else{
+                if(session.zonePass!=ZonePass.RETRY){
+                    session.cells.deferred.completed(session.layer);
+                    session.recordLocal("layer_processed",Map.of("layer",session.layer,"deferred",session.cells.deferred.size()));
+                    var due=session.cells.deferred.beginRetry(session.layer-1);
+                    if(!due.isEmpty()){
+                        session.zonePass=ZonePass.RETRY;session.retryingLayer=true;
+                        session.layerZones=zoneOrder(due.stream().map(ZoneId::of).toList());
+                        session.recordLocal("deferred_retry_started",Map.of("afterLayer",session.layer,"count",due.size()));return false;
+                    }
+                }else session.cells.deferred.finishRetry();
+                if(session.layer>=session.plan.maxY()){session.transition("verify","各层分区已核对，结算实收和遗留");return false;}
+                session.layer++;session.printer.layer(session.layer);session.zonePass=ZonePass.WORK;session.retryingLayer=false;
+                session.completedZones.clear();session.seamZones.clear();session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));return false;
+            }
+        }
+        int height=session.retryingLayer?session.layer-1:session.layer;
+        if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::retryScheduled)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){waitForZone();return false;}
+        session.cells.deferred.entries().forEach(entry->{
+            var pos=entry.pos();
+            if(session.plan.zoneObserved(pos) && !session.plan.targets().getOrDefault(height,Map.of()).containsKey(pos))session.cells.deferred.resolved(pos);
+        });
+        loadScannedTargets();session.seedNativeRepairs();session.confirmProgress(session.plan.zoneMatched());
+        session.advanceLayer(session.layer);session.zoneScanned=true;
+        if(session.retryingLayer){
+            session.cells.beginRetry(session.plan.targets().getOrDefault(height,Map.of()).keySet());
+            session.motion.workY=session.layer+1.3;session.cells.deferred.retryHeight(session.motion.workY);
+            session.workHeightKnown=true;
+            var done=session.activeZone;session.layerZones=session.layerZones.stream().filter(zone->!zone.equals(done)).toList();
+        }
+        session.status="分区现场已核对 · Y"+height+" · "+session.activeZone;
+        return !session.cells.current.isEmpty();
+    }
+    private void waitForZone(){
+        session.printer.pause();session.zoneWaitSince=-1;
+        var zone=session.activeZone;var mount=session.mount();
+        double entryX=Math.clamp(mount.getX(),zone.minX()+24.5,zone.maxX()-23.5);
+        double entryZ=Math.clamp(mount.getZ(),zone.minZ()+24.5,zone.maxZ()-23.5);
+        session.flight.target(new Vec3(entryX,Math.max(mount.getY(),session.layer+2.3),entryZ));
+        session.transition("zone_transit","等待分区区块加载 · "+session.activeZone);
+    }
+    private void zoneTransit(GhastEquipment equipment){
+        var zone=session.activeZone;
+        if(session.plan.chunksReady(zone)){
+            session.flight.release();session.transition("choose","分区及相邻区块已加载 · "+zone);return;
+        }
+        if(!equipment.driver()){
+            if(equipment.onBack() && session.age%15==1)session.flight.mount(session.mount());
+            session.localTimeout(160,"分区转场骑乘未获服务端确认",true);return;
+        }
+        if(session.zoneWaitSince>=0){
+            session.flight.coast();
+            if(session.ticks-session.zoneWaitSince>160)throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"等待分区区块加载超时 · "+zone);
+            return;
+        }
+        if(session.flight.glide(session.mount(),.45,true))session.zoneWaitSince=session.ticks;
+    }
     void confirm(){
-        session.printer.pause();session.flight.coast();session.prune();
+        session.printer.pause();session.flight.coast();
+        if(session.plan.zoned() && !session.plan.chunksReady(session.activeZone)){waitForZone();return;}
+        session.prune();
         if((session.retryingLayer||session.finishingLayer)&&session.motion.retryTarget!=null&&!session.cells.current.containsKey(session.motion.retryTarget)){
             session.motion.retryTarget=null;session.transition("choose","当前目标已获确认，继续处理本层剩余");return;
         }
@@ -323,6 +429,12 @@ final class BuildReconciler {
     }
     void verify() {
         session.printer.pause();session.flight.coast();
+        if(session.plan.zoned()){
+            session.cells.deferred.finishTop();long remaining=session.cells.deferred.failures();
+            if(session.plan.unverifiedZones()!=0 || session.confirmed+remaining!=session.totalTargets)
+                throw new IllegalStateException("分区核对未闭合，请保留现场与遗留清单");
+            session.recordLocal("final_audit",Map.of("confirmed",session.confirmed,"remaining",remaining,"retained",remaining));session.complete();return;
+        }
         if(session.age==1)session.rescan();session.plan.tick();session.status="核对施工结果与遗留清单 · "+session.plan.progress();
         if(!session.plan.done())return;
         if(session.plan.unknown()>0)throw new IllegalStateException("最终核对仍有未加载区域，保留现场等待核对");

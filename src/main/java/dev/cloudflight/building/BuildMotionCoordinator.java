@@ -670,7 +670,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         if(session.cells.current.isEmpty()) {
             if(BuildTime.now()-session.lastPlace<300){session.flight.coast();return;}
-            session.printer.pause();session.flight.coast();session.transition("choose","本层已确认完成，继续上一层");return;
+            session.printer.pause();session.flight.coast();session.transition("choose",session.plan.zoned()?"本区已确认完成，核对同层剩余分区":"本层已确认完成，继续上一层");return;
         }
         if(session.stock.awaitingConfirmation()){
             session.printer.pause();session.flight.coast();session.transition("confirm","最后一批已放置，等待服务端确认后继续");return;

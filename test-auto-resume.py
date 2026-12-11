@@ -1,7 +1,8 @@
 from pathlib import Path
+from test_targets import compiled_target
 import os,subprocess
 root=Path(__file__).resolve().parent;target=os.environ.get('HUB_MC_TARGET','26.3')
-compiled=root/('build' if target=='26.3' else 'build/26.1.2')
+compiled=compiled_target(target)
 cp=str(compiled/'classes')+':'+(compiled/'classpath.txt').read_text().strip()
 java=Path.home()/'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 out=root/'build/test-auto-resume'/target;out.mkdir(parents=True,exist_ok=True)

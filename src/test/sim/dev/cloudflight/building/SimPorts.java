@@ -14,6 +14,7 @@ final class GhastTargetWorld {
     GhastTargetWorld(Minecraft client,SchematicPlacement selected){}
     public WorldSchematic world(){return SimClient.projection;}
     public void prepare(BlockPos pos){}
+    public void focusZone(BuildZoneGrid.ZoneId zone){SimClient.projectionWindow=Set.copyOf(BuildZoneGrid.contextChunks(zone));}
 }
 
 final class GhastPrinter {
@@ -41,6 +42,9 @@ record GhastEquipment(UUID mount,boolean driver,boolean onBack,boolean harness,b
 
 final class GhastBuildJournal {
     final Map<String,Integer> events=new HashMap<>();
+    final List<Map<String,?>> zones=new ArrayList<>();
+    record Receipt(long tick,int layer) {}
+    final List<Receipt> zoneReceipts=new ArrayList<>();
     int deferredAtScan;
     Map<String,?> partial=Map.of(),lastDeferred=Map.of(),lastIntent=Map.of(),overflow=Map.of();
     String failure="",lastFault="";
@@ -48,6 +52,13 @@ final class GhastBuildJournal {
     public Path directory(){return Path.of(".");}
     public void event(String type,Map<String,?> data){
         events.merge(type,1,Integer::sum);
+        if(type.equals("zone_completed") || type.equals("deferred_retry_started")){
+            var row=new LinkedHashMap<String,Object>(data);row.put("tick",SimClient.time);zones.add(Map.copyOf(row));
+        }
+        if(type.equals("blocks_confirmed") && BuildSimEngine.active.scenario.equals("zone_layer")){
+            var receipt=new Receipt(SimClient.time,((Number)data.get("layer")).intValue());
+            for(var position:(List<?>)data.get("positions"))zoneReceipts.add(receipt);
+        }
         if(type.equals("projection_scanned"))deferredAtScan=events.getOrDefault("placement_deferred",0);
         if(type.equals("place_intent"))lastIntent=Map.copyOf(data);
         if(type.equals("packet_trace_overflow"))overflow=Map.copyOf(data);

@@ -28,9 +28,7 @@ public final class GhastTargetWorld {
         this.placement=placement;
         actual=mc.level;
         boxes=placement==null?List.of():placement.getSubRegionBoxes(fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled.PLACEMENT_ENABLED)
-            .values().stream().map(box->{var a=box.getPos1();var b=box.getPos2();return new AABB(
-                Math.min(a.getX(),b.getX()),Math.min(a.getY(),b.getY()),Math.min(a.getZ(),b.getZ()),
-                Math.max(a.getX(),b.getX())+1,Math.max(a.getY(),b.getY())+1,Math.max(a.getZ(),b.getZ())+1);}).toList();
+            .values().stream().map(box->BuildZoneGrid.box(box.getPos1(),box.getPos2())).toList();
         var renderer=(IWorldSchematicRenderer)Proxy.newProxyInstance(IWorldSchematicRenderer.class.getClassLoader(),
             new Class<?>[]{IWorldSchematicRenderer.class},(proxy,method,args)->{
                 return switch(method.getName()) {
@@ -55,14 +53,28 @@ public final class GhastTargetWorld {
         });
     }
     public void prepare(BlockPos pos) {
-        int x=pos.getX()>>4,z=pos.getZ()>>4;long key=((long)x<<32)^(z&0xffffffffL);
+        prepare(pos.getX()>>4,pos.getZ()>>4);
+    }
+    public void focusZone(BuildZoneGrid.ZoneId zone){
+        int minX=zone.minChunkX()-1,maxX=zone.maxChunkX()+1,minZ=zone.minChunkZ()-1,maxZ=zone.maxChunkZ()+1;
+        loaded.removeIf(key->{
+            int chunkX=(int)(key>>32),chunkZ=key.intValue();
+            if(chunkX>=minX && chunkX<=maxX && chunkZ>=minZ && chunkZ<=maxZ)return false;
+            world.getChunkSource().unloadChunk(chunkX,chunkZ);return true;
+        });
+        for(var chunk:BuildZoneGrid.contextChunks(zone))prepare(chunk.x(),chunk.z());
+    }
+    private void prepare(int chunkX,int chunkZ){
+        long key=GhastProjectionPlan.chunkKey(chunkX,chunkZ);
         if(loaded.contains(key))return;
-        world.getChunkSource().loadChunk(x,z);
-        if(!SchematicPlacingUtils.placeToWorldWithinChunk(world,new ChunkPos(x,z),placement,ReplaceBehavior.ALL,PasteLayerBehavior.ALL,true))
-            throw new IllegalStateException("无法读取工程投影区块："+x+", "+z);
+        world.getChunkSource().loadChunk(chunkX,chunkZ);
+        if(!SchematicPlacingUtils.placeToWorldWithinChunk(world,new ChunkPos(chunkX,chunkZ),placement,ReplaceBehavior.ALL,PasteLayerBehavior.ALL,true)){
+            world.getChunkSource().unloadChunk(chunkX,chunkZ);
+            throw new IllegalStateException("无法读取工程投影区块："+chunkX+", "+chunkZ);
+        }
         // The source excludes its external foundation. Give the printer real context below
         // region boundaries while preserving every selected source cell, including its air.
-        for(var base:externalBases(boxes,x,z))if(actual.hasChunkAt(base)){
+        for(var base:externalBases(boxes,chunkX,chunkZ))if(actual.hasChunkAt(base)){
             var state=actual.getBlockState(base);if(!state.isAir())world.setBlock(base,state,0);
         }
         loaded.add(key);

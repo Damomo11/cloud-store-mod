@@ -114,6 +114,7 @@ final class BuildSupplyCoordinator {
     }
     Map<Item,Long> allDemand() {
         if(session.mapArt())return session.mapSession.demand();
+        if(session.plan.zoned())return session.plan.previewDemand();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();
         session.cells.targets.values().forEach(row->row.forEach((p,state)->{if(!session.cells.deferred.failed(p))blocks.put(p,state);}));
         return layerDemand(blocks);

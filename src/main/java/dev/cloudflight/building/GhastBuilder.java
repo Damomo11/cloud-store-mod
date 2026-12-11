@@ -32,6 +32,12 @@ public final class GhastBuilder {
     final BuildSupplyCoordinator stock=new BuildSupplyCoordinator(this,motion);
     final BuildReconciler reconciler=new BuildReconciler(this);
     final BuildPlacementExecutor executor=new BuildPlacementExecutor(this);
+    volatile BuildZoneGrid.ZoneId activeZone;
+    Set<BuildZoneGrid.ZoneId> completedZones,seamZones;
+    List<BuildZoneGrid.ZoneId> layerZones=List.of();
+    GhastProjectionPlan.ZonePass zonePass;
+    boolean zoneScanned;
+    int zoneWaitSince;
     void tick(){reconciler.tick();}
 
     private static GhastBuilder instance;
@@ -466,7 +472,7 @@ public final class GhastBuilder {
     public static com.google.gson.JsonObject remoteStatus(){
         var result=new com.google.gson.JsonObject();var run=instance;if(run==null)return result;
         var project=BuildProjects.running();if(project==null)return result;
-        long remaining=0;for(var row:run.cells.targets.values())remaining+=row.size();
+        long remaining=run.remainingBlocks();
         long total=run.totalTargets,retained=run.cells.deferred.failures();
         var map=run.mapSession.progress();if(map!=null){total=map.total();remaining=map.remaining();retained=map.retained();}
         if(!run.plan.done()||total==0){total=Math.max(total,project.confirmed()+project.remaining());remaining=project.remaining();}
@@ -479,7 +485,7 @@ public final class GhastBuilder {
         if(recovering)activity="recover";
         else if(run.stock.supply!=null&&(run.phase().equals("supply")||run.phase().equals("preflight"))){activity=run.stock.supply.activity();work=run.stock.supply.activityProgress();}
         else if(Set.of("scan","projection","verify").contains(run.phase())){activity="scan";work=run.plan.activityProgress();}
-        else if(Set.of("fly","cruise","strip","back","arm","settle","recover_flight").contains(run.phase())){
+        else if(Set.of("fly","cruise","strip","back","arm","settle","recover_flight","zone_transit").contains(run.phase())){
             activity="travel";
             // Whole blocks ignore normal hovering jitter. Route position advances during long transfers.
             var mount=run.observedMount;
@@ -559,6 +565,10 @@ public final class GhastBuilder {
     public static boolean contains(BlockPos p) {
         var run=instance;
         if(!running || run==null || !run.onPass(p))return false;
+        if(run.plan.zoned()){
+            var zone=run.activeZone;
+            if(zone==null || !zone.contains(p) || MC.isSameThread() && !MC.level.hasChunkAt(p))return false;
+        }
         if(run.phase().equals("cruise") && run.priorityTarget!=null && !p.equals(run.priorityTarget) && (!MC.isSameThread() || !run.freshIntent(run.priorityTarget)))return false;
         var wanted=run.targetAt(p);
         if(wanted!=null && MC.isSameThread()){
@@ -647,6 +657,9 @@ public final class GhastBuilder {
         cells.advanceLayer(next);layer=next;layerStarted=true;workHeightKnown=false;enteringLayer=finishingLayer=false;stock.routeRefill=stock.layerMaterialsChecked=false;
         newBatch();confirmationWaits=0;motion.resetWorkRoute();
     }
+    long remainingBlocks(){
+        return plan.zoned()?Math.max(0,totalTargets-confirmed):cells.targets.values().stream().mapToLong(Map::size).sum();
+    }
     private void activate(){
         lastMaterialTarget=null;lastPrintMaterial=null;
         visibleBatch=mapArt()?null:WAITING_FOR_BATCH;
@@ -696,17 +709,18 @@ public final class GhastBuilder {
         }
         long seconds=Math.max(0,(now-progressStarted)/1000);
         String elapsed=seconds<60?seconds+" 秒":seconds/60+" 分 "+seconds%60+" 秒";
-        long remaining=cells.targets.values().stream().mapToLong(Map::size).sum();
+        long remaining=remainingBlocks();
         String place="Y"+layer+(motion.route.isEmpty()?"":" · "+(motion.effectiveContinuous()?"路线点 ":"工位 ")+Math.min(motion.stop,motion.route.size())+"/"+motion.route.size());
         if(retryingLayer){
             String ys=cells.current.keySet().stream().map(BlockPos::getY).distinct().sorted().map(y->"Y"+y).collect(java.util.stream.Collectors.joining("/"));
             place="主施工 Y"+layer+(ys.isEmpty()?" · 补放核对":" · 补放 "+ys);
         }
-        String counts=phase().equals("verify")?"正在逐格回查整座建筑":!plan.done()?"材料及剩余数量核算中"
+        String counts=phase().equals("verify")?(plan.zoned()?"正在核对分区实收与遗留账本":"正在逐格回查整座建筑"):!plan.done()?"材料及剩余数量核算中"
             :place+(retryingLayer?" · 补放剩 ":" · 本层剩 ")+(cells.current.size()+cells.nextBatch.size())
                 +(cells.nextBatch.isEmpty()?"":" · 本批剩 "+cells.current.size())+" · 总剩 "+remaining+" 格";
         var map=mapSession.progress();if(map!=null){remaining=map.remaining();counts=map.location()+" · 全图剩 "+remaining+" 格 · 遗留 "+map.retained()+" 格";}
         else if(phase().equals("complete"))remaining=Math.max(remaining,cells.deferred.failures());
+        else if(plan.zoned()&&plan.done())counts+=(activeZone==null?"":" · 区 "+activeZone.zx()+", "+activeZone.zz())+" · 待核对 "+plan.unverifiedZones()+" 层区";
         else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
         var lines=new ArrayList<>(List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
             BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts));
@@ -740,6 +754,7 @@ public final class GhastBuilder {
         if(!running || instance==null)return;
         var run=instance;
         if(run.mapSession.echo(p,state))return;
+        if(run.plan.zoned() && !run.plan.zoneObserved(p))return;
         if(!run.plan.done()){
             if(run.plan.contains(p))run.cells.echoed.put(p.immutable(),state);
             return;
@@ -827,7 +842,7 @@ public final class GhastBuilder {
         if(run.workHeightKnown)state.put("workingHeight",run.motion.workY);
         else if(main==run.resumeLayer && Double.isFinite(run.resumeHeight))state.put("workingHeight",run.resumeHeight);
         if(!run.mapSession.checkpoint(state,run.journal) && run.totalTargets>=0){
-            state.put("remainingBlocks",run.cells.targets.values().stream().mapToLong(Map::size).sum());state.put("confirmed",run.confirmed);
+            state.put("remainingBlocks",run.remainingBlocks());state.put("confirmed",run.confirmed);
         }
         if(run.phase().equals("complete"))state.put("totalTargets",run.mapSession.total(run.totalTargets));
         if(run.stock.supply!=null) {state.put("unresolvedOrder",run.stock.supply.pending());state.put("order",run.stock.supply.pendingOrder());state.put("supply",run.stock.supply.checkpoint());}
@@ -962,7 +977,7 @@ public final class GhastBuilder {
         while(rows.hasNext()) {
             var row=rows.next();
             if(row.getValue().isEmpty()) {
-                recordLocal("layer_completed",Map.of("layer",row.getKey(),"confirmed",confirmed+completed.size()));
+                if(!plan.zoned())recordLocal("layer_completed",Map.of("layer",row.getKey(),"confirmed",confirmed+completed.size()));
                 rows.remove();
             }
         }

@@ -41,7 +41,7 @@ public final class BuildCheckCache {
         boolean interruptedBeforeScan=!flag(result,"scanComplete")&&!result.has("materials");
         boolean invalidScene=sceneFailure(result)||HubCloudApi.number(result,"unknown",0)>0||HubCloudApi.number(result,"unknownCost",0)>0
             ||!interruptedBeforeScan&&!Objects.equals(result.get("materials"),previous.get("materials"));
-        for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost","unsupportedSource")){
+        for(String key:List.of("materials","warehouseQuote","inventoryBaseline","materialsQueriedAt","scanAt","sceneKey","scanComplete","totalTargets","remaining","unknown","unknownCost","unsupportedSource","unverifiedZones")){
             if(!sameOwner&&Set.of("warehouseQuote","inventoryBaseline","materialsQueriedAt").contains(key)){result.remove(key);continue;}
             if(previous.has(key))result.add(key,previous.get(key).deepCopy());else result.remove(key);
         }

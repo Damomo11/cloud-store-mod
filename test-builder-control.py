@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Replay compiled construction stages with isolated input, inventory and receipt boundaries."""
 from pathlib import Path
+from test_targets import compiled_target
 import os
 import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent
 target = os.environ.get('HUB_MC_TARGET', '26.3')
-compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
+compiled = compiled_target(target)
 classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_text()
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 classes = root / 'build/test-builder-control' / target / 'classes'
