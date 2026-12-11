@@ -100,6 +100,9 @@ public final class HubProjectSyncTest {
         progress(p.id(),80,false);refresh(sync);check(!GhastBuilder.active()&&BuildProjects.store.get(p.id())==null,"settled deleted building was not stopped and archived");
     }
     public static void main(String[] args)throws Exception{
+        var serverRow=JsonParser.parseString(Files.readString(Path.of(args[0]))).getAsJsonObject();
+        var serverLink=BuildSharedProjects.link(serverRow,owner("123456789"),"");long until=HubCloudApi.number(serverLink,"leaseUntil",0)*1000;
+        check(until>System.currentTimeMillis()&&until-Instant.parse(serverRow.get("updatedAt").getAsString()).toEpochMilli()>59000,"real Python server lease became expired when parsed by the exact integer client contract");
         handoffAndIndependentBuildings();delayedAcknowledgementAndLoginChange();expiredLeaseAndOriginalOrder();pendingDeletionIsDurable();cancellationDuringRequest();unboundRefresh();deletedBuildingRetainsOriginalOrder();
         System.out.println("PROJECT_SYNC_OK asynchronous lease-before-start, independent buildings, account handoff, late acknowledgements, QQ isolation, lease expiry, original orders and durable deletions");
     }

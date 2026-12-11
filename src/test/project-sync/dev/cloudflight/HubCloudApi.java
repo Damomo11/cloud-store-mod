@@ -19,7 +19,7 @@ public final class HubCloudApi {
         }
     }
     public static String text(JsonObject o,String key,String fallback){return o!=null&&o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsString():fallback;}
-    public static long number(JsonObject o,String key,long fallback){return o!=null&&o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsLong():fallback;}
+    public static long number(JsonObject o,String key,long fallback){try{return o!=null&&o.has(key)&&!o.get(key).isJsonNull()?o.get(key).getAsBigDecimal().longValueExact():fallback;}catch(RuntimeException invalid){return fallback;}}
     public static boolean flag(JsonObject o,String key){return o!=null&&o.has(key)&&o.get(key).isJsonPrimitive()&&o.get(key).getAsBoolean();}
     public static JsonArray array(JsonObject o,String key){return o!=null&&o.has(key)&&o.get(key).isJsonArray()?o.getAsJsonArray(key):new JsonArray();}
 }

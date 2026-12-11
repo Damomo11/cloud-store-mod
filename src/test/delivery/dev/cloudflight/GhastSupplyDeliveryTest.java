@@ -17,15 +17,15 @@ public final class GhastSupplyDeliveryTest {
         }
         var s=direct?GhastSupply.direct(Map.of(item,needed),false):new GhastSupply(Map.of(item,needed),false);set(s,"stock",inventory);var method=GhastSupply.class.getDeclaredMethod("allocate");method.setAccessible(true);method.invoke(s);return s;
     }
-    static void failedSourceOrder()throws Exception{
+    static void failedReviewedOrder()throws Exception{
         var cloud=FlightClient.instance().cloud;
-        for(long received:new long[]{0,21}){
-            var saved=start().checkpoint();String reason="操作失败：源潜影盒已不在原背包槽位。";
+        for(String reason:List.of("操作失败：源潜影盒已不在原背包槽位。","操作失败：cushion Shift dismount was not confirmed"))for(long received:new long[]{0,21}){
+            var saved=start().checkpoint();
             saved.addProperty("requestId","cb9a5983-5554-4b04-8370-161801b6900c");
             saved.addProperty("deliveryKind","FAILED");saved.addProperty("deliveryMessage",reason);saved.addProperty("fatal",reason);
             var original=GhastSupply.recover(saved);GhastInventory.have=Map.of(Items.STONE,received);
             cloud.active=true;original.tick();
-            check(original.pending()&&!original.ready()&&cloud.posts==0,"failed source order closed while the bot was active");
+            check(original.pending()&&!original.ready()&&cloud.posts==0&&cloud.requests>0,"failed original order skipped a fresh task query or closed while active: "+reason);
             cloud.active=false;set(original,"next",0L);original.tick();
             check(original.pending(),"failed source order skipped the fresh idle and receipt window");
             var window=get(original,"deliveryWindow");long stable=System.currentTimeMillis()-6000;
@@ -34,6 +34,23 @@ public final class GhastSupplyDeliveryTest {
             check((long)get(original,"receivedCount")==received,"failed source order invented delivered materials");
             check(GhastBuilder.events.contains("failed_withdrawal_reconciled"),"missing failed-source reconciliation record");
         }
+        var saved=start().checkpoint();saved.addProperty("deliveryKind","FAILED");saved.addProperty("deliveryMessage","操作失败：cushion Shift dismount was not confirmed");saved.addProperty("fatal","原单实物恢复未完成");
+        var retained=GhastSupply.recover(saved);
+        try{retained.tick();throw new AssertionError("a different fatal error was cleared by a known delivery message");}catch(IllegalStateException expected){check(retained.pending()&&cloud.requests==0&&cloud.posts==0,"unreviewable fatal error changed the original order");}
+        saved.addProperty("fatal",saved.get("deliveryMessage").getAsString());saved.addProperty("trackedRequest",true);saved.addProperty("requestId",UUID.randomUUID().toString());
+        retained=GhastSupply.recover(saved);
+        try{retained.tick();throw new AssertionError("tracked failure bypassed authoritative receipt verification");}catch(IllegalStateException expected){check(retained.pending()&&cloud.requests==0&&cloud.posts==0,"tracked failed order was resubmitted or cleared");}
+        System.out.println("FAILED_ORDER_REVIEW_OK source box and cushion dismount, zero/partial pickup, fresh active/idle proof, stable receipt, no reissue and unrelated fatal protection");
+    }
+    static void capturedCushionOrder(java.nio.file.Path fixtures)throws Exception{
+        start();var cloud=FlightClient.instance().cloud;
+        var saved=JsonParser.parseString(java.nio.file.Files.readString(fixtures.resolve("cushion-failed-633.json"))).getAsJsonObject();saved.addProperty("started",System.currentTimeMillis()-120000);
+        var original=GhastSupply.recover(saved);original.tick();
+        check(original.pending()&&cloud.requests>0&&cloud.posts==0,"captured 633-item failure did not freshly query the original task");
+        var window=get(original,"deliveryWindow");long settled=System.currentTimeMillis()-6000;set(window,"idleAt",settled);set(window,"changeAt",settled);set(original,"next",0L);original.tick();
+        check(original.ready()&&!original.pending()&&(long)get(original,"receivedCount")==0&&cloud.posts==0,"captured failure closed with fabricated receipts or sent another withdrawal");
+        check(original.checkpoint().getAsJsonObject("expected").entrySet().stream().mapToLong(e->e.getValue().getAsLong()).sum()==633,"captured original quantities changed");
+        System.out.println("CAPTURED_CUSHION_633_OK 22 material types, zero receipt, fresh idle proof, stable close, original quantities retained and zero withdrawal/craft requests");
     }
     static GhastSupply start()throws Exception{
         var cloud=FlightClient.instance().cloud;cloud.active=false;cloud.busyFlag=false;cloud.requests=cloud.posts=0;GhastInventory.have=GhastInventory.boxed=Map.of();GhastBuilder.events.clear();
@@ -217,7 +234,7 @@ public final class GhastSupplyDeliveryTest {
         try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
-        failedSourceOrder();cathedralOriginal();
+        failedReviewedOrder();capturedCushionOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");
