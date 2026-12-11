@@ -37,7 +37,7 @@ public final class BuildProjects {
     private static Path root(){return storageRoot==null?FabricLoader.getInstance().getConfigDir().resolve("flight-console"):storageRoot;}
     static Path projectRoot(BuildProjectData.Project p){return root().resolve("build-runs").resolve(p.scope()).resolve("projects").resolve(p.id());}
     private BuildProjects() {}
-    public static boolean supported(){return dev.cloudflight.compat.PrinterCapabilities.supported();}
+    public static boolean supported(){return dev.cloudflight.compat.PrinterCapabilities.buildingSupported();}
     public static BuildProjectData data(){
         if(data==null)data=new BuildProjectData(root().resolve("build-projects.json"));
         return data;

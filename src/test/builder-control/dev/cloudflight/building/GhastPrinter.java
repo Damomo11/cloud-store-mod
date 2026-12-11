@@ -1,6 +1,10 @@
 package dev.cloudflight.building;
 /** Hardware boundary only; no printer, rendering or window is enabled. */
 public final class GhastPrinter {
+    boolean enabled;
+    public boolean usesEmt(){return false;}
+    public boolean mining(){return false;}
+    public void disableProtocol(){}
     public static boolean protocolRejected(net.minecraft.world.level.block.state.BlockState wanted,net.minecraft.world.level.block.state.BlockState actual){
         return actual.is(wanted.getBlock()) && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD;
     }
@@ -8,7 +12,7 @@ public final class GhastPrinter {
     public void refreshProjection(){}
     public void refreshProjection(net.minecraft.core.BlockPos pos){}
     public int pauses,prints,displayedLayer=Integer.MIN_VALUE;
-    public void pause(){pauses++;}
-    public void print(){prints++;}
+    public void pause(){enabled=false;pauses++;}
+    public void print(){enabled=true;prints++;}
     public void layer(int y){pause();displayedLayer=y;}
 }

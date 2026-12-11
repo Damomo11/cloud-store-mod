@@ -18,6 +18,9 @@ final class GhastTargetWorld {
 
 final class GhastPrinter {
     boolean enabled;
+    public boolean usesEmt(){return false;}
+    public boolean mining(){return false;}
+    public void disableProtocol(){}
     public void print(){enabled=true;}
     public void pause(){enabled=false;}
     public void close(){pause();}

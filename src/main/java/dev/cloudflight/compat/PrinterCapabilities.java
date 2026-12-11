@@ -18,6 +18,7 @@ public final class PrinterCapabilities {
     }
     public static boolean supported() {
         var fabric=FabricLoader.getInstance();
+        if(BuildTarget.MINECRAFT.equals("26.2"))return false;
         if(!fabric.isModLoaded("litematica")||!fabric.isModLoaded("litematica-printer"))return false;
         if(BuildTarget.MINECRAFT.startsWith("1."))return false;
         if(BuildTarget.MINECRAFT.equals("26.3"))return method("me.aleksilassila.litematica.printer.compat26_3.PrinterAccess","configure","(I)V")
@@ -25,6 +26,10 @@ public final class PrinterCapabilities {
         return method("me.aleksilassila.litematica.printer.utils.ConfigUtils","isPrinterEnable","()Z")
             && method("me.aleksilassila.litematica.printer.printer.ActionManager","clearQueue","()V")
             && fabric.getModContainer("litematica-printer").orElseThrow().getMetadata().getVersion().getFriendlyString().startsWith("1.4-EMT+");
+    }
+    public static boolean buildingSupported(){
+        var fabric=FabricLoader.getInstance();
+        return BuildTarget.MINECRAFT.equals("26.2")?fabric.isModLoaded("litematica") && !fabric.isModLoaded("litematica-printer"):supported();
     }
     public static String unavailableReason(){
         var fabric=FabricLoader.getInstance();

@@ -12,6 +12,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.gizmos.TextGizmo;
@@ -21,6 +22,9 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 
 /** Client tick coordinator for one selected projection and one Happy Ghast. */
 public final class GhastBuilder {
@@ -37,6 +41,13 @@ public final class GhastBuilder {
     private GhastBuildJournal journal;
     GhastProjectionPlan plan;
     GhastPrinter printer;
+    boolean emtBackend(){return printer!=null && printer.usesEmt();}
+    public static boolean usesEmt(){var run=instance;return run!=null && run.emtBackend();}
+    boolean mining(){return emtBackend()?printer.mining():executor.mining();}
+    private record EmtClick(BlockPos pos,BlockState wanted,BlockState before,boolean protocol,Item held,BlockHitResult hit,int slot,int tick){}
+    private EmtClick pendingEmtClick;
+    private final Set<ServerboundUseItemOnPacket> emtReceipts=Collections.newSetFromMap(new IdentityHashMap<>());
+    void beginClickTick(){pendingEmtClick=null;if(!emtReceipts.isEmpty())emtReceipts.clear();}
     final BuildCellLedger cells=new BuildCellLedger();
     final MapArtSession mapSession=new MapArtSession(this);
     boolean explicitRepair;
@@ -114,17 +125,70 @@ public final class GhastBuilder {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> pause("客户端退出"));
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(GhastBuilder::beforeUse);
     }
-    static net.minecraft.world.InteractionResult beforeUse(net.minecraft.world.entity.player.Player player,net.minecraft.world.level.Level world,
-            net.minecraft.world.InteractionHand hand,net.minecraft.world.phys.BlockHitResult hit){
-        if(player!=MC.player || !permits())return net.minecraft.world.InteractionResult.PASS;
-        return instance.executor.dispatching?net.minecraft.world.InteractionResult.PASS:net.minecraft.world.InteractionResult.FAIL;
+    static InteractionResult beforeUse(net.minecraft.world.entity.player.Player player,net.minecraft.world.level.Level world,
+            InteractionHand hand,BlockHitResult hit){
+        if(player!=MC.player || !permits())return InteractionResult.PASS;
+        var run=instance;
+        if(run.executor.dispatching)return InteractionResult.PASS;
+        if(!run.emtBackend())return InteractionResult.FAIL;
+        run.pendingEmtClick=null;
+        if(hand!=InteractionHand.MAIN_HAND || world!=MC.level)return InteractionResult.FAIL;
+        var click=run.emtClick(hit);
+        if(click==null)return InteractionResult.FAIL;
+        var pos=click.pos();
+        if(GhastBlockInteraction.difference(click.wanted(),click.before())==GhastBlockInteraction.Kind.USE && run.freshIntent(pos)
+                || run.cells.awaitingProtocol(pos,run.ticks))return InteractionResult.FAIL;
+        if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){
+            if(!run.mapSession.rejectProbe(pos))run.deferUnchanged(pos,"连续8次交互未取得进展");
+            return InteractionResult.FAIL;
+        }
+        run.pendingEmtClick=click;return InteractionResult.PASS;
+    }
+    private EmtClick emtClick(BlockHitResult hit){
+        var player=MC.player;var world=MC.level;var held=player.getMainHandItem().getItem();
+        var pos=hit.getBlockPos();var wanted=targetAt(pos);var before=world.getBlockState(pos);
+        var neighbor=pos.relative(hit.getDirection());var neighborTarget=targetAt(neighbor);
+        var required=wanted==null?ItemStack.EMPTY:stock.requiredItem(pos,wanted);
+        if(wanted==null || plan.matchesAt(pos,wanted,before) || !required.isEmpty() && !required.is(held)
+                && neighborTarget!=null && !plan.matchesAt(neighbor,neighborTarget,world.getBlockState(neighbor))){
+            pos=neighbor;wanted=neighborTarget;before=world.getBlockState(pos);
+        }
+        if(wanted==null || plan.matchesAt(pos,wanted,before) || !onPass(pos) || !placeable(pos,wanted)
+                || player.isPassenger() && !pos.equals(hit.getBlockPos()) && GhastPlacement.interactiveSupport(player,hit.getBlockPos())
+                || mapArt() && !mapSession.canAttempt(pos,wanted,before))return null;
+        return new EmtClick(pos.immutable(),wanted,before,pos.equals(hit.getBlockPos()) && usesAirProtocol(pos,wanted),held,hit,player.getInventory().getSelectedSlot(),ticks);
     }
     public static boolean active(){return running;}
     public static void sentUse(net.minecraft.network.protocol.Packet<?> packet){
         if(!running || instance==null || !MC.isSameThread())return;
-        if(packet instanceof net.minecraft.network.protocol.game.ServerboundUseItemOnPacket use && MinecraftCompat.hand(use)==net.minecraft.world.InteractionHand.MAIN_HAND)
-            instance.executor.sentUse(MinecraftCompat.hit(use));
-        else if(packet instanceof net.minecraft.network.protocol.game.ServerboundUseItemPacket)instance.executor.sentUse(null);
+        var run=instance;
+        if(packet instanceof ServerboundUseItemOnPacket use && MinecraftCompat.hand(use)==InteractionHand.MAIN_HAND){
+            var hit=MinecraftCompat.hit(use);
+            if(run.executor.dispatching || !run.emtBackend()){run.executor.sentUse(hit);return;}
+            if(!permits() || !run.emtReceipts.add(use))return;
+            var click=run.pendingEmtClick;
+            if(click!=null && click.tick()==run.ticks && sameHit(click.hit(),hit))run.pendingEmtClick=null;
+            else click=run.emtClick(hit);
+            if(click==null || run.targetAt(click.pos())!=click.wanted())return;
+            var pos=click.pos();var before=click.before();
+            var adjustment=GhastBlockInteraction.difference(click.wanted(),before)==GhastBlockInteraction.Kind.USE?before:null;
+            run.recordClick(pos,adjustment,click.protocol(),click.held(),hit,click.slot());
+            if(run.mapArt())run.mapSession.attempted(pos);
+            if(click.held() instanceof BlockItem && before.canBeReplaced()){run.lastMaterialTarget=pos;run.lastPrintMaterial=click.held();}
+        }else if(packet instanceof net.minecraft.network.protocol.game.ServerboundUseItemPacket)run.executor.sentUse(null);
+    }
+    private static boolean sameHit(BlockHitResult first,BlockHitResult second){
+        return first==second || first.getBlockPos().equals(second.getBlockPos()) && first.getDirection()==second.getDirection()
+            && first.isInside()==second.isInside() && first.getLocation().equals(second.getLocation());
+    }
+    void recordClick(BlockPos pos,BlockState adjustment,boolean protocol,Item item,BlockHitResult hit,int slot){
+        int attempt=cells.recordIntent(pos,ticks,adjustment,protocol);
+        if(mapSession.sampleIntent(attempt)){
+            var point=hit.getLocation();
+            recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),"face",hit.getDirection().name(),
+                "hit",List.of(point.x,point.y,point.z),"inside",hit.isInside(),"nativePlacement",!protocol,"slot",slot,
+                "item",net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString(),"attempt",attempt,"tick",ticks));
+        }
     }
     static boolean mergingInventory(){var run=instance;return running && run!=null && run.stock.inventory.merging();}
     public static boolean pendingOrder(){return instance!=null && instance.stock.supply!=null && instance.stock.supply.pending();}
@@ -856,7 +920,10 @@ public final class GhastBuilder {
     static final class NoSupplySpace extends IllegalStateException {
         NoSupplySpace(String message){super(message);}
     }
-    void configureDriving(){motion.continuous=printer.continuous() && !cells.shouldRejectAirProtocol();flight.fixedCamera(true);}
+    void configureDriving(){
+        if(cells.shouldRejectAirProtocol())printer.disableProtocol();
+        motion.continuous=printer.continuous() && !cells.shouldRejectAirProtocol();flight.fixedCamera(true);
+    }
     boolean usesAirProtocol(BlockPos pos,BlockState wanted){
         var actual=MC.level.getBlockState(pos);
         return motion.continuous && actual.canBeReplaced() && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.REBUILD && !nativePlacement(pos,wanted)
@@ -923,7 +990,7 @@ public final class GhastBuilder {
         double radius=LayerSweep.radius(reach,vertical,.2);
         return Math.min(.34,Math.max(.06,radius*4/pending));
     }
-    private static int emptyHandSlot(net.minecraft.client.player.LocalPlayer player){
+    static int emptyHandSlot(net.minecraft.client.player.LocalPlayer player){
         var inventory=player.getInventory();
         if(inventory.getItem(inventory.getSelectedSlot()).isEmpty())return inventory.getSelectedSlot();
         for(int hotbar=0;hotbar<9;hotbar++)if(inventory.getItem(hotbar).isEmpty())return hotbar;

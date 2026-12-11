@@ -20,6 +20,7 @@ if not args.targets_only:
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft,)):
     print('Testing Minecraft',target,flush=True)
+    subprocess.run(['python3', str(root / 'test-emt-backend.py'), '--minecraft', target], check=True)
     subprocess.run(['python3', str(root / 'test-updater.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-update-history.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
     subprocess.run(['python3', str(root / 'test-building-material-work.py')], env={**os.environ, 'HUB_MC_TARGET':target}, check=True)
@@ -46,3 +47,5 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
         result = subprocess.run([str(java / 'java'), '-Djava.awt.headless=true', '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.' + test])
         if result.returncode:
             sys.exit(result.returncode)
+if args.minecraft == 'all':
+    subprocess.run(['python3', str(root / 'test-emt-backend.py'), '--minecraft', '26.2'], check=True)

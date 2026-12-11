@@ -54,7 +54,7 @@ public final class BuildInput {
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("flight_console","build_controls"),(graphics,delta)->render(graphics));
     }
-    public static boolean locked(){return dev.cloudflight.compat.PrinterCapabilities.supported() && Minecraft.getInstance().player!=null && GhastBuilder.active();}
+    public static boolean locked(){return dev.cloudflight.compat.PrinterCapabilities.buildingSupported() && Minecraft.getInstance().player!=null && GhastBuilder.active();}
     public static KeyMapping resumeKey(){return resumeKey;}
     public static KeyMapping observeKey(){return observeKey;}
     public static boolean canShare(KeyMapping mapping,KeyMapping other){

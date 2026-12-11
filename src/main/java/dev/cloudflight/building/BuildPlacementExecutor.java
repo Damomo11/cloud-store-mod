@@ -11,7 +11,7 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.*;
 
-/** Sole client-thread writer. Native printer mixins guard external EMT and observe receipts, not this planner. */
+/** Native executor, or just the fluid/empty-hand companion when EMT owns placement and mining. */
 final class BuildPlacementExecutor {
     private final GhastBuilder run;
     private final Minecraft mc=Minecraft.getInstance();
@@ -75,11 +75,13 @@ final class BuildPlacementExecutor {
     private static boolean matches(ItemStack stack,Item item){return item==Items.AIR?stack.isEmpty():stack.is(item)
         && (stack.isDamageableItem() || ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()));}
 
-    void tick(){
+    void tick(){tick(false);}
+    void tickEmtCompanion(){tick(true);}
+    private void tick(boolean companion){
         if(!mc.isSameThread())throw new IllegalStateException("施工交互必须在客户端主线程执行");
-        if(!GhastBuilder.active() || !run.printer.enabled || !GhastBuilder.permits()){stopMining();return;}
+        if(!GhastBuilder.active() || !run.printer.enabled || !GhastBuilder.permits()){if(!companion)stopMining();return;}
         var player=mc.player;var eye=player.getEyePosition();double reach=player.blockInteractionRange()-.15;
-        if(breaking!=null){
+        if(!companion && breaking!=null){
             var actual=mc.level.hasChunkAt(breaking)?mc.level.getBlockState(breaking):null;
             var protection=actual==null?null:GhastMiningGuard.protectionAt(mc.level,breaking,actual);
             if(protection!=null){
@@ -111,12 +113,15 @@ final class BuildPlacementExecutor {
             var actual=mc.level.getBlockState(pos);
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             var manual=run.plan.manualPlacementReason(pos,wanted,actual);
-            if(manual!=null){run.deferUnchanged(pos,manual);continue;}
+            if(manual!=null){if(!companion)run.deferUnchanged(pos,manual);continue;}
             if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks,run.mapArt()?3:1)){
                 if(run.cells.shouldRejectAirProtocol()){run.motion.rejectAirProtocol(pos,wanted);return;}
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
+            if(companion && (run.mapArt() || !GhastBuilder.stationaryPrinting() || run.mount().getDeltaMovement().lengthSqr()>.0004
+                    || !(kind==GhastBlockInteraction.Kind.FLUID || kind==GhastBlockInteraction.Kind.USE
+                        && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && GhastBuilder.emptyHandSlot(player)>=0)))continue;
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;
@@ -207,13 +212,7 @@ final class BuildPlacementExecutor {
             else mc.gameMode.useItemOn(mc.player,InteractionHand.MAIN_HAND,hit);
         }finally{dispatching=false;dispatchHit=null;}
         if(!packetSent)return false;
-        int attempt=run.cells.recordIntent(pos,run.ticks,before,protocol);
-        if(run.mapSession.sampleIntent(attempt)){
-            var point=hit.getLocation();
-            run.recordLocal("place_intent",Map.of("target",pos.toShortString(),"clicked",hit.getBlockPos().toShortString(),"face",hit.getDirection().name(),
-                "hit",List.of(point.x,point.y,point.z),"inside",hit.isInside(),"nativePlacement",!protocol,"slot",slot,
-                "item",net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString(),"attempt",attempt,"tick",run.ticks));
-        }
+        run.recordClick(pos,before,protocol,item,hit,slot);
         return true;
     }
 }

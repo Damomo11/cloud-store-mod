@@ -9,6 +9,8 @@ public final class OptionalMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {}
     public String getRefMapperConfig(){return null;}
     public boolean shouldApplyMixin(String targetClassName,String mixinClassName){
+        if(mixinClassName.endsWith("NativePrinterPacketsMixin") || mixinClassName.endsWith("NativePrinterUsePacketMixin")
+                || mixinClassName.endsWith("NativePrinterBlockItemAccessor") || mixinClassName.endsWith("NativePrinterBatchRenderMixin"))return PrinterCapabilities.buildingSupported();
         if(mixinClassName.contains("NativePrinter")||mixinClassName.endsWith("LegacyProjectionSaveMixin")||mixinClassName.endsWith("GhastMiningGuardMixin")||mixinClassName.endsWith("GhastProjectionWorldMixin"))return PrinterCapabilities.supported();
         return true;
     }

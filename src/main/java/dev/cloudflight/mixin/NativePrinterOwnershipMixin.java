@@ -13,6 +13,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class NativePrinterOwnershipMixin {
     @Inject(method="isPrinterEnable",at=@At("HEAD"),cancellable=true)
     private static void flightConsole$yieldToExecutor(CallbackInfoReturnable<Boolean> result){
-        if(GhastBuilder.active())result.setReturnValue(false);
+        if(GhastBuilder.active() && (!GhastBuilder.usesEmt() || !GhastBuilder.permits()))result.setReturnValue(false);
     }
 }

@@ -7,6 +7,7 @@ import java.util.*;
 import me.aleksilassila.litematica.printer.config.Configs;
 import me.aleksilassila.litematica.printer.enums.*;
 import me.aleksilassila.litematica.printer.printer.ActionManager;
+import me.aleksilassila.litematica.printer.utils.BreakUtils;
 import net.minecraft.core.*;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -34,8 +35,16 @@ public final class GhastPrinter {
         }catch(ClassNotFoundException optional){}
         var r=DataManager.getRenderLayerRange();mode=r.getLayerMode();axis=r.getAxis();layer=r.getLayerSingle();below=r.getLayerBelow();
         try {
-            bool(Configs.Core.WORK_SWITCH,false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
+            Configs.Core.WORK_SWITCH.setBooleanValue(false);bool(Configs.Core.AUTO_ENABLE_PRINTER,false);bool(Configs.Core.CHECK_PLAYER_INTERACTION_RANGE,true);
             option(Configs.Core.WORK_MODE,WorkingModeType.SINGLE);option(Configs.Core.WORK_MODE_TYPE,PrintModeType.PRINTER);
+            boolean v3=GhastPlacement.clientAllowsV3();
+            if(v3)option(fi.dy.masa.litematica.config.Configs.Generic.EASY_PLACE_PROTOCOL,fi.dy.masa.litematica.util.EasyPlaceProtocol.V3);
+            bool(Configs.Print.EASY_PLACE_PROTOCOL,v3);
+            option(Configs.Print.PRINT_SELECTION_TYPE,SelectionType.LITEMATICA_RENDER_LAYER);
+            bool(Configs.Print.PLACE_IN_AIR,true);bool(Configs.Print.BREAK_EXTRA_BLOCK,false);
+            option(Configs.Print.PLACE_DEFAULT_DIRECTION,DefaultPlaceDirectionType.NONE);
+            bool(Configs.Print.BREAK_WRONG_BLOCK,true);bool(Configs.Print.BREAK_WRONG_STATE_BLOCK,true);
+            bool(Configs.Placement.PRINT_USE_PACKET,false);
             bool(Configs.Placement.PRINT_CLOUD_STORE_REFILL,false);bool(Configs.Placement.PLACE_SAME_ITEM_FIRST,true);
             integer(Configs.Core.WORK_RANGE,(int)Math.ceil(net.minecraft.client.Minecraft.getInstance().player.blockInteractionRange()));
             integer(Configs.Placement.PLACE_BLOCKS_PER_TICK,4);integer(Configs.Placement.PLACE_INTERVAL,1);integer(Configs.Placement.ITEM_SWITCH_INTERVAL,2);
@@ -55,14 +64,17 @@ public final class GhastPrinter {
         range.setLayerBelow(y);
     }
     boolean enabled;
-    public void print(){enabled=true;Configs.Core.WORK_SWITCH.setBooleanValue(false);}
+    public boolean usesEmt(){return !Boolean.getBoolean("tslhub.nativeExecutor");}
+    public boolean mining(){return usesEmt() && (BreakUtils.INSTANCE.isNeedHandle() || BreakUtils.INSTANCE.hasActiveDestroyTarget());}
+    public void disableProtocol(){Configs.Print.EASY_PLACE_PROTOCOL.setBooleanValue(false);}
+    public void print(){enabled=true;Configs.Core.WORK_SWITCH.setBooleanValue(usesEmt());}
 
     public boolean continuous(){return GhastPlacement.clientAllowsV3();}
     public void pause(){enabled=false;Configs.Core.WORK_SWITCH.setBooleanValue(false);ActionManager.INSTANCE.clearQueue();}
     public void close() {
         if(closed)return;closed=true;
         try {
-            pause();
+            pause();BreakUtils.INSTANCE.resetRuntime();
             booleans.forEach(ConfigBoolean::setBooleanValue);options.forEach(ConfigOptionList::setOptionListValue);integers.forEach(ConfigInteger::setIntegerValue);
             var range=DataManager.getRenderLayerRange();range.setAxis(axis);range.setLayerMode(mode);range.setLayerSingle(layer);range.setLayerBelow(below);
         }finally{pause();}

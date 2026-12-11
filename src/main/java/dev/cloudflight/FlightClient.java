@@ -75,7 +75,7 @@ public final class FlightClient implements ClientModInitializer {
         repair = new RepairController(new MinecraftRepairDriver(this));
         instance = this;
         dev.cloudflight.reconnect.AutoReconnect.install();
-        if(dev.cloudflight.compat.PrinterCapabilities.supported()) {
+        if(dev.cloudflight.compat.PrinterCapabilities.buildingSupported()) {
             dev.cloudflight.building.GhastBuilder.install();
             dev.cloudflight.building.BuildInput.install();
         }
@@ -289,7 +289,7 @@ public final class FlightClient implements ClientModInitializer {
     }
     public void stop() {
         dev.cloudflight.reconnect.AutoReconnect.stop();
-        if(dev.cloudflight.compat.PrinterCapabilities.supported())
+        if(dev.cloudflight.compat.PrinterCapabilities.buildingSupported())
             dev.cloudflight.building.GhastBuilder.pause("玩家按下停止");
         if (repairing()) repair.stop("已停止修装备");
         if (!flying()) return;

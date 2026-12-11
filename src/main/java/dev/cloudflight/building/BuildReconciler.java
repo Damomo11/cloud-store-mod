@@ -15,8 +15,9 @@ final class BuildReconciler {
 
     void tick() {
         try {
+            session.beginClickTick();
             decide();
-            session.executor.tick();
+            if(session.emtBackend())session.executor.tickEmtCompanion();else session.executor.tick();
         }catch(Throwable failure) {
             boolean pending=session.stock.supply!=null && session.stock.supply.pending();
             try{
