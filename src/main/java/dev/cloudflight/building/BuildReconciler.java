@@ -6,6 +6,7 @@ import static dev.cloudflight.building.GhastBuilder.MC;
 
 import dev.cloudflight.FlightClient;
 import java.util.*;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.item.*;
 
@@ -257,6 +258,7 @@ final class BuildReconciler {
                 session.advanceLayer(next.get().getKey());
             }
         }
+        var layerTargets=session.cells.targets.get(session.layer);
         for(var entry:List.copyOf(session.cells.current.entrySet())){
             var pos=entry.getKey();var wanted=entry.getValue();
             if(!MC.level.hasChunkAt(pos) || session.freshIntent(pos))continue;
@@ -267,6 +269,11 @@ final class BuildReconciler {
             else if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.CONTEXT)
                 session.deferUnchanged(pos,"需方块实体数据、邻接条件或人工设置 · "+GhastBlockInteraction.outstanding(wanted,actual));
             else if(session.retryingLayer && !session.placeable(pos,wanted))session.deferPlacement(pos,"上层完成后仍不满足支撑或放置条件");
+            else if(!session.retryingLayer && !GhastPlacement.secondary(wanted) && !GhastProjectionPlan.requiresRepair(wanted,actual)
+                && Direction.stream().allMatch(direction->MC.level.hasChunkAt(pos.relative(direction)))
+                && !GhastProjectionPlan.canWork(MC.level,pos,wanted)
+                && !GhastProjectionPlan.hasSupport(new LayerProjectedView(MC.level,session.layer,layerTargets,session.cells.deferred::failed,pos),pos,wanted))
+                session.deferPlacement(pos,"当前层施工期间无有效支撑，待相关层完成后补放");
         }
         if(session.cells.current.isEmpty()){session.transition("choose","本批无法放置位置已记录，继续向上");return;}
         if(session.stock.awaitingConfirmation()){session.printer.pause();session.flight.coast();session.transition("confirm","本层已放置，等待服务端确认");return;}

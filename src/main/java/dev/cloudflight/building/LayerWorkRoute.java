@@ -6,6 +6,7 @@ import dev.cloudflight.building.LayerRoute.Point;
 
 /** Each block belongs to its first usable pass (or, for native interactions, its first usable stand). */
 final class LayerWorkRoute {
+    private static final double VERTICAL_BLOCKS_PER_SECOND=1;
     private final LayerRoute.Route route;
     final List<List<BlockPos>> batches = new ArrayList<>();
     final List<Boolean> raised = new ArrayList<>();
@@ -13,6 +14,7 @@ final class LayerWorkRoute {
     final double radius;
     final double upperRadius;
     final boolean sweeping;
+    private final double lift;
     private final Set<BlockPos> targets,stationary;
     private final Map<Long,List<BlockPos>> chunks = new HashMap<>();
     private final Map<BlockPos,Integer> owners = new HashMap<>();
@@ -61,7 +63,13 @@ final class LayerWorkRoute {
 
     LayerWorkRoute(Collection<BlockPos> cells,Point from,double radius,boolean sweeping,Set<BlockPos> parked,
                    Set<BlockPos> tall,double clearance,double upperRadius,double lift){
+        this(cells,from,radius,sweeping,parked,tall,clearance,upperRadius,lift,0);
+    }
+
+    LayerWorkRoute(Collection<BlockPos> cells,Point from,double radius,boolean sweeping,Set<BlockPos> parked,
+                   Set<BlockPos> tall,double clearance,double upperRadius,double lift,double entryOffset){
         this.radius=radius;this.start=from;this.upperRadius=upperRadius;this.sweeping=sweeping;
+        this.lift=lift;
         this.targets=Set.copyOf(cells);this.stationary=Set.copyOf(parked);
         var ordered=cells.stream().sorted(Comparator.<BlockPos>comparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX)).toList();
         for(var p:ordered)chunks.computeIfAbsent(key(p.getX()>>4,p.getZ()>>4),k->new ArrayList<>()).add(p);
@@ -88,7 +96,7 @@ final class LayerWorkRoute {
                     var entry=LayerSweep.at(a,b,lo);var end=LayerSweep.at(a,b,hi);
                     var nearby=along(entry,end,Math.max(radius,clearance));
                     var side=lowBypass(entry,end,nearby,tall,parked,clearance,radius);
-                    double sideCost=side.isEmpty()?Double.POSITIVE_INFINITY:length(entry,side)*.20412;
+                    double sideCost=LayerSweep.passSeconds(length(entry,side),0,0,0);
                     // Cover the sliver that a locally shortened interaction radius would leave behind.
                     var fringe=new ArrayList<Point>();var nativeFringe=new HashSet<Point>();
                     for(var p:nearby){
@@ -101,7 +109,7 @@ final class LayerWorkRoute {
                     var upper=new ArrayList<Point>();
                     if(upperRadius>0 && !fringe.isEmpty())upper.addAll(LayerSweep.plan(fringe,nativeFringe,entry,upperRadius).stops());
                     upper.add(end);
-                    if(!side.isEmpty() && (upperRadius<=0 || sideCost<=length(entry,upper)*.20412+2*lift)){
+                    if(!side.isEmpty() && (upperRadius<=0 || sideCost<=LayerSweep.passSeconds(length(entry,upper),0,0,0)+2*transitionSeconds(lift))){
                         for(var q:side)append(path,q,false,parked);
                     }else for(var q:upper)append(path,q,true,parked);
                     cursor=hi;
@@ -116,9 +124,34 @@ final class LayerWorkRoute {
             boolean high=!tall.isEmpty()&&upperRadius>0;
             append(path,LayerSweep.nearest(last,point(p),high?upperRadius:radius),high,parked);
         }
-        double length=0;var last=from;
-        for(var p:path){length+=last.distance(p);last=p;}
-        route=new LayerRoute.Route(List.copyOf(path),length);
+        if(sweeping && !tall.isEmpty() && upperRadius>0){
+            var upperPath=LayerSweep.plan(points,parkedPoints,from,upperRadius).stops();
+            if(travelSeconds(from,upperPath,Collections.nCopies(upperPath.size(),true),entryOffset)<travelSeconds(from,path,raised,entryOffset)){
+                path.clear();raised.clear();batches.clear();owners.clear();
+                for(var stop:upperPath)append(path,stop,true,parked);
+            }
+        }
+        route=new LayerRoute.Route(List.copyOf(path),length(from,path));
+    }
+
+    private static double transitionSeconds(double height){
+        return (2*GhastFlight.COAST_TICKS+GhastFlight.SETTLE_TICKS)/20+height/VERTICAL_BLOCKS_PER_SECOND;
+    }
+    private double heightSeconds(List<Boolean> heights,int first,double entryOffset){
+        if(first>=heights.size())return 0;
+        double adjustment=Math.abs((heights.get(first)?lift:0)-entryOffset);
+        double seconds=adjustment>GhastFlight.ARRIVAL_RADIUS?transitionSeconds(adjustment):0;
+        for(int leg=first+1;leg<heights.size();leg++)if(!heights.get(leg).equals(heights.get(leg-1)))seconds+=transitionSeconds(lift);
+        return seconds;
+    }
+    private double travelSeconds(Point from,List<Point> path,List<Boolean> heights,double entryOffset){
+        double seconds=heightSeconds(heights,0,entryOffset);
+        var previous=from;var start=from;
+        for(var end:path){
+            seconds+=LayerSweep.passSeconds(start.distance(end),0,LayerSweep.turn(previous,start,end),0);
+            previous=start;start=end;
+        }
+        return seconds;
     }
 
     private static double length(Point start,List<Point> path){
@@ -188,14 +221,13 @@ final class LayerWorkRoute {
         double lastRadius=path.isEmpty()?currentRadius:radiusAt(path.size()-1);
         return lastRadius>0 && Math.max(0,a.distance(target)-lastRadius)<best ? path.size() : at;
     }
-    double remainingSeconds(Point from,int first,Set<BlockPos> pending,double climb){
-        double seconds=0;int counted=0;
+    double remainingSeconds(Point from,int first,Set<BlockPos> pending,double entryOffset){
+        double seconds=heightSeconds(raised,first,entryOffset);int counted=0;
         Point previous=from,a=from;
         for(int i=first;i<batches.size();i++){
             var end=route.stops().get(i);int blocks=0,nativeClicks=0;
             for(var p:batches.get(i))if(pending.contains(p)){blocks++;if(stationary.contains(p))nativeClicks++;}
             seconds+=LayerSweep.passSeconds(a.distance(end),blocks,LayerSweep.turn(previous,a,end),nativeClicks);
-            if(i>0 && raised.get(i)!=raised.get(i-1))seconds+=climb;
             counted+=blocks;previous=a;a=end;
         }
         return seconds+LayerSweep.passSeconds(0,Math.max(0,pending.size()-counted),0,0);

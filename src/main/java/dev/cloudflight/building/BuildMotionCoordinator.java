@@ -34,7 +34,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     Vec3 seatOffset;
     final Set<BlockPos> tallCells=new HashSet<>();
     int activeLeg=-1;
-    double cruiseLimit=.34;
+    double cruiseLimit=GhastFlight.CRUISE_SPEED;
     int cruiseLimitTick=-1;
     BlockPos repairTarget;
     GhastHorizontalRoute.Search repairSearch;
@@ -88,7 +88,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     double remainingSeconds(){
         int first=Math.max(0,Math.min(stop-1,workRoute.batches.size()));
         var pending=new HashSet<>(session.cells.current.keySet());pending.addAll(session.cells.nextBatch.keySet());
-        double travel=workRoute.remainingSeconds(eyePoint(),first,pending,Math.abs(upperWorkY-baseWorkY));
+        double travel=workRoute.remainingSeconds(eyePoint(),first,pending,session.mount().getY()-baseWorkY);
         if(session.liveTarget!=null)travel+=.20412*Math.max(0,eyePoint().distance(LayerWorkRoute.point(session.liveTarget))-workRoute.radius);
         return travel+LayerSweep.receiptSeconds(session.refillStops.size(),session.layerSupplyCycles==0);
     }
@@ -166,7 +166,8 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             var body=ghast.getBoundingBox();
             double clearance=Math.hypot(body.getXsize()/2+.8,body.getZsize()/2+.8)+offset.horizontalDistance();
             double upper=tallCells.isEmpty()?radius:Math.min(radius,radiusAt(upperWorkY));
-            workRoute=new LayerWorkRoute(session.cells.current.keySet(),from,radius,effectiveContinuous()&&!session.retryingLayer,parked,tallCells,clearance,upper,upperWorkY-baseWorkY);
+            workRoute=new LayerWorkRoute(session.cells.current.keySet(),from,radius,effectiveContinuous()&&!session.retryingLayer,parked,
+                tallCells,clearance,upper,upperWorkY-baseWorkY,ghast.getY()-baseWorkY);
             route=workRoute.route().stops();stop=0;activeLeg=session.stock.refillLeg=-1;
             session.stock.planRefills(GhastInventory.counts(false));estimateLater();session.etaTick=session.ticks-20;
         }
@@ -203,6 +204,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var work=routeFor(radius);
         var planned=session.cells.nextBatch.isEmpty()?work.route():work.prefixRoute(session.cells.current.keySet());
         route=planned.stops();session.stock.planRefills(loose);estimateLater();session.etaTick=session.ticks-20;
+        if(stop<route.size()){workY=legHeight(stop);radius=work.radiusAt(stop);}
         session.lastProgress=session.ticks;session.localVisibleSince=0;
         var heightTarget=GhastFlight.heightTarget(ghast.position(),workY);
         var entry=heightTarget==null?List.<Vec3>of():layerEntryPath(heightTarget,stop<route.size()?route.get(stop):null);
@@ -491,6 +493,19 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         }
         return true;
     }
+    private boolean lowerRetryView(BlockPos target,double eyeHeight){
+        var from=session.mount().position();
+        double lower=Vec3.atCenterOf(target).y-eyeHeight;
+        if(workY<=lower+GhastFlight.ARRIVAL_RADIUS)return false;
+        var entry=layerEntryPath(new Vec3(from.x,lower,from.z),LayerWorkRoute.point(target));
+        if(entry.isEmpty()){
+            if(!entryUnloaded)return false;
+            repairTarget=target;session.waitForChunk("repair_area","等待补放换位通道区块加载");return true;
+        }
+        workY=lower;
+        session.recordLocal("retry_view_descent",Map.of("position",target.toShortString(),"fromY",from.y,"workY",workY));
+        enterLayer(entry,"当前高度没有可见交互面，安全下降后重新核对");return true;
+    }
     boolean prepareRepairRoute(){
         if(repairTarget==null)return false;
         if(!repairTarget.equals(missedFaceTarget))missedFaceTarget=null;
@@ -548,18 +563,20 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             else session.faultEvent(LOCAL_RECOVER,"repair_scene_retry",Map.of("position",repairTarget.toShortString(),"ticks",session.age));
             return true;
         }
-        String reason=switch(repairSearch.outcome()){
+        var outcome=repairSearch.outcome();
+        String reason=switch(outcome){
             case NO_VIEW->rangeOnly?"当前高度与距离内没有快速打印交互落点":"当前高度与距离内没有可见交互落点";
             case NO_CLEAR_STAND->"可见交互位置未通过乐魂与骑乘者净空检查";
             case START_BLOCKED->"当前位置无法连接到水平通道";
             case NODE_LIMIT,TIME_LIMIT->"补放搜索预算耗尽，未证实目标不可达";
             default->"可见交互落点与当前位置之间没有已核实的水平通道";
         };
-        boolean noPath=repairSearch.outcome()==GhastHorizontalRoute.Outcome.NO_PATH;
-        boolean budget=repairSearch.outcome()==GhastHorizontalRoute.Outcome.NODE_LIMIT||repairSearch.outcome()==GhastHorizontalRoute.Outcome.TIME_LIMIT;
-        boolean blocked=repairSearch.outcome()==GhastHorizontalRoute.Outcome.START_BLOCKED;
+        boolean noPath=outcome==GhastHorizontalRoute.Outcome.NO_PATH;
+        boolean budget=outcome==GhastHorizontalRoute.Outcome.NODE_LIMIT||outcome==GhastHorizontalRoute.Outcome.TIME_LIMIT;
+        boolean blocked=outcome==GhastHorizontalRoute.Outcome.START_BLOCKED;
         var points=repairSearch.result();var repaired=repairTarget;repairTarget=null;repairSearch=null;
         if(points.isEmpty()){
+            if(session.retryingLayer && !rangeOnly && outcome==GhastHorizontalRoute.Outcome.NO_VIEW && lowerRetryView(repaired,eyeOffset.y))return true;
             if(blocked || (budget || noPath)
                     && blockedDeparture!=null && ghast.position().distanceToSqr(blockedDeparture)<.75*.75){
                 if(liftDeparture(repaired))return true;

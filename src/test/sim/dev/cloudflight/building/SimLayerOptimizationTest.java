@@ -1,0 +1,141 @@
+package dev.cloudflight.building;
+
+import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import static dev.cloudflight.building.BuildSimEngine.check;
+import static dev.cloudflight.building.SimClient.*;
+
+final class SimLayerOptimizationTest {
+    private static final double MEASURED_RIDE_ACCELERATION=.03348227;
+    static void run(int limit)throws Throwable{
+        supportBeforeWork(limit);
+        flyToStand(limit,false);flyToStand(limit,true);
+        for(int delay=0;delay<=3;delay++)descend(limit,delay);
+        heightPlans();
+    }
+
+    private static void supportBeforeWork(int limit)throws Throwable{
+        var sim=new BuildSimEngine("layer_support_filter",1,limit);sim.maxDelay=2;
+        var plain=new BlockPos(0,64,0);var wall=plain.east(3);
+        var wallTorch=wall.north();var ladder=wall.south();var lantern=plain.east(7);
+        var sign=plain.east(9);var floatingTorch=plain.east(12);
+        var stone=Blocks.STONE.defaultBlockState();
+        var torch=Blocks.WALL_TORCH.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING,Direction.NORTH);
+        var rung=Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING,Direction.SOUTH);
+        var hanging=Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+        blueprint.putAll(Map.of(plain,stone,wall,stone,wallTorch,torch,ladder,rung,lantern,hanging,lantern.above(),stone,
+            sign,Blocks.OAK_HANGING_SIGN.defaultBlockState(),sign.above(),stone,floatingTorch,Blocks.TORCH.defaultBlockState()));
+        blocks.put(plain.below(),stone);blocks.put(wall.below(),stone);
+
+        var wet=Blocks.WATER.defaultBlockState();
+        var view=new LayerProjectedView(mc.level,plain.getY(),Map.of(plain,stone,wall,stone,lantern,wet,lantern.above(),stone,floatingTorch,wet),
+            floatingTorch::equals,plain);
+        check(view.getBlockState(plain).isAir() && view.getBlockState(floatingTorch).isAir() && view.getFluidState(floatingTorch).isEmpty()
+            && view.getBlockState(lantern.above()).isAir() && view.getBlockState(plain.below())==stone
+            && view.getFluidState(lantern)==wet.getFluidState(),"layer view leaked its overlay across a floor, self or a permanent failure");
+        check(new LayerProjectedView(mc.level,plain.getY(),null,ignored->false,plain).getBlockState(wall).isAir(),"missing layer did not delegate");
+
+        var deferred=Set.of(lantern,sign,floatingTorch);
+        var ordinary=Set.of(plain,wall,wallTorch,ladder);
+        boolean sawWork=false,sawStop=false,sawRetry=false;
+        sim.start();
+        while(time<limit && GhastBuilder.active()){
+            sim.tick();
+            if(sim.run.layer==plain.getY() && !sim.run.retryingLayer && sim.run.motion.workRoute!=null){
+                var work=sim.run.motion.workRoute;
+                check(deferred.stream().noneMatch(pos->work.owner(pos)>=0),"unsupported target acquired a layer waypoint");
+                if(!sawWork){
+                    check(ordinary.stream().allMatch(pos->work.owner(pos)>=0),"projected side supports were also deferred");
+                    check(sim.run.stock.currentWindow.equals(Map.of(Items.STONE,2L,Items.TORCH,1L,Items.LADDER,1L)),
+                        "wrong first-layer material window: "+sim.run.stock.currentWindow);
+                    check(sim.count("route_planned")==0 && sim.count("placement_deferred")==deferred.size()
+                        && sim.run.cells.deferred.entries().stream().allMatch(entry->deferred.contains(entry.pos())
+                            && entry.state().equals("waiting") && entry.reason().contains("当前层施工期间")),"support was not deferred before planning");
+                    sawWork=true;
+                }
+                if(sim.count("route_planned")>0)sawStop=true;
+                check(!sim.run.stock.currentWindow.containsKey(Items.LANTERN) && !sim.run.stock.currentWindow.containsKey(Items.OAK_HANGING_SIGN)
+                    && sim.run.stock.currentWindow.getOrDefault(Items.TORCH,0L)<=1,"unsupported target entered the first layer's demand");
+            }
+            if(sim.run.retryingLayer){
+                check(sim.serverState(lantern.above())==stone && sim.serverState(sign.above())==stone,"retry started before real ceiling support");
+                check(ordinary.stream().allMatch(pos->sim.run.plan.matchesAt(pos,blueprint.get(pos),sim.serverState(pos))),"same-layer target was not built before retry");
+                sawRetry=true;
+            }
+        }
+        check(sim.machine.state()==GhastBuildMachine.State.COMPLETE && sawWork && sawStop && sawRetry && collisions==0,
+            "support-filter replay did not complete: "+sim.run.status+" "+sim.journal.lastFault);
+        for(var pos:List.of(lantern,sign))check(sim.run.plan.matchesAt(pos,blueprint.get(pos),sim.serverState(pos)),
+            "upper support did not restore "+pos+": "+sim.serverState(pos)+" ledger="+sim.run.cells.deferred.entries()+" events="+sim.journal.events);
+        check(sim.run.cells.deferred.failures()==1 && sim.run.cells.deferred.failed(floatingTorch) && sim.serverState(floatingTorch).isAir(),
+            "permanently unsupported torch escaped the retry ledger");
+        System.out.printf(Locale.ROOT,"LAYER_SUPPORT_OK earlyDeferred=%d servedOnLayer=%d hangingRetried=2 residual=1 collisions=%d%n",
+            deferred.size(),ordinary.size(),collisions);
+    }
+
+    private static void flyToStand(int limit,boolean wide)throws Throwable{
+        var sim=new BuildSimEngine("fast_park",1,limit);sim.maxDelay=2;
+        var start=new Vec3(0,66,0);var goal=start.add(0,0,35);
+        var flyingSpeed=ghast.getAttribute(Attributes.FLYING_SPEED);
+        double originalSpeed=flyingSpeed.getBaseValue();
+        flyingSpeed.setBaseValue(Math.sqrt(MEASURED_RIDE_ACCELERATION/(3.9*5/3)));
+        position(start);
+        if(wide)sim.run.flight.route(List.of(goal));else sim.run.flight.followPass(start,goal);
+        double cruise=0,furthest=start.z;
+        boolean settled=false;
+        while(time<Math.min(limit,250) && !settled){
+            time++;settled=sim.run.flight.glide(ghast,GhastFlight.CRUISE_SPEED,true);physics();
+            if(ghast.getZ()>10 && ghast.getZ()<25)cruise=Math.max(cruise,ghast.getDeltaMovement().horizontalDistance());
+            furthest=Math.max(furthest,ghast.getZ());
+        }
+        long arrival=time;
+        for(int coast=0;coast<30;coast++){time++;physics();furthest=Math.max(furthest,ghast.getZ());}
+        flyingSpeed.setBaseValue(originalSpeed);
+        check(cruise>=.28 && settled && ghast.position().distanceTo(goal)<.2 && collisions==0 && furthest<=goal.z+1e-6,
+            "35-block parking: wide="+wide+" speed="+cruise+" ticks="+arrival+" end="+ghast.position()+" overshoot="+(furthest-goal.z)+" collisions="+collisions);
+        System.out.printf(Locale.ROOT,"ROUTE_CRUISE_OK wide=%b peak=%.3f blocks/tick ticks=%d endError=%.3f overshoot=0 collisions=%d%n",
+            wide,cruise,arrival,ghast.position().distanceTo(goal),collisions);
+    }
+
+    private static void descend(int limit,int delay)throws Throwable{
+        var sim=new BuildSimEngine("vertical_microstep",1,limit);sim.minDelay=sim.maxDelay=delay;
+        var start=new Vec3(0,66.4,0);var goal=start.add(0,-.4,0);
+        position(start);blocks.put(new BlockPos(0,64,0),Blocks.STONE.defaultBlockState());
+        sim.run.flight.route(List.of(goal));
+        boolean settled=false;
+        while(time<Math.min(limit,30) && !settled){time++;settled=sim.run.flight.move(ghast);physics();}
+        long arrival=time;
+        for(int coast=0;coast<30;coast++){time++;physics();}
+        check(settled && ghast.position().distanceTo(goal)<.2 && collisions==0,
+            "0.4-block descent: ticks="+arrival+" delay="+delay+" end="+ghast.position()+" collisions="+collisions);
+        System.out.printf(Locale.ROOT,"VERTICAL_MICROSTEP_OK delay=%d ticks=%d endError=%.3f collisions=%d%n",
+            delay,arrival,ghast.position().distanceTo(goal),collisions);
+    }
+
+    private static void heightPlans(){
+        var start=new LayerRoute.Point(-4,.5);
+        var strip=new ArrayList<BlockPos>();for(int column=0;column<72;column++)strip.add(new BlockPos(column,64,0));
+        var obstacles=Set.of(strip.get(12),strip.get(31),strip.get(53));
+        double lift=.5;
+        var high=new LayerWorkRoute(strip,start,4,true,Set.of(),obstacles,3,3.5,lift,0);
+        check(!high.raised.isEmpty() && high.raised.stream().allMatch(Boolean::booleanValue) && strip.stream().allMatch(pos->high.owner(pos)>=0),
+            "scattered obstacles did not choose a single high plane: "+high.raised);
+        double entryCost=high.remainingSeconds(start,0,Set.of(),0)-high.remainingSeconds(start,0,Set.of(),lift);
+        check(entryCost>lift,"estimated entry did not include settling and re-acceleration");
+
+        var field=new ArrayList<BlockPos>();
+        for(int column=0;column<80;column++)for(int row=0;row<30;row++)field.add(new BlockPos(column,64,row));
+        var corner=Set.of(new BlockPos(0,64,0));
+        var local=new LayerWorkRoute(field,new LayerRoute.Point(-6,.5),4,true,corner,corner,4.5,2.5,lift,0);
+        check(local.raised.contains(false) && local.raised.contains(true) && !local.raised.getLast()
+            && field.stream().allMatch(pos->local.owner(pos)>=0),"isolated corner did not use a local rise or lost coverage: "+local.raised);
+        System.out.printf(Locale.ROOT,"HEIGHT_PLANS_OK uniformLegs=%d uniformSwitches=0 entryCost=%.2f seconds isolatedLowLegs=%d isolatedHighLegs=%d%n",
+            high.raised.size(),entryCost,Collections.frequency(local.raised,false),Collections.frequency(local.raised,true));
+    }
+}

@@ -32,7 +32,7 @@ public final class GhastDescentTest {
                 }else{
                     stable=0;
                     var steer=lineStart==null?GhastFlight.steering(delta,velocity,false):GhastFlight.routeSteering(pos,lineStart,Vec3.ZERO,velocity);
-                    if(steer.length()>=.1)control=flight.fixedInput(steer,delta,velocity,yaw,pitch,false,true);
+                    if(steer.length()>=.1)control=flight.fixedInput(steer,delta,velocity,yaw,false,true);
                 }
             }
             pitch=control.pitch();

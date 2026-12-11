@@ -139,8 +139,11 @@ public final class LayerSweepTest {
         var parked=Set.of(line.get(10),line.get(12));
         var local=new LayerWorkRoute(line,from,4,true,parked,Set.of(line.get(20)),3,2.5,.5);
         verify(local,line,parked);
-        check(local.raised.contains(true)&&local.raised.contains(false)&&!local.raised.getLast(),"local rise did not return to normal height");
         check(local.owner(line.get(10))==local.owner(line.get(12)),"overlapping native windows did not share a stand");
+        var corner=new BlockPos(0,66,0);var cornerStand=Set.of(corner);
+        var mixed=new LayerWorkRoute(dense,new Point(-6,.5),4.4,true,cornerStand,cornerStand,4.75,2.5,.5);
+        verify(mixed,dense,cornerStand);
+        check(mixed.raised.contains(true)&&mixed.raised.contains(false)&&!mixed.raised.getLast(),"local rise did not return to normal height: "+mixed.raised);
         for(int trial=0;trial<25;trial++){
             var cells=new LinkedHashSet<BlockPos>();var nativeCells=new HashSet<BlockPos>();var tall=new HashSet<BlockPos>();
             for(int j=0;j<70;j++){var p=new BlockPos(rnd.nextInt(44)-22,0,rnd.nextInt(30)-15);cells.add(p);if(j%9==0)nativeCells.add(p);if(j%15==0)tall.add(p);}

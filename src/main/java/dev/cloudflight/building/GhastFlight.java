@@ -10,7 +10,9 @@ import net.minecraft.world.phys.*;
 
 /** Ordinary riding input with predictive stopping. No position or velocity packets are fabricated. */
 public final class GhastFlight {
-    private static final double ARRIVAL_RADIUS=.2;
+    static final double ARRIVAL_RADIUS=.2, CRUISE_SPEED=.34, COAST_TICKS=1/(1-.91);
+    static final int SETTLE_TICKS=5;
+    private static final double STOP_RESPONSE_TICKS=COAST_TICKS+2;
     private static final double STEP=.7, BODY_MARGIN=.06, RIDER_MARGIN=.04;
     private final Minecraft mc=Minecraft.getInstance();
     private int stable, age, landingCoast;
@@ -184,18 +186,19 @@ public final class GhastFlight {
         var line=to.subtract(from).multiply(1,0,1);double length=line.length();
         if(length<1e-6 || through && Math.abs(to.y-from.y)>.2)return steering(delta,velocity,through);
         var direction=line.scale(1/length);var offset=pos.subtract(from).multiply(1,0,1);
-        // Counter sideways riding inertia without braking along a continuous printing pass.
-        if(through)velocity=velocity.subtract(direction.scale(velocity.dot(direction)));
+        double along=Math.clamp(offset.dot(direction),0,length),remaining=length-along,alongSpeed=velocity.dot(direction);
+        boolean braking=!through && remaining<=Math.max(CRUISE_SPEED,alongSpeed)*STOP_RESPONSE_TICKS;
+        var damping=braking?velocity:velocity.subtract(direction.scale(alongSpeed));
         if(delta.lengthSqr()<.25){
-            var coastError=delta.subtract(velocity.scale(10));
+            var coastError=delta.subtract(damping.scale(10));
             if(!through && delta.dot(velocity)>0 && coastError.lengthSqr()<ARRIVAL_RADIUS*ARRIVAL_RADIUS)return Vec3.ZERO;
             return coastError;
         }
-        double along=Math.clamp(offset.dot(direction),0,length);
         var across=pos.subtract(from.add(direction.scale(along))).multiply(1,0,1);
         // Faster tracking needs the wider swept clearance, including rider headroom.
-        var aim=direction.scale(Math.min(wide && !through?4:2,length-along)).subtract(across.scale(4));
-        return new Vec3(aim.x,delta.y,aim.z).subtract(velocity.scale(10));
+        double ahead=braking?remaining-Math.max(0,alongSpeed)*(STOP_RESPONSE_TICKS-10):Math.min(wide && !through?4:2,remaining);
+        var aim=direction.scale(ahead).subtract(across.scale(wide && braking?1:4));
+        return new Vec3(aim.x,delta.y,aim.z).subtract(damping.scale(10));
     }
     private boolean stalled(double remaining){
         if(remaining<=bestRemaining-ARRIVAL_RADIUS){bestRemaining=remaining;still=0;}
@@ -242,7 +245,7 @@ public final class GhastFlight {
         last=pos;
         if(!through && settled(goal.subtract(pos),velocity)) {
             coast();
-            if(++stable>=5){if(nextWaypoint())return false;goal=null;return true;}return false;
+            if(++stable>=SETTLE_TICKS){if(nextWaypoint())return false;goal=null;return true;}return false;
         }
         stable=0;
         if(age>1200 || stalled)throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂飞行工位停滞，目标 "+goal);
@@ -263,7 +266,7 @@ public final class GhastFlight {
         if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
             if(routeStart!=null && velocity.lengthSqr()>1e-6){
                 // The steering vector can point back at a wall while braking away from it.
-                var coastEnd=pos.add(velocity.scale(1/(1-.91)));
+                var coastEnd=pos.add(velocity.scale(COAST_TICKS));
                 if((steer.dot(velocity)<0 || coastEnd.distanceToSqr(goal)<pos.distanceToSqr(goal))
                         && sweep(mount,pos,coastEnd,BODY_MARGIN,RIDER_MARGIN)){
                     coast();return false;
@@ -293,7 +296,7 @@ public final class GhastFlight {
             throw new GhastRecovery.Transient(GhastRecovery.Cause.FLIGHT_BLOCKED,"乐魂前方通道被方块遮挡");
         }
         if(fixedCamera) {
-            var control=fixedInput(steer,delta,velocity,mount.getYRot(),mc.player.getXRot(),speedLimit<=0||velocity.horizontalDistance()>speedLimit,!through);
+            var control=fixedInput(steer,delta,velocity,mount.getYRot(),speedLimit<=0||velocity.horizontalDistance()>speedLimit,!through);
             mc.player.setXRot(control.pitch());
             command(control.keys(),false);
             return false;
@@ -311,15 +314,14 @@ public final class GhastFlight {
             && delta.subtract(velocity.scale(10)).horizontalDistance()<ARRIVAL_RADIUS;
     }
     record RidingInput(float pitch,Input keys){}
-    RidingInput fixedInput(Vec3 steer,Vec3 delta,Vec3 velocity,float yaw,float pitch,boolean slow,boolean stopping) {
+    RidingInput fixedInput(Vec3 steer,Vec3 delta,Vec3 velocity,float yaw,boolean slow,boolean stopping) {
         double vertical=delta.y-velocity.y*10;
         // Near a stop two small axis errors can still lie outside the spherical arrival tolerance.
         double verticalTolerance=stopping && Math.abs(velocity.y)<.003 && delta.horizontalDistance()<ARRIVAL_RADIUS
             && !settled(delta,velocity)?.12:.15;
         boolean aimDown=delta.y<-verticalTolerance && descentReady(delta,velocity);
         boolean down=aimDown && vertical<-verticalTolerance,jump=vertical>verticalTolerance;
-        pitch=BuildCamera.approachPitch(pitch,aimDown?90:0,.05f);
-        if(aimDown && pitch<85 || !aimDown && Math.abs(pitch)>20)return new RidingInput(pitch,Input.EMPTY);
+        float pitch=aimDown?90:0;
         // Once the mount will coast inside the column, looking down and moving forward is the vertical control.
         // A simultaneous strafe can throw it out of the column before the descent reaches riding physics.
         boolean nearColumn=stopping && delta.horizontalDistance()<.5 && delta.y<-verticalTolerance;

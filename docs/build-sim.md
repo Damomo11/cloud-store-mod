@@ -8,6 +8,7 @@ python3 test-build-sim.py --minecraft 26.1.2
 python3 test-build-sim.py --minecraft all --scenario environment
 python3 test-build-sim.py --minecraft all --scenario supply_regressions
 python3 test-build-sim.py --minecraft all --scenario route_regressions
+python3 test-build-sim.py --minecraft all --scenario layer_optimizations
 python3 test-build-sim.py --scenario fuzz --seeds 36 --max-ticks 25000
 python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic --latency 1:4 --loss 0.1
 ```
@@ -20,6 +21,7 @@ python3 test-build-sim.py --minecraft all --litematic /path/to/build.litematic -
 - `environment` 重现 0704 云杉门上半格的回执先于换批到达，以及最终扫描期间的迟到回执和回滚；独立核对服务端匹配格与遗留格，只有客户端预测而没有回执的格必须保留。
 - `supply_regressions` 用独立的原版服务端菜单执行延迟点击。合并每击等待对应槽位和光标的服务端回包；任何一项缺失超过 80 tick、第二击取消、全量刷新、外来拾取、换窗或换代都必须停手，不用争议空位报价和下单。菜单槽 9、35、36、44 的用例同时核对组件和权威总量。
 - `route_regressions` 的容器点击对照会真的打开模拟界面；施工应选安全支撑，或只延后该格。`v3_silent` 在模拟服关闭 V3 且不发方块回执，检查连续三次无进展后能用定点原生放置完成后续楼层。
+- `layer_optimizations` 检查无支撑目标在本层规划领料前延后、侧墙依赖仍在本层施工、上层落地后补挂，并报告两种航线的 35 格停靠速度、0.4 格下降耗时以及高平面和局部抬升的路线选择。速度用例按已有现场回归的乐魂加速度配置模拟坐骑。
 - 一个 tick 推进 50 ms 游戏时间。倍率是 `ticks × 50 ms / 实测闭环耗时`。计时从施工开始，同一工程须实际运行至少 10,001 个活动 tick 并完成所有目标。
 - 生产 `BuildReconciler` 裁决安全、投影、补给、姿态与施工；`BuildPlacementExecutor` 使用实际玩家库存、支撑面试算、V3 编码和游戏交互入口。仿真端解码收到的点击、施加故障并发回服务端证据，不代替执行器选择目标。测试 JVM 的 accessor 只转发到原版 `BlockItem.getPlacementState`，不启动 Fabric 或改写游戏文件。飞行读取生产控制器下发的 `Input`、朝向和原版骑乘输入；按飞行属性加速、0.91 阻尼积分。实体尺寸和驾驶位按现场 1.4 格乐魂与 6.5 格交互距离建模（见 `happy-ghast-builder.md`）。撞墙和仅骑手头顶有遮挡分别经过真实方块形状与碰撞检测。
 - 启动时用目标版本自带的原版数据包加载方块标签和物品组件。飞行按键、视角和方块点击按发送顺序经过同一延迟队列。服务器收到点击时，使用当时的玩家位置、交互距离、支撑和方块状态进行试放。`--loss` 作用于模拟的摆放请求和方块回执。丢失的回执可以由后续区块快照补证。

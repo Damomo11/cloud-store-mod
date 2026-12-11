@@ -472,6 +472,8 @@ public final class BuildSimEngine {
         if(args[0].equals("supply_regressions"))return;
         if(args[0].equals("all") || args[0].equals("route_regressions"))SimRouteRegressionTest.run(limit);
         if(args[0].equals("route_regressions"))return;
+        if(args[0].equals("all") || args[0].equals("layer_optimizations"))SimLayerOptimizationTest.run(limit);
+        if(args[0].equals("layer_optimizations"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
             case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}
