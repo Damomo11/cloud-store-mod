@@ -99,7 +99,7 @@ public final class GhastSupply {
             case "allocate" -> looseOnly?"按路线与实际空位分配散装材料":"按收货空间分配散料与整盒";
             case "quote" -> "再次核对本批库存";
             case "submit" -> "保存并提交本批取货单";
-            case "receive" -> !inventoryComplete && confirmedPastPickup()?"历史记录已核实全数到账，等待原单结束":receivedAt!=0?"实物已收齐，等待原单结束":deliveryKind==HubDeliveryReply.Kind.SENT?"机器人已发送，等待实物入包":deliveryKind==HubDeliveryReply.Kind.PARTIAL?"机器人报告部分交付，核对实物":deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE?"机器人报告未取到，核对原单":deliveryWindow.idleAt()>0?"机器人任务已结束，等待实物核对":taskMessage.isEmpty()?"等待机器人送货":taskMessage;
+            case "receive" -> failedSourceWithdrawal()?"源盒取货失败，核对机器人结束状态与实际到账":!inventoryComplete && confirmedPastPickup()?"历史记录已核实全数到账，等待原单结束":receivedAt!=0?"实物已收齐，等待原单结束":deliveryKind==HubDeliveryReply.Kind.SENT?"机器人已发送，等待实物入包":deliveryKind==HubDeliveryReply.Kind.PARTIAL?"机器人报告部分交付，核对实物":deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE?"机器人报告未取到，核对原单":deliveryWindow.idleAt()>0?"机器人任务已结束，等待实物核对":taskMessage.isEmpty()?"等待机器人送货":taskMessage;
             case "uncertain" -> "保留原单核对，尚未重新取货";
             default -> "核对补货状态";
         };
@@ -191,9 +191,13 @@ public final class GhastSupply {
         if(!submitted)return;
         originalOnly=true;reviewStarted=BuildTime.now();
         error="";retryUntil=0;retryReason=retryLabel="";queryRetries=0;next=0;deliveryWindow.reset();
-        if((statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)){
+        if((statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)||failedSourceWithdrawal()&&fatal.equals(deliveryMessage)){
             fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";
         }
+    }
+    private boolean failedSourceWithdrawal(){
+        return originalOnly&&!trackedRequest&&deliveryKind==HubDeliveryReply.Kind.FAILED
+            &&deliveryMessage.equals("操作失败：源潜影盒已不在原背包槽位。");
     }
     private static boolean reviewableFailure(String reason){
         return reason.startsWith("机器人任务已结束，但实物仍未收齐")||reason.startsWith("原取货单超过五分钟仍未结清")||reason.equals("订单响应不明确，保留原单等待核对，尚未补发");
@@ -608,7 +612,7 @@ public final class GhastSupply {
         if(now-started>15000)request("/api/me",null,r -> {
             long checked=BuildTime.now();boolean idle=taskIdle(r);deliveryWindow.task(checked,!idle);observeDelivery(checked);
             if(idle&&inventoryComplete&&deliveryWindow.fullStable(checked)&&(!trackedRequest||hasServerReceipt&&receiptMatches())){finishDelivery(checked);return;}
-            if(idle && (hasServerReceipt?receiptMatches():!trackedRequest) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE||legacyPartialConfirmed)) {
+            if(idle && (hasServerReceipt?receiptMatches():!trackedRequest) && checked-started>30000&&deliveryWindow.settled(checked)&&(deliveryKind==HubDeliveryReply.Kind.PARTIAL||deliveryKind==HubDeliveryReply.Kind.UNAVAILABLE||legacyPartialConfirmed||failedSourceWithdrawal())) {
                 var actual=carried();
                 var diff=new LinkedHashMap<Item,Long>();expected.forEach((type,n)->diff.put(type,Math.max(0,n-lastReceived.getOrDefault(type,0L))));
                 boolean missing=false;
@@ -618,6 +622,7 @@ public final class GhastSupply {
                     return;
                 }
                 GhastBuilder.record("partial_delivery_closed",Map.of("batch",serial,"missing",ids(diff),"actual",ids(actual)));
+                if(failedSourceWithdrawal())GhastBuilder.record("failed_withdrawal_reconciled",Map.of("requestId",requestId,"reason",deliveryMessage,"received",ids(lastReceived),"missing",ids(diff)));
                 boolean progressed=receivedCount>0;
                 partialBatches=progressed?0:partialBatches+1;
                 if(partialBatches>=3)throw new IllegalStateException("连续三次无实物到账，需要核对云仓流水 "+ids(diff));
