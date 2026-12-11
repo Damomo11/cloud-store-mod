@@ -13,6 +13,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.*;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.*;
 import org.objectweb.asm.*;
 
@@ -98,11 +100,6 @@ public final class GhastPlacementTest {
         field(player,net.minecraft.world.entity.LivingEntity.class,"attributes",new net.minecraft.world.entity.ai.attributes.AttributeMap(net.minecraft.world.entity.player.Player.createAttributes().build()));
         player.input=new net.minecraft.client.player.ClientInput();
         player.setYRot(73);player.setXRot(13);
-        for(var block:BuiltInRegistries.BLOCK)if(block==Blocks.OAK_LOG || block instanceof LanternBlock){
-            var holder=block.asItem().builtInRegistryHolder();
-            if(!holder.areComponentsBound())holder.bindComponents(net.minecraft.core.component.DataComponentMap.builder()
-                .set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE,64).build());
-        }
     }
     private static void nativePreview(ClientLevel world,LocalPlayer player)throws Exception{
         var wanted=Blocks.OAK_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS,Direction.Axis.X);
@@ -244,12 +241,14 @@ public final class GhastPlacementTest {
         return action==null?"none":action.requiresSupport()+":"+action.getSides()+":"+action.getPlayerLook()+":"+action.getNeedWaitModifyLook();
     }
     public static void main(String[] args)throws Exception{
-        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
-        // These fixture blocks have no unstable-support tags. Headless Fabric has not loaded the tag data.
-        var bind=Holder.Reference.class.getDeclaredMethod("bindTags",Collection.class);bind.setAccessible(true);
-        for(var block:List.of(Blocks.AIR,Blocks.STONE,Blocks.STONE_BRICKS,Blocks.STONE_BRICK_STAIRS,Blocks.SPRUCE_LOG,Blocks.BIRCH_TRAPDOOR))
-            bind.invoke(block.builtInRegistryHolder(),Set.of());
         boolean transformed=Arrays.asList(args).contains("printer");
+        if(transformed){
+            // Fabric normally finishes registry bootstrap in the Minecraft client constructor.
+            SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+            BuiltInRegistries.bootStrap();
+        }
+        SimVanillaData.load();
+        check(Fluids.WATER.is(FluidTags.WATER) && !Fluids.EMPTY.is(FluidTags.WATER),"incorrect vanilla water tag in placement fixture");
         var world=world();var player=(LocalPlayer)memory().allocateInstance(LocalPlayer.class);
         Object run=null,previous=null;boolean wasRunning=false;java.lang.reflect.Field instance=null,running=null;
         if(transformed){

@@ -48,7 +48,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (directory/'fixture.litematic').write_bytes(raw)
     sources = sorted((root/'src/test/map-art').rglob('*.java'))
     subprocess.run([str(java/'javac'), '--release', '25', '-cp', cp, '-d', tmp,
-                    str(root/'src/test/java/dev/cloudflight/GhastPlacementTest.java'), *map(str,sources)], check=True)
+                    str(root/'src/test/java/dev/cloudflight/GhastPlacementTest.java'),
+                    str(root/'src/test/sim/dev/cloudflight/building/SimVanillaData.java'), *map(str,sources)], check=True)
     subprocess.run([str(java/'java'), '-Djava.awt.headless=true', '-cp', tmp + ':' + cp,
                     'dev.cloudflight.building.MapArtPipelineTest', tmp, hashlib.sha256(raw).hexdigest()], check=True)
 

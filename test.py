@@ -34,6 +34,7 @@ for target in (('26.3','26.1.2') if args.minecraft == 'all' else (args.minecraft
     compiled = root / ('build' if target == '26.3' else 'build/26.1.2')
     classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_text()
     sources = sorted((root / 'src/test/java').rglob('*.java'))
+    sources.append(root / 'src/test/sim/dev/cloudflight/building/SimVanillaData.java')
     subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
     for test in (
         'FlightDataTest', 'FlightClientMessageTest', 'FlightChargeTest', 'FlightControlTest', 'FlightBoundsTest',

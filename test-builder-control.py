@@ -12,10 +12,11 @@ classpath = str(compiled / 'classes') + ':' + (compiled / 'classpath.txt').read_
 java = Path.home() / 'Library/Application Support/PrismLauncher/java/java-runtime-epsilon/bin'
 classes = root / 'build/test-builder-control' / target / 'classes'
 classes.mkdir(parents=True, exist_ok=True)
-subprocess.run([str(java / 'javac'), '--release', '25', '-cp', classpath, '-d', str(classes), str(root / 'src/test/java/dev/cloudflight/GhastPlacementTest.java')], check=True)
-runtime = str(classes) + ':' + classpath
 shared = root / 'src/test/sim/dev/cloudflight/building'
-sources = [*sorted((root / 'src/test/builder-control').rglob('*.java')), shared / 'SimVanillaData.java', shared / 'SimBlockItemAccessor.java']
+subprocess.run([str(java / 'javac'), '--release', '25', '-cp', classpath, '-d', str(classes),
+                str(root / 'src/test/java/dev/cloudflight/GhastPlacementTest.java'), str(shared / 'SimVanillaData.java')], check=True)
+runtime = str(classes) + ':' + classpath
+sources = [*sorted((root / 'src/test/builder-control').rglob('*.java')), shared / 'SimBlockItemAccessor.java']
 subprocess.run([str(java / 'javac'), '--release', '25', '-cp', runtime, '-d', str(classes), *map(str, sources)], check=True)
 agent = classes.parent / 'accessor-agent.jar'
 with zipfile.ZipFile(agent, 'w') as archive:
