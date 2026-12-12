@@ -37,6 +37,7 @@ public final class GhastNativePlacement {
     }
     static Click click(LocalPlayer player,Vec3 eye,BlockPos pos,BlockState wanted,BlockItem item,ItemStack stack){
         var world=player.level();var reach=player.blockInteractionRange();
+        var actual=world.getBlockState(pos);boolean faces=GhastBlockInteraction.multiface(wanted);
         float yaw=player.getYRot(),pitch=player.getXRot(),head=player.getYHeadRot();
         try{
             int looks=wanted.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16)?28:20;
@@ -47,13 +48,15 @@ public final class GhastNativePlacement {
                     var context=item.updatePlacementContext(new BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,hit));
                     if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())continue;
                     var placed=((NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
+                    if(faces && placed!=null && (GhastBlockInteraction.missingFaces(placed,wanted)>0
+                            || GhastBlockInteraction.missingFaces(wanted,placed)>=GhastBlockInteraction.missingFaces(wanted,actual)))continue;
                     if(placed!=null && GhastBlockInteraction.difference(wanted,placed)!=GhastBlockInteraction.Kind.REBUILD)
                         return new Click(hit,player.getYRot(),player.getXRot());
                 }
                 return null;
             };
-            var actual=world.getBlockState(pos);
-            if(!actual.isAir() && actual.canBeReplaced() && (!GhastPlacement.interactiveSupport(player,pos) || GhastPlacement.bypassesSupport(player)))
+            if(!actual.isAir() && (actual.canBeReplaced() || faces && actual.is(wanted.getBlock()))
+                    && (!GhastPlacement.interactiveSupport(player,pos) || GhastPlacement.bypassesSupport(player)))
                 for(var face:Direction.values()){
                     var click=GhastPlacement.placementHit(world,player,eye,pos,face,reach,tryHit);
                     if(click!=null)return click;

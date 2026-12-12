@@ -7,10 +7,11 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.*;
 
-/** Native executor, or just the fluid/empty-hand companion when EMT owns placement and mining. */
+/** Native executor, or the in-place interaction companion when EMT owns placement and mining. */
 final class BuildPlacementExecutor {
     private final GhastBuilder run;
     private final Minecraft mc=Minecraft.getInstance();
@@ -39,6 +40,26 @@ final class BuildPlacementExecutor {
         return -1;
     }
     boolean canUseEmptyHand(){return candidateSlot(Items.AIR)>=0;}
+    private Item switchTool(){
+        // Standard switches accept a normal right click. Never substitute a placeable or a usable item.
+        if(inventoryReady() && switchedTick!=run.ticks && !mc.player.isSecondaryUseActive()){
+            for(int slot=0;slot<36;slot++){
+                var stack=mc.player.getInventory().getItem(slot);
+                if(stack.is(Items.STICK) || stack.is(net.minecraft.tags.ItemTags.PICKAXES) && BuildToolSelector.isSafeTool(stack))
+                    return stack.getItem();
+            }
+        }
+        return Items.AIR;
+    }
+    boolean ownsAdjustment(BlockState wanted,BlockState actual){
+        if(run.mapArt())return false;
+        if(GhastBuildTools.cruiseAdjustment(wanted,actual))return true;
+        var item=GhastBuildTools.adjustmentItem(wanted,actual);
+        var block=wanted.getBlock();
+        return item!=null && (item==Items.WATER_BUCKET || item==Items.BUCKET || item==Items.AIR && canUseEmptyHand()
+            || block instanceof CampfireBlock || block instanceof FenceGateBlock || block instanceof AbstractCauldronBlock
+            || block instanceof LeafLitterBlock || block instanceof CandleCakeBlock || GhastBlockInteraction.multiface(wanted));
+    }
     boolean selectSlot(Item item){
         int slot=candidateSlot(item);if(slot<0)return false;
         var player=mc.player;
@@ -73,7 +94,7 @@ final class BuildPlacementExecutor {
         return MiningTool.WAIT_SYNC;
     }
     private static boolean matches(ItemStack stack,Item item){return item==Items.AIR?stack.isEmpty():stack.is(item)
-        && (stack.isDamageableItem() || ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()));}
+        && (stack.isDamageableItem()?BuildToolSelector.isSafeTool(stack):ItemStack.isSameItemSameComponents(stack,item.getDefaultInstance()));}
 
     void tick(){tick(false);}
     void tickEmtCompanion(){tick(true);}
@@ -104,12 +125,15 @@ final class BuildPlacementExecutor {
             }
             stopMining();
         }
-        var candidates=run.nearby(eye,null,reach).filter(entry->eye.distanceToSqr(Vec3.atCenterOf(entry.getKey()))<reach*reach)
-            .sorted(Comparator.comparing(entry->!player.getMainHandItem().is(entry.getValue().getBlock().asItem()))).toList();
+        boolean parked=GhastBuilder.stationaryPrinting() && run.mount().getDeltaMovement().lengthSqr()<=.0004;
+        var candidates=run.nearby(eye,null,reach).filter(entry->eye.distanceToSqr(Vec3.atCenterOf(entry.getKey()))<reach*reach
+                && mc.level.hasChunkAt(entry.getKey()) && run.onPass(entry.getKey()) && !run.freshIntent(entry.getKey()))
+            .sorted(Comparator.comparingInt(entry->GhastBuildTools.cruiseAdjustment(entry.getValue(),mc.level.getBlockState(entry.getKey()))?0:
+                player.getMainHandItem().is(entry.getValue().getBlock().asItem())?1:2)).toList();
         int sent=0;
         for(var entry:candidates){
             var pos=entry.getKey();var wanted=entry.getValue();
-            if(!run.cells.current.containsKey(pos) || !mc.level.hasChunkAt(pos) || !run.onPass(pos) || run.freshIntent(pos) || GhastPlacement.secondary(wanted))continue;
+            if(!run.cells.current.containsKey(pos) || GhastPlacement.secondary(wanted))continue;
             var actual=mc.level.getBlockState(pos);
             if(run.plan.matchesAt(pos,wanted,actual))continue;
             var manual=run.plan.manualPlacementReason(pos,wanted,actual);
@@ -119,30 +143,34 @@ final class BuildPlacementExecutor {
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
-            if(companion && (run.mapArt() || !GhastBuilder.stationaryPrinting() || run.mount().getDeltaMovement().lengthSqr()>.0004
-                    || !(kind==GhastBlockInteraction.Kind.FLUID || kind==GhastBlockInteraction.Kind.USE
-                        && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && canUseEmptyHand())))continue;
+            if(companion && !ownsAdjustment(wanted,actual))continue;
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;
             if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){run.deferUnchanged(pos,"连续8次交互未取得进展");continue;}
             boolean adjust=kind==GhastBlockInteraction.Kind.USE || kind==GhastBlockInteraction.Kind.FLUID;
             if(adjust){
-                if(!GhastBuilder.stationaryPrinting() || run.mount().getDeltaMovement().lengthSqr()>.0004)continue;
-                var item=GhastBuildTools.adjustmentItem(wanted,actual);
-                if(item==Items.FIRE_CHARGE && run.stock.toolHeld(Items.FLINT_AND_STEEL))item=Items.FLINT_AND_STEEL;
+                if(!parked && (run.mapArt() || !GhastBuildTools.cruiseAdjustment(wanted,actual)))continue;
+                var item=run.stock.interactionItem(wanted,actual);
                 if(item==null){run.deferUnchanged(pos,"没有安全的状态交互");continue;}
+                if(item==Items.AIR && !canUseEmptyHand() && GhastBuildTools.cruiseAdjustment(wanted,actual))item=switchTool();
                 int slot=candidateSlot(item);if(slot<0)continue;
                 if(kind==GhastBlockInteraction.Kind.FLUID){
                     var click=GhastWaterlogging.click(player,eye,pos,actual,item);
                     if(click==null){run.deferUnchanged(pos,"水桶未瞄准可交互表面");continue;}
                     if(!selectSlot(item))continue;
                     useAimed(pos,actual,click,item,true);
+                }else if(GhastBlockInteraction.multiface(wanted) && item instanceof BlockItem faceItem){
+                    var click=GhastNativePlacement.click(player,eye,pos,wanted,faceItem,player.getInventory().getItem(slot));
+                    if(click==null || !selectSlot(item))continue;
+                    useAimed(pos,actual,click,item,false);
                 }else{
                     var hit=item instanceof BlockItem block && item==actual.getBlock().asItem()
-                        ?stackHit(eye,pos,wanted,actual,block,player.getInventory().getItem(slot),reach):GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);
+                        ?stackHit(eye,pos,wanted,actual,block,player.getInventory().getItem(slot),reach):adjustmentHit(eye,pos,wanted,actual,reach);
                     if(hit==null || !selectSlot(item))continue;
-                    use(pos,actual,hit,item,false,false);
+                    if(actual.getBlock() instanceof FenceGateBlock && !actual.getValue(FenceGateBlock.OPEN))
+                        useAimed(pos,actual,new GhastNativePlacement.Click(hit,wanted.getValue(FenceGateBlock.FACING).toYRot(),player.getXRot()),item,false);
+                    else use(pos,actual,hit,item,false,false);
                 }
                 return;
             }
@@ -182,6 +210,20 @@ final class BuildPlacementExecutor {
             if(++sent==4)return;
         }
     }
+    BlockHitResult adjustmentHit(Vec3 eye,BlockPos pos,BlockState wanted,BlockState actual,double reach){
+        // Hitting the cake instead of its candle would eat a slice. Shovels on older versions cannot douse from below.
+        boolean candle=actual.is(wanted.getBlock()) && actual.getBlock() instanceof CandleCakeBlock;
+        boolean shovel=actual.is(wanted.getBlock()) && actual.getBlock() instanceof CampfireBlock && !wanted.getValue(CampfireBlock.LIT);
+        var hit=GhastPlacement.visibleHit(mc.level,mc.player,eye,pos,null,reach);
+        if(hit!=null && (!candle || hit.getLocation().y>pos.getY()+.5) && (!shovel || hit.getDirection()!=Direction.DOWN))return hit;
+        if(candle || shovel || GhastBuildTools.cruiseAdjustment(wanted,actual))for(var face:Direction.values()){
+            if(shovel && face==Direction.DOWN)continue;
+            var edge=GhastPlacement.placementHit(mc.level,mc.player,eye,pos,face,reach,
+                candidate->!candle || candidate.getLocation().y>pos.getY()+.5?candidate:null);
+            if(edge!=null)return edge;
+        }
+        return null;
+    }
     BlockHitResult stackHit(Vec3 eye,BlockPos pos,BlockState wanted,BlockState actual,BlockItem item,ItemStack stack,double reach){
         var player=mc.player;
         for(var face:Direction.values()){
@@ -189,7 +231,8 @@ final class BuildPlacementExecutor {
                 var context=item.updatePlacementContext(new net.minecraft.world.item.context.BlockPlaceContext(player,InteractionHand.MAIN_HAND,stack,candidate));
                 if(context==null || !pos.equals(context.getClickedPos()) || !context.canPlace())return null;
                 var next=((dev.cloudflight.mixin.NativePrinterBlockItemAccessor)item).flightConsole$placementState(context);
-                return next!=null && GhastBlockInteraction.advanced(wanted,actual,next)?candidate:null;
+                return next!=null && GhastBlockInteraction.difference(wanted,next)!=GhastBlockInteraction.Kind.REBUILD
+                    && GhastBlockInteraction.advanced(wanted,actual,next)?candidate:null;
             });
             if(hit!=null)return hit;
         }

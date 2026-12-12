@@ -182,7 +182,10 @@ public final class EmtBackendTest {
             var before=wanted.cycle(BlockStateProperties.POWERED);
             blueprint.put(POS,wanted);blocks.put(POS,before);blocks.put(POS.below(),Blocks.STONE.defaultBlockState());
             for(int slot=0;slot<9;slot++)sim.inventory.stock(slot,new ItemStack(Items.STONE,slot+1));
-            sim.park(64);
+            BackendTestFixture.cruise(sim,64);
+            run.cells.placeAttempts.put(POS,1);run.cells.missed.add(POS);
+            check(!run.motion.stationaryPlacement(POS) && before(hit(POS,Direction.UP))==InteractionResult.FAIL,
+                "a queued printer action could duplicate a moving adjustment");
             check(!GhastBuilder.contains(POS),"EMT retained the lever when an empty backpack slot was available");
             run.executor.tickEmtCompanion();run.executor.tickEmtCompanion();
             check(sim.inventory.swaps==1 && rider.getMainHandItem().isEmpty() && rider.getInventory().getItem(9).getCount()==1,

@@ -47,9 +47,21 @@ final class BuildSupplyCoordinator {
     boolean toolHeld(Item item) {
         for(int slot=0;slot<36;slot++){
             var stack=MC.player.getInventory().getItem(slot);
-            if(stack.is(item) && (!stack.isDamageableItem() || stack.getDamageValue()<stack.getMaxDamage()))return true;
+            if(stack.is(item) && BuildToolSelector.isSafeTool(stack))return true;
         }
         return false;
+    }
+    private Item shovel(){
+        for(int slot=0;slot<36;slot++){
+            var stack=MC.player.getInventory().getItem(slot);
+            if(stack.is(net.minecraft.tags.ItemTags.SHOVELS) && BuildToolSelector.isSafeTool(stack))return stack.getItem();
+        }
+        return Items.IRON_SHOVEL;
+    }
+    Item interactionItem(BlockState wanted,BlockState actual){
+        var item=GhastBuildTools.adjustmentItem(wanted,actual);
+        if(item==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL))return Items.FLINT_AND_STEEL;
+        return item==Items.IRON_SHOVEL?shovel():item;
     }
     boolean repairFunded(BlockPos p,BlockState wanted){
         var have=GhastInventory.counts(false);var use=useAt(p,wanted,have);
@@ -192,8 +204,8 @@ final class BuildSupplyCoordinator {
         return currentWindow;
     }
     ItemStack requiredItem(BlockPos pos,BlockState wanted){
-        var adjust=GhastBuildTools.adjustmentItem(wanted,MC.level.getBlockState(pos));
-        if(adjust!=null)return new ItemStack(adjust==Items.FIRE_CHARGE && MC.player.getMainHandItem().is(Items.FLINT_AND_STEEL)?Items.FLINT_AND_STEEL:adjust);
+        var adjust=interactionItem(wanted,MC.level.getBlockState(pos));
+        if(adjust!=null)return new ItemStack(adjust);
         var work=workAt(pos,wanted);if(work!=null)return new ItemStack(work.preferred(MC.player.getMainHandItem().getItem()));
         if(GhastBuildTools.toggleOnly(wanted,MC.level.getBlockState(pos)))return ItemStack.EMPTY;
         var costs=session.plan.placementCosts(wanted);
@@ -320,7 +332,11 @@ final class BuildSupplyCoordinator {
         var adjustment=GhastBuildTools.adjustmentItem(state,actual);
         if(adjustment==null && GhastBlockInteraction.difference(state,actual)==GhastBlockInteraction.Kind.USE)return;
         var costs=GhastWorkMaterials.remaining(session.plan.placementCosts(state),actual.isAir()?List.of():MaterialCache.getInstance().getItems(actual));
-        if(adjustment!=null && adjustment!=Items.AIR && !(adjustment==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL)))
+        if(adjustment!=null && state.getBlock() instanceof net.minecraft.world.level.block.AbstractCauldronBlock)costs.remove(Items.CAULDRON);
+        if(state.getBlock() instanceof net.minecraft.world.level.block.CampfireBlock && !state.getValue(BlockStateProperties.LIT)
+                && !state.getValue(BlockStateProperties.WATERLOGGED) && (!actual.is(state.getBlock()) || actual.getValue(BlockStateProperties.LIT))
+                && !toolHeld(shovel()))auxiliary.merge(Items.IRON_SHOVEL,1L,Math::max);
+        if(adjustment!=null && adjustment!=Items.AIR && adjustment!=Items.IRON_SHOVEL && !(adjustment==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL)))
             costs.merge(adjustment,1L,Math::max);
         GhastBuildTools.consumables(state,actual,(item,n)->{
             if(item!=Items.FIRE_CHARGE || !toolHeld(Items.FLINT_AND_STEEL))costs.merge(item,n,Math::max);
@@ -436,10 +452,10 @@ final class BuildSupplyCoordinator {
         return !session.cells.current.isEmpty() && session.cells.current.entrySet().stream().allMatch(e->session.freshIntent(e.getKey()) || inspectWork(e,null)==GhastBuilder.Work.AWAITING_ECHO);
     }
     boolean hasWorkMaterial(Map.Entry<BlockPos,BlockState> target,Map<Item,Long> loose){
-        var adjust=GhastBuildTools.adjustmentItem(target.getValue(),MC.level.getBlockState(target.getKey()));
+        var adjust=interactionItem(target.getValue(),MC.level.getBlockState(target.getKey()));
         if(adjust==Items.AIR)return true;
         if(adjust!=null){
-            if(adjust==Items.FIRE_CHARGE && toolHeld(Items.FLINT_AND_STEEL))return true;
+            if(adjust.getDefaultInstance().isDamageableItem())return toolHeld(adjust);
             return loose.getOrDefault(adjust,0L)>0;
         }
         if(GhastBlockInteraction.difference(target.getValue(),MC.level.getBlockState(target.getKey()))==GhastBlockInteraction.Kind.USE)return true;

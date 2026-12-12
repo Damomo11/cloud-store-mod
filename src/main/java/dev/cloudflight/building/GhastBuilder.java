@@ -189,6 +189,7 @@ public final class GhastBuilder {
         if(click==null)return InteractionResult.FAIL;
         var pos=click.pos();
         if(!run.motion.allowsPlacementMotion(pos,click.before()))return InteractionResult.FAIL;
+        if(run.executor.ownsAdjustment(click.wanted(),click.before()))return InteractionResult.FAIL;
         if(GhastBlockInteraction.difference(click.wanted(),click.before())==GhastBlockInteraction.Kind.USE && run.freshIntent(pos)
                 || run.cells.awaitingProtocol(pos,run.ticks))return InteractionResult.FAIL;
         if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){
@@ -635,8 +636,7 @@ public final class GhastBuilder {
             if(run.plan.matchesAt(p,wanted,actual) || !run.motion.allowsPlacementMotion(p,actual))return false;
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(!run.mapArt() && (kind==GhastBlockInteraction.Kind.CONTEXT || kind==GhastBlockInteraction.Kind.FLUID))return false;
-            if(!run.mapArt() && kind==GhastBlockInteraction.Kind.USE && run.phase().equals("print")
-                    && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && run.executor.canUseEmptyHand())return false;
+            if(kind==GhastBlockInteraction.Kind.USE && run.executor.ownsAdjustment(wanted,actual))return false;
         }
         if(wanted!=null && MC.isSameThread() && !run.mapSession.allowed(p,wanted,run.phase().equals("strip")))return false;
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted));
@@ -1035,10 +1035,13 @@ public final class GhastBuilder {
         double reach=MC.player.blockInteractionRange()-.15;
         var item=GhastBuildTools.adjustmentItem(wanted,actual);
         if(!actual.canBeReplaced() || item!=null){
-            if(item==Items.WATER_BUCKET || item==Items.BUCKET)return eye->GhastWaterlogging.click(MC.player,eye,pos,actual,item)!=null;
+            if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.FLUID)
+                return eye->GhastWaterlogging.click(MC.player,eye,pos,actual,item)!=null;
+            if(GhastBlockInteraction.multiface(wanted) && item instanceof BlockItem block)
+                return eye->GhastNativePlacement.click(MC.player,eye,pos,wanted,block,item.getDefaultInstance())!=null;
             if(item instanceof BlockItem block && item==actual.getBlock().asItem())
                 return eye->executor.stackHit(eye,pos,wanted,actual,block,item.getDefaultInstance(),reach)!=null;
-            return eye->GhastPlacement.visibleHit(MC.level,MC.player,eye,pos,null,reach)!=null;
+            return eye->executor.adjustmentHit(eye,pos,wanted,actual,reach)!=null;
         }
         var stack=stock.requiredItem(pos,wanted);
         return eye->stack.getItem() instanceof BlockItem block && GhastNativePlacement.click(MC.player,eye,pos,wanted,block,stack)!=null;

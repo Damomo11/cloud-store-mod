@@ -252,10 +252,17 @@ public final class BuildSimEngine {
         if(interceptScreens && !rider.isSecondaryUseActive() && opensMenu(actual,clicked)){
             send(()->interceptScreen(clicked));return InteractionResult.SUCCESS;
         }
-        var toggle=actual.hasProperty(BlockStateProperties.OPEN)?BlockStateProperties.OPEN
-            :actual.getBlock() instanceof LeverBlock?BlockStateProperties.POWERED:null;
-        if(toggle!=null && held.isEmpty()){
+        Property<?> toggle=actual.hasProperty(BlockStateProperties.OPEN)?BlockStateProperties.OPEN
+            :actual.getBlock() instanceof LeverBlock?BlockStateProperties.POWERED
+            :actual.getBlock() instanceof RepeaterBlock?RepeaterBlock.DELAY
+            :actual.getBlock() instanceof ComparatorBlock?ComparatorBlock.MODE
+            :actual.getBlock() instanceof NoteBlock?NoteBlock.NOTE
+            :actual.getBlock() instanceof DaylightDetectorBlock?DaylightDetectorBlock.INVERTED:null;
+        if(toggle!=null && (held.isEmpty() || held.is(Items.STICK))){
             send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock())){
+                if(state.getBlock() instanceof FenceGateBlock && !state.getValue(FenceGateBlock.OPEN)
+                        && state.getValue(FenceGateBlock.FACING).getOpposite()==Direction.fromYRot(serverYaw))
+                    state=state.setValue(FenceGateBlock.FACING,Direction.fromYRot(serverYaw));
                 toggles++;echo(clicked,state.cycle(toggle));
             }});return InteractionResult.SUCCESS;
         }

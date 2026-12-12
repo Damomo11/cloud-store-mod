@@ -291,6 +291,9 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(wanted==null || session.cells.localTried.contains(p) || session.freshIntent(p) || session.stock.inspectWork(Map.entry(p,wanted),have)!=GhastBuilder.Work.READY)continue;
             // A newly mined block with a future pass keeps its original turn.
             if(workRoute.owner(p)>=stop)continue;
+            // A placement echo can turn a passed cell into a one-click adjustment before this tick's printer runs.
+            if(duringLeg && session.onPass(p) && GhastBuildTools.cruiseAdjustment(wanted,MC.level.getBlockState(p))
+                    && session.canClickFrom(p,wanted,MC.player.getEyePosition()))continue;
             var center=LayerWorkRoute.point(p);
             if(next!=null){
                 var window=LayerSweep.window(from,next,center,radius);
@@ -638,6 +641,12 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         return stationaryPlacement(pos,MC.level.getBlockState(pos));
     }
     private boolean stationaryPlacement(BlockPos pos,BlockState actual){
+        var wanted=session.targetAt(pos);
+        if(!session.mapArt() && wanted!=null && actual.is(wanted.getBlock())){
+            if(GhastBuildTools.cruiseAdjustment(wanted,actual))return false;
+            // Loose layers and vines are replaceable, but topping them up still needs a precise click.
+            if(GhastBuildTools.adjustmentItem(wanted,actual)!=null)return true;
+        }
         return GhastPlacement.stationary(actual) || session.cells.placeAttempts.getOrDefault(pos,0)>0
             || session.cells.missed.contains(pos) || session.retryingLayer || session.finishingLayer;
     }
@@ -767,6 +776,8 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var deadlines=new ArrayList<Deadline>();
         for(var e:moving){
             var p=e.getKey();
+            // An in-place toggle is serviced by the companion this tick, outside the material queue.
+            if(GhastBuildTools.cruiseAdjustment(e.getValue(),MC.level.getBlockState(p)))continue;
             double radius=LayerSweep.radius(reach,eye.y-p.getY()-.5,0);
             double distance=LayerSweep.untilExit(from,end,onward,LayerWorkRoute.point(p),radius);
             if(Double.isFinite(distance)){

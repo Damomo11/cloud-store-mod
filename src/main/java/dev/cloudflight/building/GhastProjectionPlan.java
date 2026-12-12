@@ -343,7 +343,10 @@ public final class GhastProjectionPlan {
         var materials=placementCosts(state);
         if(materials.isEmpty())return;
         for(var stack:materials)demand.merge(stack.getItem(),count*stack.getCount(),Long::sum);
-        GhastBuildTools.consumables(state,Blocks.AIR.defaultBlockState(),(item,n)->demand.merge(item,count*n,Long::sum));
+        GhastBuildTools.consumables(state,Blocks.AIR.defaultBlockState(),(item,n)->{
+            long included=materials.stream().filter(stack->stack.is(item)).mapToLong(ItemStack::getCount).sum();
+            if(n>included)demand.merge(item,count*(n-included),Long::sum);
+        });
     }
     String zoningSummary(){
         return "分区施工模式 · "+(firstZoneReady?"当前已就绪首区":"首区待到场核对")+" / 远区待到场核对 "+preflightUnverifiedZones()+" 层区 · 用料为原图总量估算";
@@ -413,7 +416,7 @@ public final class GhastProjectionPlan {
         }
         boolean topUp=wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
             && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE;
-        if (actual.is(wanted.getBlock()) && !topUp) {
+        if (actual.is(wanted.getBlock()) && !topUp || actual.getBlock() instanceof AbstractCauldronBlock && wanted.getBlock() instanceof AbstractCauldronBlock) {
             wrongState++; addTarget(pos);
             return;
         }
@@ -579,6 +582,7 @@ public final class GhastProjectionPlan {
     }
     List<ItemStack> placementCosts(BlockState wanted){
         return costs.computeIfAbsent(wanted,state->{
+            if(state.getBlock() instanceof AbstractCauldronBlock)return List.of(new ItemStack(net.minecraft.world.item.Items.CAULDRON));
             if(state.is(Blocks.FARMLAND) || state.is(Blocks.DIRT_PATH))return List.of();
             var cache=MaterialCache.getInstance();
             for(var part:cache.getItems(state))if(places(state,part))return List.of(part);
@@ -591,6 +595,12 @@ public final class GhastProjectionPlan {
     }
     String manualPlacementReason(BlockPos pos,BlockState wanted,BlockState actual){
         var protection=repairProtection(world,pos,wanted,actual);if(protection!=null)return protection;
+        if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.CONTEXT){
+            if(wanted.getBlock() instanceof FenceGateBlock)return "栅栏门受红石控制，需断电后调整朝向";
+            if(wanted.getBlock() instanceof ComposterBlock)return "堆肥桶需要指定投入物或等待熟成，保留现有内容";
+            if(wanted.getBlock() instanceof AbstractCauldronBlock)return "炼药锅需要更换内容物或等待自然积雪，保留现有内容";
+            if(GhastBlockInteraction.multiface(wanted))return "无法单独移除多余附着面，保留现有方块";
+        }
         return !GhastPlacement.secondary(wanted) && placementCosts(wanted).isEmpty() && !GhastBuildTools.toggleOnly(wanted,actual) && GhastBuildTools.adjustmentItem(wanted,actual)==null
             ?NO_PLACEMENT_ITEM:null;
     }

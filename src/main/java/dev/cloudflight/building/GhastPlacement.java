@@ -67,6 +67,7 @@ public final class GhastPlacement {
             || block instanceof EnchantingTableBlock || block instanceof LecternBlock || block instanceof DoorBlock
             || block instanceof TrapDoorBlock || block instanceof FenceGateBlock || block instanceof ButtonBlock
             || block instanceof LeverBlock || block instanceof DiodeBlock || block instanceof NoteBlock || block instanceof BellBlock
+            || block instanceof CopperGolemStatueBlock || block instanceof CandleCakeBlock || state.is(Blocks.REDSTONE_WIRE)
             || block instanceof BedBlock || block instanceof DaylightDetectorBlock || block instanceof SignBlock
             || block instanceof ChiseledBookShelfBlock || block instanceof DecoratedPotBlock || block instanceof JukeboxBlock
             || block instanceof CakeBlock || block instanceof FlowerPotBlock || block instanceof RespawnAnchorBlock

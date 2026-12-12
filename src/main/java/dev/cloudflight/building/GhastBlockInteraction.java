@@ -14,6 +14,12 @@ public final class GhastBlockInteraction {
 
     public static Kind difference(BlockState wanted,BlockState actual){
         if(wanted==actual)return Kind.MATCH;
+        if(actual.getBlock() instanceof AbstractCauldronBlock && wanted.getBlock() instanceof AbstractCauldronBlock
+                && !actual.is(wanted.getBlock())){
+            if(actual.is(Blocks.CAULDRON) && (wanted.is(Blocks.WATER_CAULDRON)
+                    || wanted.is(Blocks.POWDER_SNOW_CAULDRON) && wanted.getValue(LayeredCauldronBlock.LEVEL)==3))return Kind.USE;
+            return Kind.CONTEXT; // Never break a filled cauldron or replace its contents with another fluid.
+        }
         if(!actual.is(wanted.getBlock()))return Kind.REBUILD;
         var result=Kind.MATCH;
         for(var property:wanted.getProperties()){
@@ -35,23 +41,38 @@ public final class GhastBlockInteraction {
                  "potent_sulfur_state","power","sculk_sensor_phase","short","shrieking","side_chain","signal_fire",
                  "snowy","tilt","tip","trial_spawner_state","triggered","unstable","vault_state" -> Kind.MATCH;
             case "powered" -> block instanceof LeverBlock?Kind.USE:Kind.MATCH;
-            case "lit" -> block instanceof AbstractCandleBlock || block instanceof CampfireBlock?Kind.USE:Kind.MATCH;
+            case "lit" -> {
+                if(!(block instanceof AbstractCandleBlock || block instanceof CampfireBlock))yield Kind.MATCH;
+                if(wanted.getValue(BlockStateProperties.LIT) && wanted.hasProperty(BlockStateProperties.WATERLOGGED)
+                        && wanted.getValue(BlockStateProperties.WATERLOGGED))yield Kind.CONTEXT;
+                yield Kind.USE;
+            }
             case "open" -> block instanceof BarrelBlock || wanted.is(Blocks.IRON_DOOR) || wanted.is(Blocks.IRON_TRAPDOOR)
                     || wanted.hasProperty(BlockStateProperties.POWERED) && (wanted.getValue(BlockStateProperties.POWERED)
                     || actual.getValue(BlockStateProperties.POWERED))?Kind.MATCH:Kind.USE;
             case "attached" -> block instanceof TripWireBlock || block instanceof TripWireHookBlock?Kind.MATCH:Kind.REBUILD;
             case "thickness" -> Kind.MATCH;
             case "bottom" -> block instanceof ScaffoldingBlock?Kind.MATCH:Kind.REBUILD;
-            case "level" -> block instanceof LiquidBlock?Kind.MATCH:block instanceof LightBlock?Kind.CONTEXT:Kind.USE;
+            case "level" -> {
+                if(block instanceof LiquidBlock)yield Kind.MATCH;
+                int to=number(wanted,property),from=number(actual,property);
+                if(block instanceof ComposterBlock && from==8 && to==0
+                        || block instanceof LayeredCauldronBlock && (to==3 || wanted.is(Blocks.WATER_CAULDRON)))yield Kind.USE;
+                yield Kind.CONTEXT;
+            }
             case "shape" -> block instanceof StairBlock?Kind.MATCH:Kind.REBUILD;
             case "type" -> block instanceof ChestBlock && actual.getValue(ChestBlock.TYPE)==ChestType.SINGLE?Kind.CONTEXT:
                 block instanceof SlabBlock && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE?Kind.USE:Kind.REBUILD;
-            case "facing","half","hinge","axis","rotation","face","orientation","part","hanging","vertical_direction","attachment" -> Kind.REBUILD;
+            case "facing" -> {
+                if(!(block instanceof FenceGateBlock) || GhastBuildTools.fenceGateRebuild(wanted,actual))yield Kind.REBUILD;
+                yield actual.getValue(FenceGateBlock.POWERED) || wanted.getValue(FenceGateBlock.POWERED)?Kind.CONTEXT:Kind.USE;
+            }
+            case "half","hinge","axis","rotation","face","orientation","part","hanging","vertical_direction","attachment" -> Kind.REBUILD;
             case "north","south","east","west","up","down" -> {
                 if(wanted.is(Blocks.REDSTONE_WIRE))yield wireToggle(wanted,actual)?Kind.USE:Kind.MATCH;
                 if(block instanceof CrossCollisionBlock || block instanceof WallBlock || block instanceof TripWireBlock
                         || block instanceof ChorusPlantBlock || block instanceof FireBlock)yield Kind.MATCH;
-                if(block instanceof MultifaceBlock || block instanceof VineBlock)yield Kind.USE;
+                if(multiface(wanted))yield Boolean.TRUE.equals(wanted.getValue(property))?Kind.USE:Kind.CONTEXT;
                 yield Kind.CONTEXT; // Mushroom faces and carpet edges may require neighbors or a different build order.
             }
             case "waterlogged" -> Kind.FLUID;
@@ -69,6 +90,15 @@ public final class GhastBlockInteraction {
         };
     }
     private static int number(BlockState state,Property<?> property){return ((Number)state.getValue(property)).intValue();}
+    static boolean multiface(BlockState state){
+        return state.getBlock() instanceof MultifaceBlock || state.getBlock() instanceof VineBlock;
+    }
+    static int missingFaces(BlockState wanted,BlockState actual){
+        int count=0;
+        for(var p:wanted.getProperties())if(DIRECTIONS.contains(p.getName()) && Boolean.TRUE.equals(wanted.getValue(p))
+                && (!actual.is(wanted.getBlock()) || Boolean.FALSE.equals(actual.getValue(p))))count++;
+        return count;
+    }
     private static boolean wireToggle(BlockState wanted,BlockState actual){
         boolean dot=true,cross=true,wasDot=true,wasCross=true;
         for(var p:wanted.getProperties())if(DIRECTIONS.contains(p.getName())){
