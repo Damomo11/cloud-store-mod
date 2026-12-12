@@ -24,6 +24,13 @@ final class BuildSettings {
         if(!player.equals(current)){player=current;loaded=false;qq="";minutes="5";alerts=false;}
         if(!loaded&&!prefs.isEmpty()){qq=HubCloudApi.text(prefs,"qq","");minutes=Long.toString(HubCloudApi.number(prefs,"idleMinutes",5));alerts=HubCloudApi.flag(prefs,"alerts");loaded=true;}
         boolean connected=Minecraft.getInstance().player!=null&&Minecraft.getInstance().level!=null;
+        boolean returns=connected&&BuildProjects.data().autoReturn(BuildProjects.scope());
+        var returnButton=shell.button("余料自动回存 · "+(returns?"开":"关"),x+w-126,y+4,114,19,returns?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->attempt(()->{
+            try{BuildProjects.data().autoReturn(BuildProjects.scope(),!returns);shell.rebuildPreservingFocus();}
+            catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}
+        }));
+        returnButton.active=connected;
+        returnButton.tooltip("当前账号与服务器 · 普通建筑补货或完工时，把本次领到的多余建材和用出的空桶交给收货机器人。保护开工前的数量。关闭后仍核对已交出的物品。");
         boolean enabled=connected&&BuildProjects.data().autoResume(BuildProjects.scope());
         var observer=BuildInput.observeKey();
         int resumeWidth=observer==null?w-24:(w-28)/2;
@@ -67,7 +74,7 @@ final class BuildSettings {
         var font=Minecraft.getInstance().font;var client=app.construction();var prefs=client.preferences();
         HubTheme.card(g,font,x,y,w,h,null,null);
         String name=Minecraft.getInstance().player==null?"未进入服务器":Minecraft.getInstance().player.getGameProfile().name();
-        HubTheme.text(g,font,"MC 账号 · "+name,x+12,y+10,w-24,HubTheme.TEXT);
+        HubTheme.text(g,font,"MC 账号 · "+name,x+12,y+10,w-144,HubTheme.TEXT);
         HubTheme.text(g,font,"机器人 QQ · "+HubCloudApi.text(client.bot(),"qq","读取中"),x+12,y+57,w-24,HubTheme.TEXT);
         String code=client.code();
         String binding=code.isEmpty()?"绑定 QQ · "+HubCloudApi.text(prefs,"qq","").replaceFirst("^$","未绑定")+" · 支持多个建筑":"请用 QQ "+client.candidate()+" 私聊机器人确认绑定";

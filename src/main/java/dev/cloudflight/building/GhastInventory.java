@@ -58,7 +58,8 @@ public final class GhastInventory {
         return count;
     }
     static boolean autoMergeEnabled(){return Boolean.getBoolean("tslhub.autoMerge");}
-    boolean mergeOneStack(){
+    boolean mergeOneStack(){return mergeOneStack(null);}
+    boolean mergeOneStack(Set<Item> eligible){
         if(!mc.isSameThread())throw new IllegalStateException("整理背包必须在客户端主线程执行");
         var player=mc.player;
         if(merging())return true;
@@ -67,6 +68,7 @@ public final class GhastInventory {
         var inventory=player.getInventory();
         for(int to=0;to<36;to++){
             var target=inventory.getItem(to);
+            if(eligible!=null&&(!eligible.contains(target.getItem()) || !ItemStack.isSameItemSameComponents(target,target.getItem().getDefaultInstance())))continue;
             if(!target.isStackable() || target.getCount()>=target.getMaxStackSize())continue;
             for(int from=to+1;from<36;from++){
                 var source=inventory.getItem(from);

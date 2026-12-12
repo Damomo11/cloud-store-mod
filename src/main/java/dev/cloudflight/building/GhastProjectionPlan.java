@@ -264,6 +264,16 @@ public final class GhastProjectionPlan {
     void zoneVerified(){unverifiedZones--;}
     long preflightRemaining(){return knownRemaining+unseenCells;}
     int scopeStart(){return firstWorkY==Integer.MIN_VALUE?minY():firstWorkY;}
+    Set<Item> remainingMaterials(int from){
+        var result=new HashSet<Item>(deferredCosts.keySet());
+        if(zoned()){
+            var seen=new HashSet<BlockState>();
+            estimates.forEach((zone,estimate)->{if(zone.layer()>=from)seen.addAll(estimate.missing.keySet());});
+            var needs=new HashMap<Item,Long>();seen.forEach(state->addOfflineDemand(needs,state,1));
+            result.addAll(needs.keySet());
+        }else layers.tailMap(from,true).values().forEach(row->row.keySet().forEach(template->result.add(template.item().value())));
+        return result;
+    }
     int materialStart(){return materialStart;}
     BlockState indexedState(BlockPos pos){return zoneIndex.stateAt(pos);}
     void reviewChunk(int x,int z,int top,BuildZoneIndex.Cell visitor){

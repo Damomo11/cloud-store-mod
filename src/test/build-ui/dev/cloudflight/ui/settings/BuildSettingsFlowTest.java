@@ -27,6 +27,8 @@ public final class BuildSettingsFlowTest {
    }
    button(screen,"断线自动续建 · 关").action.run();check(BuildProjects.store.autoResume(p.scope()),"setting not moved to global scope");
    BuildProjects.store.autoResume(p.scope(),false);
+   button(screen,"余料自动回存 · 开").action.run();check(!BuildProjects.store.autoReturn(p.scope()),"did not disable automatic return");
+   BuildProjects.store.autoReturn(p.scope(),true);
    screen.edits.get("build-qq").accept("123456789");button(screen,"绑定 QQ").action.run();
    check(FlightClient.instance().construction().bound.equals("123456789"),"qq entry not wired");
    screen.edits.get("build-idle").accept("0");button(screen,"保存通知设置").action.run();check(screen.message.contains("一分钟"),"minimum minute bypassed");

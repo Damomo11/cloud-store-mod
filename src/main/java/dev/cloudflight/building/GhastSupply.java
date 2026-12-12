@@ -63,6 +63,14 @@ public final class GhastSupply {
     private int emptyBoxTarget;
     private boolean originalOnly,looseOnly;
     private boolean legacyPartialConfirmed;
+    BuildReturns returns;
+    BuildReturnTransfer transfer;
+    String returnIssue="";
+    boolean returnOnly(){return transfer!=null&&transfer.standalone;}
+    static GhastSupply deposit(BuildReturns ledger,Map<Item,Long> items){
+        var supply=direct(Map.of(),false);supply.returns=ledger;
+        supply.transfer=new BuildReturnTransfer(items,true);supply.stage="returnCheck";return supply;
+    }
 
     public GhastSupply(Map<Item,Long> demand,boolean preflight) {
         this.demand=new LinkedHashMap<>(demand);this.preflight=preflight;
@@ -93,9 +101,11 @@ public final class GhastSupply {
             taskPhase,receivedCount,deliveryKind.name(),hasServerReceipt,craftBefore));
     }
     public String status() {
+        if(transfer!=null&&submitted&&!hasServerReceipt)return transfer.activity();
         long delay=retryUntil-BuildTime.now();
         if(delay>0)return (retryLabel.isEmpty()?"上次请求失败":retryLabel)+" · "+Math.ceilDiv(delay,1000)+" 秒后"+(submitted?"核对原单":"重试查询")+" · "+retryReason;
         String label=switch(stage) {
+            case "returnCheck" -> "核对机器人回存能力与本人任务";
             case "checkTasks" -> "等待前一云仓任务结束";
             case "stock" -> "查询云仓库存";
             case "emptyStock" -> "查询可用普通空盒";
@@ -132,6 +142,10 @@ public final class GhastSupply {
         json.addProperty("observedOrder",observedOrder||explicitlyQueued||executionStarted>0||firstItemAt>0||receivedCount>0);
         json.add("verifiedDelta",new Gson().toJsonTree(ids(lastReceived)));json.addProperty("waitReason",status());
         if(hasServerReceipt)json.add("serverDelivered",new Gson().toJsonTree(ids(serverDelivered)));
+        if(transfer!=null){
+            json.add("returnTransfer",transfer.save());
+            if(!returnIssue.isEmpty())json.addProperty("returnIssue",returnIssue);
+        }
         if(looseOnly)json.add("receiptBaseline",new Gson().toJsonTree(receiptBefore==null?Map.of():ids(receiptBefore)));
         return json;
     }
@@ -178,6 +192,11 @@ public final class GhastSupply {
             if(supply.before.entrySet().stream().anyMatch(e->supply.receiptBefore.getOrDefault(e.getKey(),0L)<e.getValue()))throw new IllegalStateException("原单随身总量少于散装基线，请保留原单核对");
         }
         supply.submitted=supply.delivery=true;
+        if(saved.has("returnTransfer")){
+            supply.transfer=BuildReturnTransfer.restore(saved.getAsJsonObject("returnTransfer"));
+            supply.returnIssue=HubCloudApi.text(saved,"returnIssue","");
+            if(!supply.trackedRequest || supply.returnOnly()!=supply.expected.isEmpty())throw new IllegalStateException("回存原单与取货记录不一致");
+        }
         supply.originalOnly=true;
         try{supply.emptyBoxTarget=saved.has("emptyBoxTarget")?saved.get("emptyBoxTarget").getAsBigDecimal().intValueExact():0;}
         catch(RuntimeException invalid){throw new IllegalStateException("原单空盒计划无效",invalid);}
@@ -201,6 +220,7 @@ public final class GhastSupply {
     }
     void resumeOriginal(){
         if(!submitted)return;
+        if(transfer!=null)transfer.seal();
         originalOnly=true;reviewStarted=BuildTime.now();
         observedOrder|=explicitlyQueued||executionStarted>0;
         zeroReview=partialBatches>=3;
@@ -295,6 +315,8 @@ public final class GhastSupply {
                 if(receipt.kind()==HubCraftReply.Kind.SUCCESS){stage="craftStock";craftStockStarted=now;next=now;}
             }
         }
+        if(submitted&&transfer!=null&&!originalOnly&&!hasServerReceipt&&inventoryComplete&&error.isEmpty()&&fatal.isEmpty())
+            transfer.tick(returns,now);
         if(waiting || now<next || cloud.busy())return;
         if(!error.isEmpty()) {
             String reason=error;error="";
@@ -310,7 +332,16 @@ public final class GhastSupply {
             GhastBuilder.warning(status());
             return;
         }
+        if(submitted&&transfer!=null&&!hasServerReceipt&& !stage.equals("requote")&&!stage.equals("replay")){
+            lookupOriginal(now);return;
+        }
         switch(stage) {
+            case "returnCheck" -> request("/api/me",null,r->{
+                if(returns==null||!returns.enabled()){ready=true;return;}
+                if(HubCloudApi.number(r,"buildReturnVersion",0)<1){returnIssue="当前机器人不支持逐项回存回执，余料保留在背包";ready=true;return;}
+                if(!taskIdle(r)){next=BuildTime.now()+1500;return;}
+                trackedRequest=true;stage="submit";
+            });
             case "emptyStock" -> request(stockRoute(),null,this::allocateEmptyBoxes);
             case "checkTasks" -> request("/api/me",null,r -> {
                 if(!taskIdle(r)) {
@@ -359,9 +390,15 @@ public final class GhastSupply {
                     if(emptyBoxTarget>0){ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;}
                     recheckStock("取货预览时库存已变化，本批计划领取 "+ids(expected));return;
                 }
-                trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;stage="submit";
+                trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;
+                if(!trackedRequest||HubCloudApi.number(r,"buildReturnVersion",0)<1)transfer=null;
+                stage="submit";
             });
             case "submit" -> {
+                if(transfer!=null && (returns==null || !returns.enabled())){
+                    if(returnOnly()){ready=true;return;}
+                    transfer=null;
+                }
                 reviewStarted=now;statusNeedsReview=false;observedOrder=false;requestId=UUID.randomUUID().toString();replayCount=0;serverDelivered.clear();hasServerReceipt=false;
                 explicitlyQueued=false;executionStarted=0;
                 receivedCount=fullPickupAt=0;receiptBot="";taskPhase=taskMessage="";
@@ -405,15 +442,16 @@ public final class GhastSupply {
     private void submitOriginal(){
         var payload=body();if(trackedRequest)payload.addProperty("requestId",requestId);
         stage="uncertain";
-        request("/api/action/withdraw",payload,r->{
+        String route=returnOnly()?"/api/action/deposit":transfer!=null?"/api/action/withdraw-deposit":"/api/action/withdraw";
+        request(route,payload,r->{
             GhastBuilder.record("withdraw_accepted",Map.of("batch",serial,"requestId",requestId,"response",r));
             long checked=BuildTime.now();
             if(HubCloudApi.hasTaskState(r)&&!taskIdle(r))checkTaskWait(r,checked);
-            stage="receive";next=checked+1000;
+            stage="receive";next=checked+(transfer==null?1000:250);
         });
     }
     private boolean canReplay(){
-        return trackedRequest && submitted && replayCount==0 && !zeroReview && !observedOrder
+        return trackedRequest && submitted && !returnOnly() && replayCount==0 && !zeroReview && !observedOrder
             && !explicitlyQueued && executionStarted==0 && firstItemAt==0 && fullPickupAt==0
             && receivedCount==0 && deliveryReceiptAt==0 && !hasServerReceipt;
     }
@@ -425,6 +463,10 @@ public final class GhastSupply {
             String state=HubCloudApi.text(result,"status","");
             switch(state){
                 case "not_started","not_found" -> {
+                    if(returnOnly()&&!observedOrder&&transfer.sent.isEmpty()&&taskIdle(r)){
+                        transfer.seal();returnIssue="回存未开始，余料已保留在背包";
+                        submitted=delivery=false;ready=true;return;
+                    }
                     if(!canReplay()||!taskIdle(r)){
                         statusNeedsReview=true;
                         throw new IllegalStateException("仓库查无原单，存在执行或到账记录、任务未空闲或已达重提上限。请核对原单，未重新取货 · "+requestId);
@@ -434,7 +476,10 @@ public final class GhastSupply {
                 case "queued","running" -> {
                     if(!observedOrder){observedOrder=true;GhastBuilder.persistIntent();}
                     checkDeliveryWait(now,state.equals("queued"),state.equals("running"));
-                    stage="uncertain";next=now+3000;
+                    if(transfer!=null){
+                        transfer.poll(r,requestId,cloud.selfName(),now,BuildTime.now());
+                        stage="receive";next=now+(state.equals("queued")?1500:500);
+                    }else{stage="uncertain";next=now+3000;}
                 }
                 case "no_delivery","delivered" -> {
                     if(explicitlyQueued){explicitlyQueued=false;executionStarted=now;}
@@ -451,6 +496,10 @@ public final class GhastSupply {
                         verified.merge(id,n,Math::addExact);
                     }
                     serverDelivered.putAll(verified);
+                    if(transfer!=null){
+                        returnIssue=transfer.verify(receipt.getAsJsonObject(),before,carried());
+                        GhastBuilder.record("build_return_receipt",Map.of("requestId",requestId,"sent",ids(transfer.sent),"receipt",receipt,"issue",returnIssue));
+                    }
                     hasServerReceipt=true;deliveryKind=state.equals("no_delivery")?HubDeliveryReply.Kind.UNAVAILABLE:HubDeliveryReply.Kind.PARTIAL;
                     deliveryMessage="仓库原单回执 "+requestId;stage="receive";next=now+1000;
                     GhastBuilder.persistIntent();
@@ -692,7 +741,9 @@ public final class GhastSupply {
                     partialBatches=progressed?0:partialBatches+1;
                     if(partialBatches>=3)throw new IllegalStateException(ZERO_LIMIT+" "+ids(diff));
                 }
+                creditDelivery();
                 submitted=delivery=false;receivedAt=0;fatal="";
+                if(transfer!=null){ready=true;return;}
                 if(originalOnly){ready=true;return;}
                 if(emptyBoxTarget>0){emptyBoxTarget=Math.max(0,emptyBoxTarget-(int)receivedCount);if(emptyBoxTarget==0){ready=true;return;}stage="emptyStock";}
                 else stage="stock";
@@ -746,7 +797,12 @@ public final class GhastSupply {
             if(fullPickupAt==0 && !expected.isEmpty()){fullPickupAt=now;GhastBuilder.checkpoint();}
         }
     }
+    private void creditDelivery(){
+        if(returns!=null&&trackedRequest&&hasServerReceipt&&receiptMatches()&&!returnOnly()&&!originalOnly)
+            returns.received(lastReceived,carried());
+    }
     private void finishDelivery(long now){
+        creditDelivery();
         submitted=delivery=false;ready=true;fatal="";
         GhastBuilder.record("delivery_verified",Map.of("batch",serial,"requestedAt",started,"elapsedMs",now-started,"firstItemAt",firstItemAt,"allItemsAt",receivedAt,"botReceiptAt",deliveryReceiptAt,"receiptToPickupMs",deliveryReceiptAt==0?-1:receivedAt-deliveryReceiptAt,"inventory",GhastInventory.snapshot()));
         if(emptyBoxTarget>0)GhastBuilder.record("empty_box_received_v1",Map.of("amount",receivedCount,"elapsedMs",now-started));

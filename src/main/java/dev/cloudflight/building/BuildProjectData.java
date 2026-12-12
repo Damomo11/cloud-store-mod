@@ -73,7 +73,7 @@ public final class BuildProjectData {
         boolean finalCountsAudited;
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
-        Map<String,Boolean> directPlacement=new LinkedHashMap<>(),autoResume=new LinkedHashMap<>();
+        Map<String,Boolean> directPlacement=new LinkedHashMap<>(),autoResume=new LinkedHashMap<>(),autoReturn=new LinkedHashMap<>();
         Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
         Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
         Map<String,JsonObject> shared=new LinkedHashMap<>();
@@ -118,6 +118,9 @@ public final class BuildProjectData {
             if(!loaded.projects.keySet().containsAll(loaded.unstarted))throw new IOException("建筑开工状态无效");
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
             if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
+            if(loaded.autoReturn==null)loaded.autoReturn=new LinkedHashMap<>();
+            if(loaded.autoReturn.size()>256 || loaded.autoReturn.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))
+                throw new IOException("自动回存设置无效");
             if(loaded.autoResume.size()>256 || loaded.autoResume.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))throw new IOException("自动续建设置无效");
             state=loaded;
             state.projects.replaceAll((id,p)->recoverPendingCounts(p));
@@ -154,6 +157,13 @@ public final class BuildProjectData {
         return p;
     }
     public String warning(){return warning;}
+    public boolean autoReturn(String scope){return state.autoReturn.getOrDefault(scope,true);}
+    public void autoReturn(String scope,boolean enabled)throws IOException{
+        if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("账户配置无效");
+        if(!enabled&&!state.autoReturn.containsKey(scope)&&state.autoReturn.size()>=256)throw new IllegalStateException("自动回存设置数量已达上限");
+        var old=enabled?state.autoReturn.remove(scope):state.autoReturn.put(scope,false);
+        try{save();}catch(IOException e){if(old==null)state.autoReturn.remove(scope);else state.autoReturn.put(scope,old);throw e;}
+    }
     public boolean autoResume(String scope){
         var setting=state.autoResume.get(scope);
         return setting!=null?setting:list(scope).stream().anyMatch(p->dev.cloudflight.HubCloudApi.flag(continuation(p.id()),"enabled"));

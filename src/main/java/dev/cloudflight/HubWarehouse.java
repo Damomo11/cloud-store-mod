@@ -828,7 +828,7 @@ public final class HubWarehouse {
     public void buildingRequest(String route, JsonObject body, Consumer<JsonObject> success, Consumer<String> failure) {
         requireLogin();
         if(!route.equals("/api/bots/ready"))buildOwnedRequests=true;
-        if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw/status","/api/action/withdraw").contains(route)
+        if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw/status","/api/action/withdraw","/api/action/withdraw-deposit","/api/action/deposit").contains(route)
                 && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner)))
             throw new IllegalArgumentException("不支持的建造云仓操作");
         String selected=owner;
@@ -838,7 +838,7 @@ public final class HubWarehouse {
                 if(!HubCloudApi.hasTaskState(result)){failure.accept("云仓未返回有效的本人任务状态，请核对云仓连接");return;}
                 acceptMe(result);
             }
-            if(route.equals("/api/action/withdraw")) {
+            if(route.equals("/api/action/withdraw")||route.equals("/api/action/withdraw-deposit")||route.equals("/api/action/deposit")) {
                 watch=true;nextPoll=0;deliveryUntil=System.currentTimeMillis()+120000;
                 if(result.has("active")) me.add("active",result.get("active"));
             }

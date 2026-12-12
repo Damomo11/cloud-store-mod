@@ -97,6 +97,7 @@ public final class GhastBuilder {
     private int lastCheckpointTick=-100;
     boolean mapArt(){return mapSession.active();}
     void rescan(){
+        stock.resetClosing();
         savedZoning=zoning();zoneScanned=false;
         var previous=mapSession.beforeScan(journal);
         var project=BuildProjects.running();if(project==null)project=BuildProjects.selected();
@@ -237,6 +238,7 @@ public final class GhastBuilder {
             && first.isInside()==second.isInside() && first.getLocation().equals(second.getLocation());
     }
     void recordClick(BlockPos pos,BlockState adjustment,boolean protocol,Item item,BlockHitResult hit,int slot){
+        if(stock.returns!=null)stock.returns.used(item,BuildTime.now());
         int attempt=cells.recordIntent(pos,ticks,adjustment,protocol);
         if(mapSession.sampleIntent(attempt)){
             var point=hit.getLocation();
@@ -386,6 +388,10 @@ public final class GhastBuilder {
         }
         if(saved!=null && (!repair || pending))savedZoning=BuildZoneCheckpoint.read(saved);
         rescan();
+        if(current!=null && current.type()==BuildProjectData.Type.BUILDING && BuildProjects.data()!=null){
+            var cloud=FlightClient.instance().warehouse();
+            stock.returns=BuildReturns.restore(current.scope(),cloud.owner(),saved==null?null:saved.getAsJsonObject("buildReturns"),GhastInventory.counts(false));
+        }
         if(saved==null)return;
         String projection=dev.cloudflight.HubCloudApi.text(saved,"projection","");
         if(savedZoning!=null && !plan.fingerprint().equals(projection))throw BuildZoneCheckpoint.invalid("投影来源、位置或变换已改变");
@@ -405,6 +411,7 @@ public final class GhastBuilder {
         if(!plan.fingerprint().equals(projection)||!mountId.toString().equals(dev.cloudflight.HubCloudApi.text(saved,"mount","")))
             throw new IllegalStateException("上一工程有未决订单，需要先回原投影和乐魂核对");
         stock.supply=GhastSupply.recover(saved.getAsJsonObject("supply"));reconciling=true;
+        stock.supply.returns=stock.returns;
         if(saved.has("supplyAnchor")){
             var anchor=saved.getAsJsonObject("supplyAnchor");var pos=anchor.getAsJsonArray("position");
             double x=pos.get(0).getAsDouble(),y=pos.get(1).getAsDouble(),z=pos.get(2).getAsDouble();
@@ -936,6 +943,7 @@ public final class GhastBuilder {
         var run=instance;if(run==null || run.journal==null)return;
         var state=new LinkedHashMap<String,Object>();
         if(!run.plan.rules.empty())state.put("materialRules",run.plan.rules.snapshot());
+        if(run.stock.returns!=null)state.put("buildReturns",run.stock.returns.save());
         state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}
         if(run.explicitRepair)state.put("repairMode",true);
@@ -1150,6 +1158,7 @@ public final class GhastBuilder {
         }));
     }
     void complete() {
+        if(stock.returnBeforeFinish())return;
         mapSession.flush(journal);
         recordUsage(phase(),false);
         var map=mapSession.progress();long failures=map==null?cells.deferred.failures():map.retained();

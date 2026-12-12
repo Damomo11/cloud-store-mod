@@ -22,7 +22,7 @@ public final class GhastBuildMachine {
         edges(State.PROJECTION,State.BACK,State.CHOOSE);
         edges(State.BACK,State.PREFLIGHT,State.SUPPLY);
         edges(State.PREFLIGHT,State.CHOOSE);
-        edges(State.SUPPLY,State.PACKING,State.ARM,State.SCAN,State.CHOOSE,State.CONFIRM);
+        edges(State.SUPPLY,State.PACKING,State.ARM,State.SCAN,State.CHOOSE,State.CONFIRM,State.COMPLETE);
         edges(State.CHOOSE,State.CHOOSE,State.PACKING,State.BACK,State.ARM,State.VERIFY,State.CONFIRM,State.ZONE_TRANSIT);
         edges(State.ZONE_TRANSIT,State.CHOOSE);
         edges(State.STRIP,State.BACK,State.ARM,State.COMPLETE);
@@ -35,7 +35,7 @@ public final class GhastBuildMachine {
         edges(State.PRINT,State.CHOOSE,State.UNPACK,State.PACKING,State.BACK,State.ARM,State.FLY,State.CRUISE,State.PRINT,State.CONFIRM);
         edges(State.UNPACK,State.PRINT,State.CRUISE,State.CHOOSE,State.CONFIRM,State.FLY,State.PACKING);
         edges(State.PACKING,State.CHOOSE,State.SUPPLY,State.UNPACK);
-        edges(State.VERIFY,State.COMPLETE,State.SCAN);
+        edges(State.VERIFY,State.COMPLETE,State.SCAN,State.BACK);
         edges(State.PAUSED,State.SCAN,State.BACK);
         edges(State.COMPLETE);
     }

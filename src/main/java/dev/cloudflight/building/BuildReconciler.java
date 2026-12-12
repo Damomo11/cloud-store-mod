@@ -55,6 +55,8 @@ final class BuildReconciler {
         if(session.stock.inventory.merging()){
             session.printer.pause();session.stock.inventory.tickMerge();return;
         }
+        if(session.stock.returns!=null && !session.stock.inventory.active())
+            session.stock.returns.observe(GhastInventory.counts(false),BuildTime.now());
         var screen=MinecraftCompat.screen(MC);
         if(screen!=null && !(session.stock.inventory.active() && screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> container
                 && container.getMenu()==MC.player.containerMenu && MC.player.containerMenu instanceof net.minecraft.world.inventory.ShulkerBoxMenu))
@@ -300,11 +302,14 @@ final class BuildReconciler {
         }
         if(!session.stock.layerMaterialsChecked){
             session.stock.inventory.requireClosed();
-            if(GhastInventory.autoMergeEnabled() && session.stock.inventory.mergeOneStack())return;
+            if(session.stock.tryMerge())return;
         }
         var loose=GhastInventory.counts(false);
         if(!session.stock.layerMaterialsChecked){
-            var window=session.stock.windowDemand();session.stock.layerMaterialsChecked=true;
+            Map<net.minecraft.world.item.Item,Long> window;
+            try{window=session.stock.windowDemand();}
+            catch(GhastBuilder.NoSupplySpace full){if(session.stock.freeSpace())return;throw full;}
+            session.stock.layerMaterialsChecked=true;
             if(session.stock.currentWindow.entrySet().stream().anyMatch(e->loose.getOrDefault(e.getKey(),0L)<e.getValue())){
                 session.stock.routeRefill=false;session.stock.supply=null;session.stock.back("supply");session.supplyWindow=window;return;
             }

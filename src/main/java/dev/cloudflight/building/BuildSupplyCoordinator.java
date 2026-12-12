@@ -30,6 +30,36 @@ final class BuildSupplyCoordinator {
 
     int supplyPlanRetries;
     final GhastInventory inventory=new GhastInventory();
+    BuildReturns returns;
+    private boolean closing;
+    void resetClosing(){closing=false;}
+    Map<Item,Long> returnPlan(boolean finish){
+        if(returns==null||!returns.enabled())return Map.of();
+        returns.observe(GhastInventory.counts(false),BuildTime.now());
+        if(returns.mergeable().isEmpty())return Map.of();
+        var future=finish?Set.<Item>of():session.plan.remainingMaterials(session.layer);
+        if(!finish)for(var e:session.cells.deferred.entries())if(!session.cells.deferred.failed(e.pos())){
+            var layer=session.cells.targets.get(e.pos().getY());
+            if(layer!=null&&layer.get(e.pos())!=null)future.add(layer.get(e.pos()).getBlock().asItem());
+        }
+        return returns.surplus(future,finish?Map.of():session.supplyWindow,finish);
+    }
+    boolean tryMerge(){
+        if(GhastInventory.autoMergeEnabled())return inventory.mergeOneStack();
+        return returns!=null&&returns.enabled()&&!returns.mergeable().isEmpty()&&inventory.mergeOneStack(returns.mergeable());
+    }
+    boolean returnBeforeFinish(){
+        if(closing||returns==null||session.reconciling||supply!=null&&supply.pending())return false;
+        var outgoing=returnPlan(true);if(outgoing.isEmpty())return false;
+        closing=true;supply=GhastSupply.deposit(returns,outgoing);back("supply");return true;
+    }
+    boolean freeSpace(){
+        if(returns==null||session.reconciling||closing||supply!=null&&supply.pending())return false;
+        var outgoing=returnPlan(false);if(outgoing.isEmpty())return false;
+        supply=GhastSupply.deposit(returns,outgoing);
+        if(!session.phase().equals("supply"))back("supply");
+        return true;
+    }
     GhastSupply supply;
     int supplyBatches;
     long supplyStarted;
@@ -221,7 +251,10 @@ final class BuildSupplyCoordinator {
         if(inventory.active())throw new IllegalStateException("补货前盒子操作尚未对账，请保留现场");
         if(session.reconciling && supply==null)throw new IllegalStateException("缺少待核对的原单，禁止重新取货");
         try{supplyAtAnchor();}
-        catch(GhastBuilder.NoSupplySpace failure){if(session.reconciling || supply!=null && supply.pending() || !reviewSupplyTargets(GhastInventory.counts(false)))throw failure;}
+        catch(GhastBuilder.NoSupplySpace failure){
+            if(freeSpace())return;
+            if(session.reconciling || supply!=null && supply.pending() || !reviewSupplyTargets(GhastInventory.counts(false)))throw failure;
+        }
     }
     boolean reviewSupplyTargets(Map<Item,Long> have){
         session.prune();
@@ -239,7 +272,7 @@ final class BuildSupplyCoordinator {
     void supplyAtAnchor()throws Exception {
         if(inventory.merging())return;
         if(supply==null){
-            if(!session.reconciling){inventory.requireClosed();if(GhastInventory.autoMergeEnabled() && inventory.mergeOneStack())return;}
+            if(!session.reconciling){inventory.requireClosed();if(tryMerge())return;}
             if(!session.reconciling && !session.mapArt()){
                 session.prune();
                 if(session.cells.current.isEmpty() || awaitingConfirmation()){
@@ -293,11 +326,36 @@ final class BuildSupplyCoordinator {
                 }
             }
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);
+            supply.returns=returns;
+            if(returns!=null&&!session.reconciling){
+                var outgoing=returnPlan(false);
+                if(!outgoing.isEmpty()){
+                    if(GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots())==0 || session.executor.reserveSwitchSlot()){
+                        supply=GhastSupply.deposit(returns,outgoing);return;
+                    }
+                    supply.transfer=new BuildReturnTransfer(outgoing,false);
+                }
+            }
             if(!session.mapArt())supply.reserveHand=session.executor.reserveSwitchSlot();
         }
         supply.tick();session.status=(session.reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();
         if(!supply.ready())return;
         if(supply.pending())throw new IllegalStateException("原单仍未结清，禁止离开补货或重新取货");
+        if(supply.transfer!=null&&!supply.returnIssue.isEmpty()){
+            var reason=supply.returnIssue+" · 单号 "+supply.checkpoint().get("requestId").getAsString();
+            boolean uncertain=!supply.transfer.sent.isEmpty();
+            if(returns!=null)returns.failed(uncertain);
+            GhastBuilder.report(reason);session.recordLocal("build_return_stopped",Map.of("reason",reason));
+            if(uncertain){supply=null;closing=false;session.reconciling=false;GhastBuilder.checkpoint();throw new IllegalStateException(reason);}
+        }
+        if(supply.returnOnly()&&!session.reconciling){
+            supply=null;session.supplyWindow=currentWindow=Map.of();layerMaterialsChecked=false;
+            if(closing){
+                var left=returnPlan(true);
+                if(left.isEmpty())session.complete();else supply=GhastSupply.deposit(returns,left);
+            }
+            return;
+        }
         if(supply.stopAfterReview()){
             supply=null;session.reconciling=false;session.refillTarget=null;
             GhastBuilder.pause("连续三次无实物到账，原单已核对结束，未自动补单。请核对库存后再继续");return;

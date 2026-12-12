@@ -18,6 +18,8 @@ public final class HubWarehouse {
     public Item cached;
     public JsonObject offlineRequote;
     public JsonElement statusReceipt;
+    public boolean returnsSupported;
+    public String returnRoute="";
     public String activePhase="";
     public int queuedCount;
     public Item itemByKey(String key){return cached!=null && cached.key().equals(key)?cached:null;}
@@ -37,6 +39,10 @@ public final class HubWarehouse {
             }
             quote.add("requests",requested);quote.add("allocations",allocations);quote.add("shortages",shortage);quote.add("shortage",shortage.deepCopy());success.accept(quote);return;
         }
+        if(route.equals("/api/action/deposit")||route.equals("/api/action/withdraw-deposit")){
+            if(!returnsSupported||!body.has("requestId"))throw new AssertionError("untracked deposit");
+            returnRoute=route;mutations++;submittedIds.add(body.get("requestId").getAsString());success.accept(new JsonObject());return;
+        }
         if(route.equals("/api/action/withdraw/status")){
             var r=new JsonObject();var original=new JsonObject();original.add("requestId",body.get("requestId"));original.addProperty("status",trackedStatus);
             var receipt=new JsonObject();var rows=new JsonArray();if(delivered>0){var row=new JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("amount",delivered);rows.add(row);}
@@ -55,6 +61,7 @@ public final class HubWarehouse {
         if(!route.equals("/api/me"))throw new AssertionError("Unexpected request "+route);var result=new JsonObject();
         var task=new JsonObject();if(!activePhase.isEmpty())task.addProperty("phase",activePhase);if(queuedCount>0)task.addProperty("queuedCount",queuedCount);
         result.add("active",active?task:JsonNull.INSTANCE);
+        if(returnsSupported)result.addProperty("buildReturnVersion",1);
         if(invalidMe)result.remove("active");
         if(deferMe){delayedMe=success;delayedReply=result;}else success.accept(result);
     }
