@@ -38,6 +38,7 @@ final class BuildPlacementExecutor {
         for(int slot=0;slot<36;slot++)if(matches(inv.getItem(slot),item))return slot;
         return -1;
     }
+    boolean canUseEmptyHand(){return candidateSlot(Items.AIR)>=0;}
     boolean selectSlot(Item item){
         int slot=candidateSlot(item);if(slot<0)return false;
         var player=mc.player;
@@ -120,7 +121,7 @@ final class BuildPlacementExecutor {
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(companion && (run.mapArt() || !GhastBuilder.stationaryPrinting() || run.mount().getDeltaMovement().lengthSqr()>.0004
                     || !(kind==GhastBlockInteraction.Kind.FLUID || kind==GhastBlockInteraction.Kind.USE
-                        && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && GhastBuilder.emptyHandSlot(player)>=0)))continue;
+                        && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && canUseEmptyHand())))continue;
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
             if(!run.placeable(pos,wanted))continue;

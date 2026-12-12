@@ -15,6 +15,7 @@ import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.world.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.*;
 
@@ -168,15 +169,36 @@ public final class EmtBackendTest {
         }
         var sim=new BuildSimEngine("emt_empty_hand",1,1000);var run=sim.run;var closed=Blocks.OAK_TRAPDOOR.defaultBlockState();
         blueprint.put(POS,closed.cycle(BlockStateProperties.OPEN));blocks.put(POS,closed);
-        for(int slot=0;slot<9;slot++)sim.inventory.stock(slot,new ItemStack(Items.STONE));sim.park(64);
-        run.executor.tickEmtCompanion();check(GhastBuilder.contains(POS) && run.cells.placeAttempts.isEmpty(),"companion stole EMT guide without empty hotbar slot");
+        for(int slot=0;slot<36;slot++)sim.inventory.stock(slot,new ItemStack(Items.STONE));sim.park(64);
+        run.executor.tickEmtCompanion();check(GhastBuilder.contains(POS) && run.cells.placeAttempts.isEmpty(),"companion stole EMT guide with full inventory");
         sim.inventory.stock(3,ItemStack.EMPTY);check(!GhastBuilder.contains(POS),"both backends claimed empty hand");run.executor.tickEmtCompanion();run.executor.tickEmtCompanion();
         check(run.cells.placeAttempts.getOrDefault(POS,0)==1 && run.cells.adjustmentBefore.get(POS)==closed && sim.count("place_intent")==1,"empty hand did not record exactly one send");run.printer.close();
+    }
+    private static void leverWithFullHotbar()throws Exception{
+        for(boolean powered:List.of(true,false)){
+            var sim=new BuildSimEngine("emt_lever",1,1000);var run=sim.run;sim.minDelay=sim.maxDelay=3;
+            var wanted=Blocks.LEVER.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,AttachFace.FLOOR)
+                .setValue(BlockStateProperties.POWERED,powered);
+            var before=wanted.cycle(BlockStateProperties.POWERED);
+            blueprint.put(POS,wanted);blocks.put(POS,before);blocks.put(POS.below(),Blocks.STONE.defaultBlockState());
+            for(int slot=0;slot<9;slot++)sim.inventory.stock(slot,new ItemStack(Items.STONE,slot+1));
+            sim.park(64);
+            check(!GhastBuilder.contains(POS),"EMT retained the lever when an empty backpack slot was available");
+            run.executor.tickEmtCompanion();run.executor.tickEmtCompanion();
+            check(sim.inventory.swaps==1 && rider.getMainHandItem().isEmpty() && rider.getInventory().getItem(9).getCount()==1,
+                "the occupied hotbar stack was not preserved in the backpack");
+            check(sim.count("place_intent")==1 && run.cells.adjustmentBefore.get(POS)==before && sim.serverState(POS)==before,
+                "lever switch retried or was confirmed before the server replied");
+            time+=3;sim.drain();run.executor.tickEmtCompanion();
+            check(sim.toggles==1 && sim.serverState(POS)==wanted && sim.count("place_intent")==1,
+                "lever did not settle at the requested state after the server reply, powered="+powered);
+            run.printer.close();
+        }
     }
     public static void main(String[] args)throws Exception{
         BackendTestFixture.start();Class.forName(Configs.class.getName());settings();bridge();
         directionalClick(false,false);directionalClick(true,false);directionalClick(false,true);
-        fallback();companion();
+        fallback();companion();leverWithFullHotbar();
         System.out.println("EMT config lifecycle, ownership, mounted shift, send ledger, retry, silent V3 and mining PASS");
     }
 }

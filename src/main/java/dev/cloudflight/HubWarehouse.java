@@ -6,6 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 
 /** All public state belongs to the client thread. Only HTTP/file reads run on the worker. */
@@ -13,6 +14,7 @@ public final class HubWarehouse {
     private static final long IDLE_POLL_MS = 60_000;
     private static final long TASK_POLL_MS = 15_000;
     private static final long INVENTORY_POLL_MS = 60_000;
+    private static final Pattern PLAYER_ID_INPUT = Pattern.compile("[A-Za-z0-9_]{0,16}");
     public record Item(String key, String id, String name, String detail, long loose, long boxed, JsonObject source) {
         public long amount() { return Math.addExact(loose, boxed); }
         public String shortKey() { return key.substring(Math.max(0, key.length() - 6)); }
@@ -99,6 +101,15 @@ public final class HubWarehouse {
     }
     public HubCloudSettings.Server preferences() { if (scope.isEmpty()) throw new IllegalStateException("请先进入服务器"); return settings.get(scope); }
     public boolean connected() { return !scope.isEmpty(); }
+    public String delegateRecipient() { return connected() ? preferences().delegateRecipient : ""; }
+    public void setDelegateRecipient(String value) throws IOException {
+        if (!validPlayerIdInput(value)) throw new IllegalArgumentException("代取 ID 只能输入字母、数字或下划线");
+        var profile = preferences();
+        String previous = profile.delegateRecipient;
+        if (previous.equals(value)) return;
+        profile.delegateRecipient = value;
+        try { settings.save(); } catch (IOException error) { profile.delegateRecipient = previous; throw error; }
+    }
     public int tileSize() {
         if (scope.isEmpty()) return 48;
         int sz = preferences().tileSize;
@@ -575,6 +586,11 @@ public final class HubWarehouse {
             if (result.has("active")) me.add("active", result.get("active"));
         });
     }
+    public void withdrawFor(String recipient) {
+        String target = recipient.strip();
+        if (target.isEmpty()) throw new IllegalArgumentException("请输入代取玩家 ID");
+        withdraw(target, false);
+    }
     public void preview(String target) {
         JsonObject body = order(target);
         call(client -> client.request("/api/action/withdraw/plan", body), result -> {
@@ -749,7 +765,9 @@ public final class HubWarehouse {
         if (app.flying() || app.repairing()) throw new IllegalStateException("请先结束飞行或装备修复，再提交云仓操作");
     }
     private void requireAdmin() { if (!admin) throw new IllegalStateException("此操作需要云仓管理员权限"); }
-    public static void player(String value) { if (!value.matches("[A-Za-z0-9_]{3,16}")) throw new IllegalArgumentException("玩家或机器人 ID 需要 3–16 位字母、数字或下划线"); }
+    public static boolean validPlayerIdInput(String value) { return value != null && PLAYER_ID_INPUT.matcher(value).matches(); }
+    public static boolean validPlayerId(String value) { return validPlayerIdInput(value) && value.length() >= 3; }
+    public static void player(String value) { if (!validPlayerId(value)) throw new IllegalArgumentException("玩家或机器人 ID 需要 3–16 位字母、数字或下划线"); }
     private void saveSession(String cookie) {
         HubCloudSettings.Server p = preferences();
         if (p.sessionCookie.equals(cookie)) return;

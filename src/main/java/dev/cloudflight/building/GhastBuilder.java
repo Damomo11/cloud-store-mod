@@ -636,7 +636,7 @@ public final class GhastBuilder {
             var kind=GhastBlockInteraction.difference(wanted,actual);
             if(!run.mapArt() && (kind==GhastBlockInteraction.Kind.CONTEXT || kind==GhastBlockInteraction.Kind.FLUID))return false;
             if(!run.mapArt() && kind==GhastBlockInteraction.Kind.USE && run.phase().equals("print")
-                    && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && emptyHandSlot(MC.player)>=0)return false;
+                    && GhastBuildTools.adjustmentItem(wanted,actual)==Items.AIR && run.executor.canUseEmptyHand())return false;
         }
         if(wanted!=null && MC.isSameThread() && !run.mapSession.allowed(p,wanted,run.phase().equals("strip")))return false;
         return wanted!=null && (!MC.isSameThread() || run.placeable(p,wanted));

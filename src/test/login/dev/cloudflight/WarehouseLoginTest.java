@@ -1,5 +1,7 @@
 package dev.cloudflight;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import java.nio.file.*;
 import java.lang.reflect.Field;
 import java.util.function.BooleanSupplier;
@@ -40,6 +42,46 @@ public final class WarehouseLoginTest {
     }
     private static void reconnect(HubWarehouse warehouse) {
         MC.connection = null; warehouse.tick(); MC.connection = new Minecraft.Connection(); warehouse.tick();
+    }
+    private static JsonArray orderBodies() throws Exception {
+        return new HubCloudApi(endpoint).request("/api/requests", null).getAsJsonArray("orderBodies");
+    }
+    private static void delegatePickup(HubWarehouse warehouse, Path directory) throws Exception {
+        var file = directory.resolve("warehouse.json");
+        String server = "a".repeat(24);
+        warehouse.setDelegateRecipient("Pickup_02");
+        var loaded = new HubCloudSettings(file);
+        check(loaded.get(server + "/fixtureplayer").delegateRecipient.equals("Pickup_02"), "Saved pickup ID did not reload");
+        check(loaded.get(server + "/anotherplayer").delegateRecipient.isEmpty()
+            && loaded.get("b".repeat(24) + "/fixtureplayer").delegateRecipient.isEmpty(), "Pickup ID leaked across profiles");
+
+        warehouse.setCartAmount("fixture-item", 7);
+        int before = orderBodies().size();
+        for (String invalid : new String[]{"", "Pi", "bad id"}) {
+            try { warehouse.withdrawFor(invalid); throw new AssertionError("Invalid pickup ID accepted: " + invalid); }
+            catch (IllegalArgumentException expected) { checks++; }
+        }
+        check(orderBodies().size() == before && warehouse.cart().get("fixture-item") == 7L,
+            "Invalid pickup altered the cart or sent an order");
+
+        warehouse.withdrawFor(warehouse.delegateRecipient());
+        await(warehouse, () -> !warehouse.busy());
+        var orders = orderBodies();
+        var delegated = JsonParser.parseString(orders.get(before).getAsString()).getAsJsonObject();
+        var item = delegated.getAsJsonArray("items").get(0).getAsJsonObject();
+        check(orders.size() == before + 1 && warehouse.cart().isEmpty() && requests().contains("POST /api/action/withdraw"),
+            "Delegated pickup must submit exactly one normal withdrawal");
+        check(delegated.get("targetUsername").getAsString().equals("Pickup_02")
+            && delegated.get("ownerUuid").getAsString().equals("fixture-owner")
+            && item.get("itemKey").getAsString().equals("fixture-item") && item.get("amount").getAsInt() == 7,
+            "Delegated pickup changed the owner or items, or lost the recipient");
+
+        warehouse.setCartAmount("fixture-item", 1);
+        warehouse.withdraw("", false);
+        await(warehouse, () -> !warehouse.busy());
+        var ordinary = JsonParser.parseString(orderBodies().get(before + 1).getAsString()).getAsJsonObject();
+        check(ordinary.get("targetUsername").getAsString().isEmpty() && warehouse.delegateRecipient().equals("Pickup_02"),
+            "Normal pickup used or erased the saved delegate");
     }
     private static void gridSettings(Path directory)throws Exception {
         var file=directory.resolve("grid-preferences.json");String scope="a".repeat(24)+"/fixtureplayer";
@@ -134,6 +176,7 @@ public final class WarehouseLoginTest {
         check(requests().split("POST /api/action/withdraw", -1).length == 2, "A rejected withdrawal is not automatically resubmitted");
         mode("normal"); warehouse.refresh(); awaitReady(warehouse);
         check(warehouse.liveStock(), "A later refresh can still replace cached stock");
+        delegatePickup(warehouse, directory);
         String originalCookie = ((HubCloudApi)get(warehouse, "api")).session();
         var bridgeApi = new HubCloudApi(endpoint, java.time.Duration.ofSeconds(30), java.net.URI.create(endpoint + "/bridge/restock"));
         bridgeApi.session(originalCookie); set(warehouse, "api", bridgeApi);

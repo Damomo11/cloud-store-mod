@@ -10,6 +10,7 @@ import dev.cloudflight.ui.shell.HubView;
 import dev.cloudflight.ui.theme.HubTheme;
 import dev.cloudflight.ui.widget.CompactSlider;
 import dev.cloudflight.ui.widget.HubButton;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,6 +22,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.InputWithModifiers;
@@ -36,6 +38,8 @@ import net.minecraft.world.item.Items;
  * - Compact upper-right Inspector (Box/Stack/Single + bound Cloud Crafting) + lower-right Quick Withdraw card
  */
 public final class WarehouseView implements HubView {
+    private static final int DELEGATE_BUTTON_WIDTH = 34;
+    private static final int NARROW_CART_BAR_HEIGHT = 46;
     private final FlightClient app;
     private final HubWarehouse cloud;
     private final HubSessionState state;
@@ -62,6 +66,8 @@ public final class WarehouseView implements HubView {
     private final List<HubButton> mutationButtons = new ArrayList<>();
     private HubButton inspectorCraftBtn;
     private HubButton loginButton;
+    private EditBox delegateInput;
+    private HubButton delegateButton;
     private int inspectorStackSize = 64;
 
     public WarehouseView(FlightClient app, HubSessionState state) {
@@ -76,6 +82,8 @@ public final class WarehouseView implements HubView {
         this.mutationButtons.clear();
         this.inspectorCraftBtn = null;
         this.loginButton = null;
+        this.delegateInput = null;
+        this.delegateButton = null;
         this.scrollGrid = null;
         this.lastRevision = cloud.revision();
         this.lastSearch = state.warehouseSearch;
@@ -198,7 +206,7 @@ public final class WarehouseView implements HubView {
     }
 
     private void initStockAndCraft(int x, int y, int w, int h) {
-        inspectorW = (w >= 540 && h >= 216) ? (w >= 640 ? 216 : 196) : 0;
+        inspectorW = (w >= 540 && h >= 242) ? (w >= 640 ? 216 : 196) : 0;
         int gridWidth = inspectorW > 0 ? (w - inspectorW - 8) : w;
         inspectorX = x + gridWidth + 8;
 
@@ -330,7 +338,7 @@ public final class WarehouseView implements HubView {
         // Full-height smooth vertically scrollable grid; reserve compact bottom checkout bar in narrow mode when cart non-empty
         narrowCartBar = inspectorW == 0 && !cloud.cart().isEmpty();
         int gridTop = catY + catH + 3;
-        int gridH = Math.max(42, (y + h - (narrowCartBar ? 26 : 0)) - gridTop);
+        int gridH = Math.max(42, (y + h - (narrowCartBar ? NARROW_CART_BAR_HEIGHT + 4 : 0)) - gridTop);
         int effectiveTile = (gridH < 105 && tileSize > 40) ? 40 : tileSize;
         scrollGrid = shell.widget(new WarehouseScrollGrid(
             x, gridTop, gridWidth, gridH, effectiveTile,
@@ -354,13 +362,18 @@ public final class WarehouseView implements HubView {
         ));
 
         if (narrowCartBar) {
-            int barY = y + h - 22;
+            int barY = y + h - NARROW_CART_BAR_HEIGHT;
+            int buttonY = y + h - 20;
             int goW = Math.min(86, gridWidth / 3);
             int viewW = Math.min(62, gridWidth / 4);
-            HubButton goBtn = shell.button("开始取货", x + gridWidth - goW - 3, barY + 2, goW, 18, HubButton.Variant.PRIMARY,
-                () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, false)));
+            int goX = x + gridWidth - goW - 3;
+            int delegateX = goX - DELEGATE_BUTTON_WIDTH - 4;
+            initDelegateInput(x + 5, barY + 3, gridWidth - 10, 18);
+            initDelegateButton(delegateX, buttonY, 18);
+            HubButton goBtn = shell.button("开始取货", goX, buttonY, goW, 18, HubButton.Variant.PRIMARY,
+                () -> runCloud(() -> cloud.withdraw("", false)));
             mutationButtons.add(goBtn);
-            shell.button("查看清单", x + gridWidth - goW - viewW - 7, barY + 2, viewW, 18, HubButton.Variant.GHOST, () -> {
+            shell.button("查看清单", delegateX - viewW - 4, buttonY, viewW, 18, HubButton.Variant.GHOST, () -> {
                 state.warehouseTab = HubSessionState.WarehouseSubTab.CART;
                 shell.rebuildPreservingFocus();
             });
@@ -368,7 +381,7 @@ public final class WarehouseView implements HubView {
 
         // Compact upper-right Inspector + lower-right Quick Withdraw card
         if (inspectorW > 0) {
-            int maxQuickH = Math.max(58, Math.min(110, h / 3));
+            int maxQuickH = Math.max(74, Math.min(110, h / 3));
             inspectorCardH = Math.min(226, h - maxQuickH - 6);
             quickCardY = y + inspectorCardH + 6;
             quickCardH = Math.max(54, (y + h) - quickCardY);
@@ -519,13 +532,15 @@ public final class WarehouseView implements HubView {
             shell.rebuildPreservingFocus();
         });
 
-        // Prominent direct 开始取货 button right on the Stock page!
-        int mainW = cloud.cart().isEmpty() ? iw : (iw - 52);
+        initDelegateInput(ix, by - 22, iw, 18);
+        initDelegateButton(ix, by, 21);
+        int mainX = ix + DELEGATE_BUTTON_WIDTH + 4;
+        int mainW = iw - DELEGATE_BUTTON_WIDTH - 4 - (cloud.cart().isEmpty() ? 0 : 52);
         HubButton startWithdraw = shell.button(
             cloud.cart().isEmpty() ? "开始取货" : ("开始取货 (" + cloud.cart().size() + ")"),
-            ix, by, mainW, 21,
+            mainX, by, mainW, 21,
             HubButton.Variant.PRIMARY,
-            () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, false))
+            () -> runCloud(() -> cloud.withdraw("", false))
         );
         startWithdraw.tooltip(cloud.cart().isEmpty()
             ? "先在上方将物品加入清单，再点击直接提交取货"
@@ -534,11 +549,33 @@ public final class WarehouseView implements HubView {
         mutationButtons.add(startWithdraw);
 
         if (!cloud.cart().isEmpty()) {
-            HubButton wdDep = shell.button("取后存", ix + mainW + 4, by, 48, 21, HubButton.Variant.SECONDARY,
-                () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, true)));
+            HubButton wdDep = shell.button("取后存", mainX + mainW + 4, by, 48, 21, HubButton.Variant.SECONDARY,
+                () -> runCloud(() -> cloud.withdraw("", true)));
             wdDep.tooltip("取完清单物品后顺便让机器人存货（仅支持本人）");
             mutationButtons.add(wdDep);
         }
+    }
+
+    private void initDelegateInput(int x, int y, int w, int h) {
+        delegateInput = shell.editBox("wh-delegate-recipient", "代取玩家 ID", cloud.delegateRecipient(), x, y, w, h, 16, value -> {
+            if (HubWarehouse.validPlayerIdInput(value)) {
+                try { cloud.setDelegateRecipient(value); }
+                catch (IOException error) { shell.showMessage(FlightClient.message(error), true); }
+            }
+            updateDelegateButton();
+        });
+        delegateInput.setTooltip(Tooltip.create(Component.literal("代取玩家 ID 需为 3–16 位字母、数字或下划线，输入会自动保存")));
+    }
+
+    private void initDelegateButton(int x, int y, int h) {
+        delegateButton = shell.button("代取", x, y, DELEGATE_BUTTON_WIDTH, h, HubButton.Variant.SECONDARY,
+            () -> runCloud(() -> cloud.withdrawFor(delegateInput.getValue())));
+        delegateButton.tooltip("按当前清单取货并传送到所填的玩家 ID");
+    }
+
+    private void updateDelegateButton() {
+        if (delegateButton != null) delegateButton.active = cloud.loggedIn() && !cloud.busy() && !cloud.cart().isEmpty()
+            && HubWarehouse.validPlayerId(delegateInput.getValue());
     }
 
     private void resolveSelected(List<HubWarehouse.Item> pool) {
@@ -677,7 +714,7 @@ public final class WarehouseView implements HubView {
         int importW = tight ? 48 : 62;
         int clearW = tight ? 38 : 48;
         int recW = Math.max(70, leftW - 16 - importW - clearW - 8);
-        shell.editBox("wh-recipient", tight ? "领取玩家（空=自己）" : "领取玩家（留空为自己）", state.warehouseRecipient, x + 8, y + 6, recW, 19, 16, v -> state.warehouseRecipient = v);
+        initDelegateInput(x + 8, y + 6, recW, 19);
         HubButton importBtn = shell.button(tight ? "导入" : "导入投影", x + 8 + recW + 4, y + 6, importW, 19, HubButton.Variant.SECONDARY, () -> {
             shell.openModal(new SchematicImportModal());
         });
@@ -744,15 +781,18 @@ public final class WarehouseView implements HubView {
         }
         int ax = x + 8 + pagerW;
         int aw = leftW - 16 - pagerW;
-        int part = (aw - 8) / 3;
-        HubButton previewBtn = shell.button(tight ? "预览缺料" : "预览缺料", ax, ay, part, 20, HubButton.Variant.SECONDARY, () -> {
+        int part = (aw - DELEGATE_BUTTON_WIDTH - 12) / 3;
+        HubButton previewBtn = shell.button("预览缺料", ax, ay, part, 20, HubButton.Variant.SECONDARY, () -> {
             if (!split) state.warehouseNarrowCartPreview = true;
-            runCloud(() -> cloud.preview(state.warehouseRecipient));
+            runCloud(() -> cloud.preview(""));
         });
         HubButton wdDepBtn = shell.button(tight ? "取后存" : "取后存货", ax + part + 4, ay, part, 20, HubButton.Variant.SECONDARY,
-            () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, true)));
-        HubButton wdBtn = shell.button((tight ? "取货" : "开始取货") + " (" + cloud.cart().size() + ")", ax + (part + 4) * 2, ay, aw - (part + 4) * 2, 20, HubButton.Variant.PRIMARY,
-            () -> runCloud(() -> cloud.withdraw(state.warehouseRecipient, false)));
+            () -> runCloud(() -> cloud.withdraw("", true)));
+        int delegateX = ax + (part + 4) * 2;
+        initDelegateButton(delegateX, ay, 20);
+        int goX = delegateX + DELEGATE_BUTTON_WIDTH + 4;
+        HubButton wdBtn = shell.button((tight ? "取货" : "开始取货") + " (" + cloud.cart().size() + ")", goX, ay, ax + aw - goX, 20, HubButton.Variant.PRIMARY,
+            () -> runCloud(() -> cloud.withdraw("", false)));
         mutationButtons.add(previewBtn);
         mutationButtons.add(wdDepBtn);
         mutationButtons.add(wdBtn);
@@ -903,6 +943,7 @@ public final class WarehouseView implements HubView {
                 b.active = !cloud.busy() && (b == loginButton || cloud.loggedIn());
             }
         }
+        updateDelegateButton();
     }
 
     @Override
@@ -995,10 +1036,10 @@ public final class WarehouseView implements HubView {
             renderCompactInspector(g, font, inspectorX, y, inspectorW, inspectorCardH);
             renderQuickWithdrawCard(g, font, inspectorX, quickCardY, inspectorW, quickCardH);
         } else if (narrowCartBar) {
-            int barY = y + h - 22;
-            HubTheme.panel(g, x, barY, w, 22, HubTheme.CARD, HubTheme.ACCENT_BORDER);
-            int rightReserve = Math.min(86, w / 3) + Math.min(62, w / 4) + 16;
-            HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + " 项)", x + 8, barY + 7, Math.max(40, w - rightReserve), HubTheme.ACCENT);
+            int barY = y + h - NARROW_CART_BAR_HEIGHT;
+            HubTheme.panel(g, x, barY, w, NARROW_CART_BAR_HEIGHT, HubTheme.CARD, HubTheme.ACCENT_BORDER);
+            int rightReserve = Math.min(86, w / 3) + Math.min(62, w / 4) + DELEGATE_BUTTON_WIDTH + 19;
+            if (w > rightReserve) HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + " 项)", x + 8, y + h - 15, w - rightReserve, HubTheme.ACCENT);
         }
     }
 
@@ -1079,10 +1120,11 @@ public final class WarehouseView implements HubView {
         HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + ")", x + 8, y + 8, w - 90, HubTheme.TEXT);
 
         int listTop = y + 24;
-        int maxLines = Math.max(1, (h - 54) / 13);
+        int maxLines = Math.max(0, (h - 73) / 13);
+        if (maxLines == 0) return;
         if (cloud.cart().isEmpty()) {
             HubTheme.text(g, font, "清单为空，选择物品加入后", x + 8, listTop + 2, w - 16, HubTheme.MUTED);
-            HubTheme.text(g, font, "点击下方「开始取货」直接发单", x + 8, listTop + 15, w - 16, HubTheme.FAINT);
+            if (maxLines > 1) HubTheme.text(g, font, "点击下方「开始取货」直接发单", x + 8, listTop + 15, w - 16, HubTheme.FAINT);
             return;
         }
         boolean overflow = cloud.cart().size() > maxLines;

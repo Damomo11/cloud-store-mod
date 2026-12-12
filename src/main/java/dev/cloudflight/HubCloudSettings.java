@@ -12,6 +12,7 @@ public final class HubCloudSettings {
         public String endpoint = HubCloudApi.DEFAULT_ENDPOINT;
         public String bot = "";
         public String sessionCookie = "";
+        public String delegateRecipient = "";
         public int tileSize = 48;
         public Set<String> favorites = new LinkedHashSet<>();
     }
@@ -39,6 +40,7 @@ public final class HubCloudSettings {
                     throw new IOException("云仓配置格式错误");
                 if (server.sessionCookie == null || (!server.sessionCookie.isEmpty() && !server.sessionCookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")))
                     server.sessionCookie = "";
+                if (!HubWarehouse.validPlayerIdInput(server.delegateRecipient)) server.delegateRecipient = "";
                 if (server.tileSize < 32 || server.tileSize > 64) server.tileSize = 48;
             }
         } catch (Exception error) { state = new State(); warning = "云仓设置读取失败，原文件已保留。"; }

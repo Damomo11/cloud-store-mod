@@ -19,7 +19,6 @@ public final class HubSessionState {
     public boolean warehouseShowZeroStock = true;
     public boolean warehouseSortByCount = true;
     public String warehouseSelectedKey = "";
-    public String warehouseRecipient = "";
     public String warehouseInfoKind = "流水";
     public boolean warehouseNarrowCartPreview = false;
 
@@ -35,6 +34,5 @@ public final class HubSessionState {
     public void resetForConnectionChange() {
         warehouseScrollY = 0;
         warehouseSelectedKey = "";
-        warehouseRecipient = "";
     }
 }

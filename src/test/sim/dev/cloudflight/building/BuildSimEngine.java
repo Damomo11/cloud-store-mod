@@ -252,9 +252,11 @@ public final class BuildSimEngine {
         if(interceptScreens && !rider.isSecondaryUseActive() && opensMenu(actual,clicked)){
             send(()->interceptScreen(clicked));return InteractionResult.SUCCESS;
         }
-        if(actual.hasProperty(BlockStateProperties.OPEN) && held.isEmpty()){
+        var toggle=actual.hasProperty(BlockStateProperties.OPEN)?BlockStateProperties.OPEN
+            :actual.getBlock() instanceof LeverBlock?BlockStateProperties.POWERED:null;
+        if(toggle!=null && held.isEmpty()){
             send(()->{var state=serverState(clicked);if(canInteract(clicked) && state.is(actual.getBlock())){
-                toggles++;echo(clicked,state.cycle(BlockStateProperties.OPEN));
+                toggles++;echo(clicked,state.cycle(toggle));
             }});return InteractionResult.SUCCESS;
         }
         if(actual.getBlock() instanceof AbstractCandleBlock && held.is(Items.FIRE_CHARGE)){
