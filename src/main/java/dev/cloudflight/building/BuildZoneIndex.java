@@ -17,7 +17,7 @@ final class BuildZoneIndex {
     interface Cell { void accept(BlockPos position,BuildZoneGrid.ZoneId zone,BlockState state); }
 
     private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets,
-                          Mirror mirror,Mirror subMirror,Rotation rotation) {
+                          Mirror mirror,Mirror subMirror,Rotation rotation,BuildMaterialRules rules) {
         BlockState state(BlockPos pos){
             int blockX=pos.getX(),blockZ=pos.getZ();
             int dx=blockX-(int)box.minX,dz=blockZ-(int)box.minZ;
@@ -26,7 +26,7 @@ final class BuildZoneIndex {
             if(!target(state))return state;
             if(mirror!=Mirror.NONE)state=state.mirror(mirror);
             if(subMirror!=Mirror.NONE)state=state.mirror(subMirror);
-            return rotation==Rotation.NONE?state:state.rotate(rotation);
+            return rules.apply(rotation==Rotation.NONE?state:state.rotate(rotation));
         }
         private static int axis(BlockPos direction,int dx,int dz,int rx,int rz){
             return switch(direction.getX()) {case 1 -> dx;case -1 -> rx;default -> direction.getZ()==1?dz:rz;};
@@ -52,6 +52,9 @@ final class BuildZoneIndex {
     long visited;
 
     BuildZoneIndex(SchematicPlacement placement,Map<String,AABB> boxes){
+        this(placement,boxes,new BuildMaterialRules(new com.google.gson.JsonObject()));
+    }
+    BuildZoneIndex(SchematicPlacement placement,Map<String,AABB> boxes,BuildMaterialRules rules){
         this.placement=placement;
         var schematic=placement.getSchematic();
         boxes.forEach((name,box)->{
@@ -65,7 +68,7 @@ final class BuildZoneIndex {
             var mirror=region.getMirror();var rotation=placement.getRotation();
             if(mirror!=Mirror.NONE && (rotation==Rotation.CLOCKWISE_90 || rotation==Rotation.COUNTERCLOCKWISE_90))
                 mirror=mirror==Mirror.FRONT_BACK?Mirror.LEFT_RIGHT:Mirror.FRONT_BACK;
-            regions.put(name,new Region(box,container,east,south,hasTargets,placement.getMirror(),mirror,rotation.getRotated(region.getRotation())));
+            regions.put(name,new Region(box,container,east,south,hasTargets,placement.getMirror(),mirror,rotation.getRotated(region.getRotation()),rules));
         });
         chunks=placement.getTouchedChunks().iterator();
     }

@@ -49,6 +49,12 @@ public final class BuildProjectData {
             Objects.requireNonNull(phase);Objects.requireNonNull(status);Instant.parse(createdAt);Instant.parse(updatedAt);
         }
         public Type type(){return Type.read(placement);}
+        public JsonObject materialRules(){
+            return placement.has("materialRules")?placement.getAsJsonObject("materialRules").deepCopy():new JsonObject();
+        }
+        public boolean sameMaterials(JsonObject saved){
+            return materialRules().equals(saved.has("materialRules")?saved.get("materialRules"):new JsonObject());
+        }
         public String stateLabel(){return phase.equals("complete")&&remaining>0?"施工结束（有遗留）":buildingState().label();}
         public String journal() {return journals.isEmpty()?"":journals.getLast();}
         public BuildingState buildingState(){return switch(phase){case "ready"->BuildingState.UNSTARTED;case "complete"->BuildingState.COMPLETE;case "paused","shelved"->BuildingState.SHELVED;default->BuildingState.BUILDING;};}
@@ -260,6 +266,20 @@ public final class BuildProjectData {
         if(!p.journals().isEmpty() || p.unresolvedOrder() || !firstStart(id))throw new IllegalStateException("有施工记录的工程需新建工程更换类型，以保留原断点");
         var placement=p.placement().deepCopy();placement.addProperty("buildingType",type.name());
         if(type==Type.BUILDING && placement.has("localMapFile"))throw new IllegalStateException("此工程从地图画文件创建，普通建筑请绑定已放置的投影");
+        if(type!=Type.BUILDING && !p.materialRules().isEmpty())throw new IllegalStateException("请先还原材料调整，再更换工程类型");
+        replacePlacement(p,placement);
+    }
+    public void materialRules(String id,JsonObject rules)throws IOException {
+        var p=Objects.requireNonNull(get(id),"建筑工程不存在");
+        if(p.type()!=Type.BUILDING || p.unresolvedOrder() || HubCloudApi.flag(action(id),"pending"))
+            throw new IllegalStateException("仅可修改已结清取货和合成单的普通建筑");
+        if(rules.equals(p.materialRules()))return;
+        var placement=p.placement().deepCopy();
+        if(rules.isEmpty())placement.remove("materialRules");else placement.add("materialRules",rules.deepCopy());
+        replacePlacement(p,placement);
+    }
+    private void replacePlacement(Project p,JsonObject placement)throws IOException {
+        String id=p.id();
         var changed=new Project(id,p.name(),p.scope(),p.dimension(),p.fingerprint(),placement,p.sourceSha256(),p.mount(),p.journals(),p.phase(),p.status(),p.confirmed(),p.remaining(),p.layer(),false,p.createdAt(),Instant.now().toString());
         var previous=state.checks.remove(id);var materials=state.materials.remove(id);state.projects.put(id,changed);
         try{save();}catch(IOException error){state.projects.put(id,p);if(previous!=null)state.checks.put(id,previous);if(materials!=null)state.materials.put(id,materials);throw error;}

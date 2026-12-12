@@ -71,6 +71,7 @@ public final class GhastProjectionPlan {
     private final Set<BlockPos> obstructed=new HashSet<>();
     final Set<BlockPos> manualTargets=new LinkedHashSet<>();
     private final GhastTargetWorld targetWorld;
+    final BuildMaterialRules rules;
     private final fi.dy.masa.litematica.world.WorldSchematic projected;
     private final List<AABB> boxes;
     private List<BuildZoneGrid.NamedBounds> others;
@@ -116,6 +117,7 @@ public final class GhastProjectionPlan {
     GhastProjectionPlan(BuildProjectData.Project project,MapArtWork previous,boolean forceZoning,Integer startLayer) {
         firstWorkY=startLayer==null?Integer.MIN_VALUE:startLayer;
         mapProject=project!=null&&project.type()==BuildProjectData.Type.MAP_ART?project:null;
+        rules=new BuildMaterialRules(project==null||mapProject!=null?new com.google.gson.JsonObject():project.materialRules());
         map=mapProject==null?null:previous!=null?previous:new MapArtWork(mapProject);
         if(map!=null){
             if(mc.player==null||world==null)throw new IllegalStateException("等待进入地图画所在世界");
@@ -129,10 +131,10 @@ public final class GhastProjectionPlan {
         others = otherBounds();
         BuildZoneGrid.requireDisjoint(boxes,others);
         grid=new BuildZoneGrid(boxes,chunk->world.hasChunkAt(new BlockPos(chunk.x()<<4,0,chunk.z()<<4)),forceZoning||startLayer!=null);
-        targetWorld=new GhastTargetWorld(mc,placement);projected=targetWorld.world();
+        targetWorld=new GhastTargetWorld(mc,placement,rules);projected=targetWorld.world();
         if(zoned()){
             zonesByLayer=new TreeMap<>();
-            zoneIndex=new BuildZoneIndex(placement,worldBoxes);
+            zoneIndex=new BuildZoneIndex(placement,worldBoxes,rules);
         }
         transform = signature();
     }

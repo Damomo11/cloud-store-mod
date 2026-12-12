@@ -23,8 +23,13 @@ public final class GhastTargetWorld {
     private final WorldSchematic world;
     private final Level actual;
     private final List<AABB> boxes;
+    private final BuildMaterialRules rules;
     private final Set<Long> loaded=new HashSet<>();
     public GhastTargetWorld(Minecraft mc,SchematicPlacement placement) {
+        this(mc,placement,new BuildMaterialRules(new com.google.gson.JsonObject()));
+    }
+    GhastTargetWorld(Minecraft mc,SchematicPlacement placement,BuildMaterialRules rules) {
+        this.rules=rules;
         this.placement=placement;
         actual=mc.level;
         boxes=placement==null?List.of():placement.getSubRegionBoxes(fi.dy.masa.litematica.schematic.placement.SubRegionPlacement.RequiredEnabled.PLACEMENT_ENABLED)
@@ -72,12 +77,29 @@ public final class GhastTargetWorld {
             world.getChunkSource().unloadChunk(chunkX,chunkZ);
             throw new IllegalStateException("无法读取工程投影区块："+chunkX+", "+chunkZ);
         }
+        if(!rules.empty())applyRules(chunkX,chunkZ);
         // The source excludes its external foundation. Give the printer real context below
         // region boundaries while preserving every selected source cell, including its air.
         for(var base:externalBases(boxes,chunkX,chunkZ))if(actual.hasChunkAt(base)){
             var state=actual.getBlockState(base);if(!state.isAir())world.setBlock(base,state,0);
         }
         loaded.add(key);
+    }
+    // This world is private to the builder and the printer. Never rewrite shared placements or real blocks.
+    private void applyRules(int chunkX,int chunkZ){
+        int x=chunkX<<4,z=chunkZ<<4;
+        for(var b:boxes){
+            int x0=Math.max(x,(int)b.minX),x1=Math.min(x+16,(int)b.maxX);
+            int z0=Math.max(z,(int)b.minZ),z1=Math.min(z+16,(int)b.maxZ);
+            if(x0>=x1 || z0>=z1)continue;
+            for(var pos:BlockPos.betweenClosed(x0,(int)b.minY,z0,x1-1,(int)b.maxY-1,z1-1)){
+                var original=world.getBlockState(pos);
+                var effective=rules.apply(original);
+                if(original==effective)continue;
+                world.setBlock(pos.immutable(),effective,0);
+                if(world.getBlockState(pos)!=effective)throw new IllegalStateException("无法应用材料调整 · "+pos.toShortString());
+            }
+        }
     }
     public static Set<BlockPos> externalBases(List<AABB> boxes,int chunkX,int chunkZ){
         var result=new HashSet<BlockPos>();

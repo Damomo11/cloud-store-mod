@@ -8,7 +8,12 @@ import java.util.*;
 public final class BuildCheckCache {
     static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback","materialStartZone","legacyResumeLayer","zoneObserved");
     private BuildCheckCache(){}
-    public static String sceneKey(BuildProjectData.Project p){return (p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
+    public static String sceneKey(BuildProjectData.Project p){
+        String key=(p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();
+        if(!p.placement().has("materialRules"))return key;
+        var rules=new TreeMap<>(p.materialRules().asMap());
+        return key+"|"+UUID.nameUUIDFromBytes(rules.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
     public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
         return p!=null&&(!flag(check,"sceneInvalid")||selectionInterrupted(check))&&!sceneFailure(check)&&p.scope().equals(scope)&&p.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256",""))
             &&scope.equals(HubCloudApi.text(check,"scope",""))&&check.has("materials")&&check.get("materials").isJsonObject()

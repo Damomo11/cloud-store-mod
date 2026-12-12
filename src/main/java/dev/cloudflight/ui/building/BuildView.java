@@ -21,6 +21,7 @@ public final class BuildView implements HubView {
     private int policyY,policyH,scopeY,scopeH,materialGridY,materialStride,materialTileH;
     private String selectedId="",message="",revision="";
     private String materialRefreshId="";
+    private boolean hasEdits;
     private boolean messageError;
     private List<BuildProjectData.Project> projects=List.of();
     private List<String> blockers=List.of();
@@ -584,10 +585,13 @@ public final class BuildView implements HubView {
                     .tooltip(BuildMaterialsModal.display(row)+"\n"+row.itemId()
                         +"\n工程还需 "+row.required()+" · 随身 "+row.carried()+" · 云仓可分配 "+row.warehouse()
                         +"\n"+(isMissing?(isCraft?"缺 "+row.missing()+"（可由云仓自动合成）":"缺 "+row.missing()+"（需人工补货，点击可发 QQ 提醒）"):"已备齐（格内为工程剩余需求）")
-                        +"\n点击查看明细、单项合成或通知补货");
+                        +"\n点击查看明细、剔除或替换材料");
             }
         }
-        int refW=Math.min(84,(dw-8)/2),listWBtn=Math.min(96,dw-refW-8);
+        int edits=selected.materialRules().size();hasEdits=edits>0;
+        int refW=Math.min(84,edits==0?(dw-8)/2:(dw-10)/3),listWBtn=edits==0?Math.min(96,dw-refW-8):refW;
+        if(edits>0)button("材料调整 ("+edits+")",dx+refW+5,footerY,dw-refW-listWBtn-10,HubButton.Variant.SECONDARY,
+            ()->BuildMaterialsModal.adjustments(shell,selectedId,shell::closeModal)).tooltip("查看剔除和替换规则，点击可还原");
         refreshBtn=button("刷新库存",dx,footerY,refW,HubButton.Variant.SECONDARY,()->runCheck(false));
         refreshBtn.tooltip("按当前备料范围刷新随身与云仓库存；范围改变时重新核算");
         button("列表明细",dx+dw-listWBtn,footerY,listWBtn,HubButton.Variant.GHOST,()->shell.openModal(new BuildMaterialsModal(selectedId))).tooltip("以文字列表查看全部材料与数量分项");
@@ -896,6 +900,7 @@ public final class BuildView implements HubView {
             String emptyText=querying()?"正在核对当前范围…":!scopeReady?"请按当前范围刷新库存":!materialGrid.isEmpty()?"打开列表明细查看材料":shell.state().buildingOnlyMissing?"当前清单没有缺少的材料":"当前范围没有剩余材料需求";
             HubTheme.text(g,font,emptyText,dx,materialGridY+4,dw,HubTheme.MUTED);
         }
+        if(hasEdits)return;
         if(!message.isEmpty()&&(messageError||contentRows<=visible)){
             int leftEdge=dx+92;HubTheme.text(g,font,message,leftEdge,footerY+6,Math.max(0,dw-192),messageError?HubTheme.DANGER:HubTheme.ACCENT);
         }else if(contentRows>visible&&visible>0){

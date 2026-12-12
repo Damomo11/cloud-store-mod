@@ -81,6 +81,35 @@ public final class BuildProjects {
         if(!zonePolicy(id).sameMaterialRange(policy))cancelProjectCheck(id);
         data().setZonePolicy(id,policy);
     }
+    public static String materialEditBlocker(String id){
+        var p=data().get(id);
+        if(p==null||p.type()!=BuildProjectData.Type.BUILDING)return "仅普通建筑可调整材料";
+        if(!p.scope().equals(scope())||selected()==null||!id.equals(selected().id()))return "当前工程已变化，请重新选择";
+        if(GhastBuilder.active()||syncStarting(id))return "请先暂停施工再调整材料";
+        if(checkJob!=null&&!checkJob.done())return "请等待材料检查结束";
+        if(materialBusy()||materialPending(id))return "请先结束并核对合成任务";
+        if(p.unresolvedOrder()||id.equals(runningId)&&GhastBuilder.pendingOrder())return "请先核对原取货单";
+        var link=data().shared(id);
+        if(HubCloudApi.flag(link,"pendingLocal")||HubCloudApi.flag(link,"deleted"))return "请先完成建筑同步";
+        if(HubCloudApi.flag(link,"active")&&HubCloudApi.number(link,"leaseUntil",0)>System.currentTimeMillis()/1000
+                && !p.scope().endsWith("/"+HubCloudApi.text(link,"writer","")))return "该建筑由其他账号施工中";
+        return "";
+    }
+    public static void changeMaterial(String id,String source,String target,JsonObject expected)throws Exception {
+        String blocker=materialEditBlocker(id);
+        if(!blocker.isEmpty())throw new IllegalStateException(blocker);
+        var p=data().get(id);
+        if(!p.materialRules().equals(expected))throw new IllegalStateException("材料调整已变化，请重新打开");
+        if(pending(p))throw new IllegalStateException("请先核对原取货单");
+        if(target!=null && materialRows(id).stream().noneMatch(row->row.itemId().equals(source)))
+            throw new IllegalStateException("清单已变化，请重新选择材料");
+        var rules=BuildMaterialRules.change(expected,source,target);
+        data().materialRules(id,rules);
+        GhastBuilder.sharedSceneChanged(id);
+        log(data().get(id),"material_rules_changed","已更新施工材料，重新核算现场",Map.of("before",expected,"after",rules));
+        synchronize();
+        ensureMaterials(id);
+    }
     private static void cancelProjectCheck(String id){if(checkJob!=null&&checkJob.projectId().equals(id))cancelCheck();}
     public static void setStartLayer(String id,Integer height)throws Exception {
         var project=data().get(id);
@@ -331,7 +360,7 @@ public final class BuildProjects {
     static BuildZoneCheckpoint materialZoning(BuildProjectData.Project project)throws Exception {
         if(project.journal().isEmpty())return null;
         var saved=readCheckpoint(Path.of(project.journal()));
-        if(saved==null || !saved.has("zoning"))return null;
+        if(saved==null || !saved.has("zoning") || !project.sameMaterials(saved))return null;
         if(saved.has("projectId")&&!project.id().equals(HubCloudApi.text(saved,"projectId",""))
                 || !project.fingerprint().equals(HubCloudApi.text(saved,"projection","")))
             throw BuildZoneCheckpoint.invalid("工程或投影绑定不一致");
@@ -345,7 +374,7 @@ public final class BuildProjects {
             try{
                 var directory=checkedJournal(Path.of(name));
                 var saved=GhastBuildJournal.readCheckpoint(directory,null);
-                if(saved==null || saved.has("zoning") || !saved.has("deferredWork") || !saved.has("mainLayer") || !saved.has("remainingBlocks")
+                if(saved==null || !project.sameMaterials(saved) || saved.has("zoning") || !saved.has("deferredWork") || !saved.has("mainLayer") || !saved.has("remainingBlocks")
                         || HubCloudApi.flag(saved,"repairMode") || Set.of("scan","preflight","complete").contains(HubCloudApi.text(saved,"phase",""))
                         || !project.id().equals(HubCloudApi.text(saved,"projectId",""))
                         || !plan.fingerprint().equals(HubCloudApi.text(saved,"projection","")))continue;
@@ -365,7 +394,7 @@ public final class BuildProjects {
         if(p.journal().isEmpty()||p.type()==BuildProjectData.Type.MAP_ART||p.phase().equals("complete"))return null;
         var dir=checkedJournal(Path.of(p.journal()));var inline=new GhastDeferredWork[1];
         var saved=GhastBuildJournal.readCheckpoint(dir,inline);
-        if(saved==null||!saved.has("deferredWork"))return null;
+        if(saved==null||!saved.has("deferredWork")||!p.sameMaterials(saved))return null;
         if(saved.has("projectId")&&!p.id().equals(HubCloudApi.text(saved,"projectId","")))throw new IllegalStateException("施工记录与当前工程不符，无法核对补放用料");
         return inline[0]!=null?inline[0]:GhastBuildJournal.readLedger(dir,saved.getAsJsonObject("deferredWork"));
     }
@@ -489,7 +518,7 @@ public final class BuildProjects {
         catch(RuntimeException e){log(p,"project_projection_release_failed",FlightClient.message(e),Map.of());GhastBuilder.report("工程状态已保存，投影未能卸载 · "+FlightClient.message(e));}
     }
     private static JsonObject enabledPlacement(JsonObject value){
-        var json=value.deepCopy();json.addProperty("enabled",true);json.addProperty("enable_render",true);
+        var json=value.deepCopy();json.remove("materialRules");json.addProperty("enabled",true);json.addProperty("enable_render",true);
         for(var row:HubCloudApi.array(json,"placements")){var sub=row.getAsJsonObject().getAsJsonObject("placement");if(sub!=null&&sub.has("enabled")&&sub.get("enabled").getAsBoolean())sub.addProperty("rendering_enabled",true);}
         return json;
     }
@@ -568,7 +597,8 @@ public final class BuildProjects {
             materialBusy(),materialPending(p.id()),blockers());
     }
     public static void checked(BuildProjectData.Project project,JsonObject result){
-        if(data().get(project.id())==null||!BuildCheckCache.matchesMaterialScope(result,zonePolicy(project.id())))return;
+        var current=data().get(project.id());
+        if(current==null||!current.materialRules().equals(project.materialRules())||!BuildCheckCache.matchesMaterialScope(result,zonePolicy(project.id())))return;
         result=BuildCheckCache.preserve(data().check(project.id()),result);data().check(project.id(),result);dirty=true;flush();
         log(project,"check_completed","开工检测完成",Map.of("result",result));
         try{reconcileMaterial(project,result);}catch(Exception e){GhastBuilder.report("合成原单核对失败 · "+FlightClient.message(e));}

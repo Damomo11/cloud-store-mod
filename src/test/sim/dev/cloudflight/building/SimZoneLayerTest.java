@@ -124,7 +124,15 @@ final class SimZoneLayerTest {
             target.focusZone(BuildZoneGrid.ZoneId.of(far));
             check(target.world().getChunkSource().getLoadedChunksCount()==36 && target.world().getBlockState(far).is(Blocks.OAK_PLANKS)
                 && !target.world().getChunkSource().hasChunk(near.getX()>>4,near.getZ()>>4),"real target window did not evict the previous chunk");
-            System.out.println("Real target window: transformed regions, external foundation, 36 chunks and eviction PASS");
+            var edits=BuildMaterialRules.change(new com.google.gson.JsonObject(),"minecraft:stone","minecraft:cobblestone");
+            edits=BuildMaterialRules.change(edits,"minecraft:oak_planks",BuildMaterialRules.OMIT);
+            target=new GhastTargetWorld(mc,placement,new BuildMaterialRules(edits));
+            target.focusZone(BuildZoneGrid.ZoneId.of(near));
+            check(target.world().getBlockState(near).is(Blocks.COBBLESTONE) && target.world().getBlockState(near.below()).is(Blocks.STONE),
+                "material replacement affected external foundation or missed transformed region");
+            target.focusZone(BuildZoneGrid.ZoneId.of(far));
+            check(target.world().getBlockState(far).isAir(),"omitted block reached printer");
+            System.out.println("Real target window: transformed regions, material adjustments, external foundation, 36 chunks and eviction PASS");
         }
     }
 }

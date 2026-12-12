@@ -11,7 +11,9 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 
 final class GhastTargetWorld {
-    GhastTargetWorld(Minecraft client,SchematicPlacement selected){}
+    static BuildMaterialRules activeRules=new BuildMaterialRules(new JsonObject());
+    GhastTargetWorld(Minecraft client,SchematicPlacement selected){this(client,selected,new BuildMaterialRules(new JsonObject()));}
+    GhastTargetWorld(Minecraft client,SchematicPlacement selected,BuildMaterialRules rules){activeRules=rules;}
     public WorldSchematic world(){return SimClient.projection;}
     public void prepare(BlockPos pos){}
     public void focusZone(BuildZoneGrid.ZoneId zone){SimClient.projectionWindow=Set.copyOf(BuildZoneGrid.contextChunks(zone));}

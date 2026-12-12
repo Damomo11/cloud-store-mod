@@ -63,6 +63,22 @@ public final class BuildUiFlowTest {
   shell.buttons.clear();view.init(shell,0,0,560,420);layout(shell,560,420);
   var missingTile=button(shell,"泥土");var craftTile=button(shell,"书架");var enoughTile=button(shell,"钻石");
   check(missingTile.y<craftTile.y&&craftTile.y<enoughTile.y&&craftTile.style==HubButton.Variant.WARN&&enoughTile.style==HubButton.Variant.SECONDARY&&enoughTile.tileCount==5,"material groups mixed restock/craftable/enough");
+  missingTile.action.run();shell.buttons.clear();shell.modal.init(shell,0,0,320,218);layout(shell,320,218);
+  var omit=button(shell,"剔除此项");check(omit.active,"cannot omit a block");omit.action.run();
+  check(BuildProjects.store.get(p.id()).materialRules().get("minecraft:dirt").getAsString().equals("minecraft:air"),"omit rule not saved");
+  shell.buttons.clear();view.init(shell,0,0,560,420);layout(shell,560,420);
+  buttonStartingWith(shell,"材料调整").action.run();shell.buttons.clear();shell.modal.init(shell,0,0,320,218);layout(shell,320,218);
+  shell.buttons.stream().filter(b->b.label.endsWith("还原")).findFirst().orElseThrow().action.run();
+  check(BuildProjects.store.get(p.id()).materialRules().isEmpty(),"could not restore omitted material");
+  shell.buttons.clear();view.init(shell,0,0,560,420);button(shell,"泥土").action.run();
+  shell.buttons.clear();shell.modal.init(shell,0,0,320,218);button(shell,"替换材料").action.run();
+  shell.buttons.clear();shell.modal.init(shell,0,0,320,218);layout(shell,320,218);
+  shell.edits.get("搜索替换材料").accept("minecraft:stone");
+  shell.buttons.clear();shell.modal.init(shell,0,0,320,218);
+  shell.buttons.stream().filter(b->b.label.endsWith("  ·  minecraft:stone")).findFirst().orElseThrow().action.run();
+  shell.buttons.clear();shell.modal.init(shell,0,0,320,218);buttonStartingWith(shell,"换为 ").action.run();
+  check(BuildProjects.store.get(p.id()).materialRules().get("minecraft:dirt").getAsString().equals("minecraft:stone"),"replacement not saved");
+  BuildProjects.store.materialRules(p.id(),new JsonObject());BuildProjects.store.check(p.id(),pass);
   BuildProjects.materials=java.util.List.of();BuildProjects.reusable=false;
   for(boolean fail:new boolean[]{false,true}){
    BuildProjects.checkFails=fail;var create=new BuildCreateModal();shell.buttons.clear();create.init(shell,0,0,460,320);layout(shell,460,320);

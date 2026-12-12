@@ -108,6 +108,16 @@ def shared_payload(body):
     result["placement"]["buildingType"] = kind
     if kind == "MAP_ART":
         result["placement"]["localMapFile"] = True
+    if "materialRules" in raw:
+        rules = raw["materialRules"]
+        if kind != "BUILDING" or not isinstance(rules, dict) or len(rules) > 1024:
+            raise ValueError("建筑材料调整无效")
+        for source, target in rules.items():
+            if any(not isinstance(item, str) or not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", item)
+                   or len(item) > 160 for item in (source, target)) or source == "minecraft:air" or target in rules:
+                raise ValueError("建筑材料替换无效")
+        if rules:
+            result["placement"]["materialRules"] = rules
     cache = value.get("cache", {})
     if not isinstance(cache, dict):
         raise ValueError("建筑缓存无效")
@@ -462,6 +472,8 @@ class Archive:
                 raise SyncConflict("此工地已存在共享建筑，请先同步现有建筑")
             if old and old["geometry"] != geometry:
                 raise ValueError("此建筑的工地或投影已变化，请新建建筑")
+            if old and not deleted and body.get("supportsMaterialRules") is not True and json.loads(old["data"])["placement"].get("materialRules"):
+                raise SyncConflict("此建筑已调整材料，请更新支持材料调整的 TSL Hub 再开工")
             if old and old["writer"] != user["uuid"] and old["lease_until"] > now:
                 raise SyncConflict("此建筑正在由账号 " + old["writer_name"] + " 施工；其他建筑可独立开工")
             if (old["revision"] if old else 0) != body["revision"]:

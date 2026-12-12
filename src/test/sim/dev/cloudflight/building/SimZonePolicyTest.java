@@ -23,6 +23,7 @@ final class SimZonePolicyTest {
             quota(limit,new ZonePolicy(false,4,true,2),2);
             quota(limit,ZonePolicy.DEFAULT,0);
             materialScopes(limit);
+            materialEdits(limit);
         }finally{BuildProjects.project=null;BuildProjects.store=null;}
         System.out.println("ZONE_POLICY_OK single/fixed/unlimited runs, durable pauses, cross-layer material windows and bounded conserved receipts");
     }
@@ -85,6 +86,37 @@ final class SimZonePolicyTest {
         }
         check(pauses==(expectedQuota==0?0:2/expectedQuota)&&sim.count("zone_completed")==3,"missed a pause or counted a resumed zone twice");
         complete(sim);
+    }
+    private static void materialEdits(int limit)throws Throwable {
+        var rules=BuildMaterialRules.change(new JsonObject(),"minecraft:diamond_ore",BuildMaterialRules.OMIT);
+        rules=BuildMaterialRules.change(rules,"minecraft:stone","minecraft:cobblestone");
+        var merged=BuildMaterialRules.change(rules,"minecraft:cobblestone","minecraft:bricks");
+        check(new BuildMaterialRules(merged).apply(Blocks.STONE.defaultBlockState()).is(Blocks.BRICKS),"merged row failed to remap original");
+        var stair=Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING,net.minecraft.core.Direction.EAST);
+        var stairs=new BuildMaterialRules(BuildMaterialRules.change(new JsonObject(),"minecraft:oak_stairs","minecraft:spruce_stairs"));
+        check(stairs.apply(stair)==Blocks.SPRUCE_STAIRS.withPropertiesOf(stair),"stair state lost");
+        try{BuildMaterialRules.change(rules,"minecraft:oak_door","minecraft:dirt");throw new AssertionError("incompatible door accepted");}
+        catch(IllegalArgumentException expected){}
+        for(boolean zoned:List.of(false,true)){
+            var sim=fixture(limit);
+            target(29,LOW,29,Blocks.DIAMOND_ORE);target(30,LOW,29,Blocks.STONE);target(zoned?93:31,LOW,29,Blocks.COBBLESTONE);
+            var ignored=new BlockPos(29,LOW,29);blocks.put(ignored,Blocks.GOLD_BLOCK.defaultBlockState());
+            sim.add(Items.COBBLESTONE,2);start(sim,ZonePolicy.DEFAULT);
+            var id=BuildProjects.project.id();
+            BuildProjects.store.materialRules(id,rules);
+            BuildProjects.store=new BuildProjectData(sim.journal.snapshot.resolveSibling("projects.json"));
+            BuildProjects.project=BuildProjects.store.get(id);
+            var plan=sim.run.plan=new GhastProjectionPlan(BuildProjects.project);
+            while(!plan.done())plan.tick();
+            check(plan.zoned()==zoned&&plan.previewDemand().equals(Map.of(Items.COBBLESTONE,2L)),"wrong adjusted bill "+plan.previewDemand());
+            if(zoned)check(plan.materialSlice(2,null,null).demand().equals(plan.previewDemand()),"zone bill differs");
+            waitFor(sim,()->!GhastBuilder.active(),"material adjustment");
+            check(sim.run.phase().equals("complete")&&sim.run.confirmed==2&&sim.serverState(ignored).is(Blocks.GOLD_BLOCK)
+                &&sim.serverState(ignored.east()).is(Blocks.COBBLESTONE),"adjusted placement failed "+sim.run.status);
+            check(BuildProjects.project.sameMaterials(saved(sim)),"missing rules in checkpoint");
+            BuildProjects.store.materialRules(id,new JsonObject());
+            check(!BuildProjects.store.get(id).sameMaterials(saved(sim)),"old receipt reused after restoring materials");
+        }
     }
     private static void materialScopes(int limit)throws Throwable {
         var sim=fixture(limit);

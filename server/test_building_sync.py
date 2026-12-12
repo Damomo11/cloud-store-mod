@@ -49,6 +49,30 @@ class BuildingSyncTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.archive.shared_list({**self.b, "qq": ""}, self.server)
 
+    def test_material_rules_roundtrip_restore_and_old_client_guard(self):
+        body = self.body()
+        rules = {"minecraft:diamond_ore": "minecraft:air", "minecraft:stone": "minecraft:cobblestone"}
+        body["supportsMaterialRules"] = True
+        placement = body["project"]["placement"]
+        placement["materialRules"] = rules
+        self.archive.shared_save(self.a, body)
+        page = self.archive.shared_list(self.b, self.server)
+        self.assertEqual(page["projects"][0]["project"]["placement"]["materialRules"], rules)
+        body["revision"] = 1
+        del placement["materialRules"]
+        del body["supportsMaterialRules"]
+        with self.assertRaises(service.SyncConflict):
+            self.archive.shared_save(self.b, body)
+        body["supportsMaterialRules"] = True
+        for invalid in ({"diamond": "minecraft:air"}, {"minecraft:a": "minecraft:b", "minecraft:b": "minecraft:a"},
+                        {"minecraft:stone": []}, {"minecraft:air": "minecraft:stone"}):
+            placement["materialRules"] = invalid
+            with self.assertRaises(ValueError):
+                self.archive.shared_save(self.b, body)
+        del placement["materialRules"]
+        self.archive.shared_save(self.b, body)
+        self.assertNotIn("materialRules", self.archive.shared_list(self.a, self.server)["projects"][0]["project"]["placement"])
+
     def test_different_buildings_can_run_concurrently(self):
         first, second = self.body(10), self.body(100)
         first["active"] = second["active"] = True

@@ -378,6 +378,12 @@ public final class GhastBuilder {
     }
     void restoreCheckpoint(JsonObject saved,Path directory,GhastDeferredWork inline,boolean repair)throws Exception {
         boolean pending=saved!=null && dev.cloudflight.HubCloudApi.flag(saved,"unresolvedOrder");
+        var current=BuildProjects.running();if(current==null)current=BuildProjects.selected();
+        if(saved!=null && current!=null && !current.sameMaterials(saved)){
+            if(pending)throw new IllegalStateException("原单材料规则发生变化，请先恢复原规则核对取货");
+            // Old layer counts and retry positions describe other targets. Recount from the site.
+            saved=null;
+        }
         if(saved!=null && (!repair || pending))savedZoning=BuildZoneCheckpoint.read(saved);
         rescan();
         if(saved==null)return;
@@ -929,6 +935,7 @@ public final class GhastBuilder {
     public static void checkpoint() {
         var run=instance;if(run==null || run.journal==null)return;
         var state=new LinkedHashMap<String,Object>();
+        if(!run.plan.rules.empty())state.put("materialRules",run.plan.rules.snapshot());
         state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}
         if(run.explicitRepair)state.put("repairMode",true);

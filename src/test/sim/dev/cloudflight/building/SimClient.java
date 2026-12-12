@@ -141,7 +141,7 @@ public final class SimClient {
     public static final class Source {
         public static BlockState getBlockState(BlockPos pos){
             if(projectionWindow!=null && !projectionWindow.contains(new net.minecraft.world.level.ChunkPos(pos.getX()>>4,pos.getZ()>>4)))return Blocks.AIR.defaultBlockState();
-            return blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState());
+            return GhastTargetWorld.activeRules.apply(blueprint.getOrDefault(pos,Blocks.AIR.defaultBlockState()));
         }
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
         public static int getMinY(){return mc.level.getMinY();}

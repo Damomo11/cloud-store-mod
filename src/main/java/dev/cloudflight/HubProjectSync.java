@@ -140,6 +140,9 @@ public final class HubProjectSync {
                     boolean renew=entry.active()&&leasesDue(entry.link());
                     if(!acquiring&&!changed&&!renew&&!releasing)continue;
                     var snapshot=latest!=null&&((acquiring||releasing)&&newer||pendingLocal)?latest.getAsJsonObject("project").deepCopy():entry.snapshot().deepCopy();
+                    if(acquiring&&!entry.project().sameMaterials(snapshot.getAsJsonObject("placement"))){
+                        failures.add(new Failure(entry.project().id(),"共享材料调整已更新，请核对新清单后再开工",false));continue;
+                    }
                     if(acquiring)snapshot.addProperty("phase","building");
                     var body=BuildSharedProjects.body(entry.project(),snapshot,entry.link(),acquiring||entry.active());
                     if(latest!=null)body.addProperty("revision",HubCloudApi.number(latest,"revision",0));

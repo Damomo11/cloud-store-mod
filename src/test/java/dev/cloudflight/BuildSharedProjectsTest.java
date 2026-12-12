@@ -17,6 +17,9 @@ public final class BuildSharedProjectsTest {
         var cached=json("{\"scanComplete\":true,\"materialsComplete\":true,\"unknown\":0,\"unknownCost\":0,\"materials\":{\"minecraft:stone\":80},\"totalTargets\":100,\"remaining\":80,\"warehouseQuote\":{\"secret\":\"private-stock\"},\"inventoryBaseline\":{\"minecraft:diamond\":64}}");cached.addProperty("scanAt",Instant.now().toString());
         store.check(original.id(),cached);store.action(original.id(),json("{\"pending\":true,\"requestId\":\"original-account-order\"}"));
         cached.addProperty("scope",scopeA);cached.addProperty("sourceSha256",original.sourceSha256());cached.addProperty("sceneKey",BuildCheckCache.sceneKey(original));
+        var rules=json("{\"minecraft:diamond_ore\":\"minecraft:air\",\"minecraft:stone\":\"minecraft:cobblestone\"}");
+        try{store.materialRules(original.id(),rules);throw new AssertionError("changed materials during a craft order");}
+        catch(IllegalStateException expected){}
         var exported=BuildSharedProjects.snapshot(original,cached,new JsonObject(),List.of("minecraft:stone"));
         check(HubCloudApi.flag(exported.getAsJsonObject("cache"),"scanComplete"),"valid scene cache was not exported as complete");
         var zoned=cached.deepCopy();zoned.addProperty("materialScope","zones");zoned.addProperty("materialZoneCount",2);
@@ -34,6 +37,14 @@ public final class BuildSharedProjectsTest {
         var preparedLocal=store.create("Palace",scopeB,"minecraft:overworld","/private/palace.litematic|origin:NONE",placement,"b".repeat(64),"");check(store.firstStart(preparedLocal.id()),"new local building was not marked unstarted");
         var imported=BuildSharedProjects.receive(store,root,scopeB,owner,row,false);
         check(imported.id().equals(preparedLocal.id()),"a previously created matching building was not adopted during handoff");
+        var isolated=new BuildProjectData(root.resolve("material-test.json"));
+        var edited=BuildSharedProjects.receive(isolated,root,scopeB,owner,row,false);
+        isolated.materialRules(edited.id(),rules);
+        var changed=isolated.get(edited.id());
+        var out=BuildSharedProjects.snapshot(changed,isolated.check(edited.id()),isolated.shared(edited.id()),List.of());
+        check(!BuildCheckCache.sceneKey(changed).equals(BuildCheckCache.sceneKey(edited))&&out.getAsJsonObject("placement").get("materialRules").equals(rules),"adjustments lost on export");
+        var adjustedRow=row.deepCopy();adjustedRow.add("project",out);
+        check(BuildSharedProjects.receive(isolated,root,scopeA,owner,adjustedRow,false).materialRules().equals(rules),"adjustments lost on account handoff");
         check(!imported.id().equals(original.id())&&imported.scope().equals(scopeB)&&imported.mount().isEmpty()&&imported.journals().isEmpty()&&!imported.unresolvedOrder(),"another account inherited a mount, journal or order");
         check(store.action(imported.id()).isEmpty()&&store.action(original.id()).get("pending").getAsBoolean(),"shared import changed either account's original order");
         var localCheck=store.check(imported.id());

@@ -11,7 +11,7 @@ import java.util.*;
 /** Shared geometry and material observations. Account orders, inventory and journal paths never leave the account. */
 public final class BuildSharedProjects {
     private BuildSharedProjects(){}
-    private static final List<String> PLACEMENT=List.of("name","origin","rotation","mirror","ignore_entities","enabled","enable_render","render_enclosing_box","locked","locked_coords","bb_color","verifier_type","placements","buildingType","localMapFile");
+    private static final List<String> PLACEMENT=List.of("name","origin","rotation","mirror","ignore_entities","enabled","enable_render","render_enclosing_box","locked","locked_coords","bb_color","verifier_type","placements","buildingType","localMapFile","materialRules");
     public static String transform(BuildProjectData.Project p){int at=p.fingerprint().indexOf('|');if(at<0)throw new IllegalArgumentException("投影变换标识缺失");return p.fingerprint().substring(at);}
     public static JsonObject snapshot(BuildProjectData.Project p,JsonObject check,JsonObject link,Collection<String> items){
         var result=new JsonObject();result.addProperty("id",HubCloudApi.text(link,"id",p.id()));result.addProperty("name",p.name());
@@ -38,7 +38,7 @@ public final class BuildSharedProjects {
         catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
     }
     public static JsonObject body(BuildProjectData.Project p,JsonObject snapshot,JsonObject link,boolean active){
-        var body=new JsonObject();body.addProperty("schema",1);body.addProperty("localId",p.id());body.addProperty("revision",HubCloudApi.number(link,"revision",0));body.addProperty("active",active);body.add("project",snapshot.deepCopy());return body;
+        var body=new JsonObject();body.addProperty("schema",1);body.addProperty("supportsMaterialRules",true);body.addProperty("localId",p.id());body.addProperty("revision",HubCloudApi.number(link,"revision",0));body.addProperty("active",active);body.add("project",snapshot.deepCopy());return body;
     }
     public static BuildProjectData.Project find(BuildProjectData store,String scope,String owner,JsonObject remote){
         String id=HubCloudApi.text(remote,"id","");
@@ -66,7 +66,7 @@ public final class BuildSharedProjects {
             var next=link(row,owner,"");var cache=remote.getAsJsonObject("cache");
             var localSnapshot=snapshot(local,store.check(local.id()),next,store.materials(local.id()));
             boolean own=HubCloudApi.text(row,"writer","").equals(scope.substring(scope.lastIndexOf('/')+1));
-            next.addProperty("pendingLocal",!own||!Objects.equals(cache.get("materials"),localSnapshot.getAsJsonObject("cache").get("materials"))||HubCloudApi.number(cache,"remaining",0)!=local.remaining());
+            next.addProperty("pendingLocal",!own||!local.sameMaterials(remote.getAsJsonObject("placement"))||!Objects.equals(cache.get("materials"),localSnapshot.getAsJsonObject("cache").get("materials"))||HubCloudApi.number(cache,"remaining",0)!=local.remaining());
             next.addProperty("stamp",stamp(localSnapshot));store.shared(local.id(),next);return local;
         }
         String filename=HubCloudApi.text(remote,"fileName","");

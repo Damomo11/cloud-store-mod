@@ -1,6 +1,11 @@
 package dev.cloudflight.building;
 import java.util.*;import com.google.gson.*;import java.nio.file.*;
 public final class BuildProjects {
+ public static String materialEditBlocker(String id){return GhastBuilder.active()?"请先暂停施工":"";}
+ public static void changeMaterial(String id,String source,String target,JsonObject expected)throws Exception{
+    if(!materialEditBlocker(id).isEmpty())throw new IllegalStateException(materialEditBlocker(id));
+    store.materialRules(id,BuildMaterialRules.change(expected,source,target));
+ }
  public static void setStartLayer(String id,Integer value)throws Exception{store.startLayer(id,value);}
  public static BuildProjectData.ZonePolicy zonePolicy(String id){return store.zonePolicy(id);}
  public static boolean canSetZonePolicy(String id){return !GhastBuilder.active();}
