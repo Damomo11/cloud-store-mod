@@ -8,18 +8,25 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 final class BuildZoneIndex {
     interface Cell { void accept(BlockPos position,BuildZoneGrid.ZoneId zone,BlockState state); }
 
-    private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets) {
+    private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets,
+                          Mirror mirror,Mirror subMirror,Rotation rotation) {
         BlockState state(BlockPos pos){
             int blockX=pos.getX(),blockZ=pos.getZ();
             int dx=blockX-(int)box.minX,dz=blockZ-(int)box.minZ;
             int rx=(int)box.maxX-1-blockX,rz=(int)box.maxZ-1-blockZ;
-            return blocks.get(axis(east,dx,dz,rx,rz),pos.getY()-(int)box.minY,axis(south,dx,dz,rx,rz));
+            var state=blocks.get(axis(east,dx,dz,rx,rz),pos.getY()-(int)box.minY,axis(south,dx,dz,rx,rz));
+            if(!target(state))return state;
+            if(mirror!=Mirror.NONE)state=state.mirror(mirror);
+            if(subMirror!=Mirror.NONE)state=state.mirror(subMirror);
+            return rotation==Rotation.NONE?state:state.rotate(rotation);
         }
         private static int axis(BlockPos direction,int dx,int dz,int rx,int rz){
             return switch(direction.getX()) {case 1 -> dx;case -1 -> rx;default -> direction.getZ()==1?dz:rz;};
@@ -55,7 +62,10 @@ final class BuildZoneIndex {
             var south=PositionUtils.getTransformedPlacementPosition(BlockPos.ZERO.relative(Direction.SOUTH),placement,region);
             var palette=container.getPalette();boolean hasTargets=false;
             for(int index=0;index<palette.getPaletteSize() && !hasTargets;index++)hasTargets=target(palette.getBlockState(index));
-            regions.put(name,new Region(box,container,east,south,hasTargets));
+            var mirror=region.getMirror();var rotation=placement.getRotation();
+            if(mirror!=Mirror.NONE && (rotation==Rotation.CLOCKWISE_90 || rotation==Rotation.COUNTERCLOCKWISE_90))
+                mirror=mirror==Mirror.FRONT_BACK?Mirror.LEFT_RIGHT:Mirror.FRONT_BACK;
+            regions.put(name,new Region(box,container,east,south,hasTargets,placement.getMirror(),mirror,rotation.getRotated(region.getRotation())));
         });
         chunks=placement.getTouchedChunks().iterator();
     }
@@ -80,7 +90,32 @@ final class BuildZoneIndex {
         }while(System.nanoTime()<until);
         return false;
     }
-    void countLayerPalette(int height,BuildZoneGrid.ZoneId zone,boolean seam,Map<BlockState,long[]> counts){
+    // Read the original region outside the printer's current projection window.
+    BlockState stateAt(BlockPos pos){
+        var candidates=regionsAt(new ChunkPos(pos.getX()>>4,pos.getZ()>>4));
+        for(int i=candidates.size()-1;i>=0;i--){
+            var region=candidates.get(i);
+            if(!region.box().contains(pos.getX(),pos.getY(),pos.getZ()))continue;
+            var state=region.state(pos);
+            if(state!=null&&!state.is(Blocks.STRUCTURE_VOID))return state;
+        }
+        return Blocks.AIR.defaultBlockState();
+    }
+    void visitChunk(int x,int z,int bottom,int top,Cell accept){
+        var chunk=new ChunkPos(x,z);var candidates=regionsAt(chunk);
+        var zone=BuildZoneGrid.ZoneId.of(x<<4,z<<4);
+        for(int i=0;i<candidates.size();i++){
+            var region=candidates.get(i);
+            int low=Math.max(bottom,(int)region.box().minY),high=Math.min(top,(int)region.box().maxY-1);
+            if(high<low)continue;
+            var cells=region.cells(chunk,low,high);
+            while(cells.hasNext()){
+                var pos=cells.next();var state=region.state(pos);
+                if(target(state)&&!overwritten(candidates,i+1,pos))accept.accept(pos,zone,state);
+            }
+        }
+    }
+    void visitLayer(int height,BuildZoneGrid.ZoneId zone,boolean seam,Cell accept){
         for(int chunkZ=zone.minChunkZ();chunkZ<=zone.maxChunkZ();chunkZ++)for(int chunkX=zone.minChunkX();chunkX<=zone.maxChunkX();chunkX++){
             var chunk=new ChunkPos(chunkX,chunkZ);var candidates=regionsAt(chunk);
             for(int index=0;index<candidates.size();index++){
@@ -89,7 +124,7 @@ final class BuildZoneIndex {
                     var pos=cells.next();
                     if(seam && pos.getX()!=zone.minX() && pos.getX()!=zone.maxX() && pos.getZ()!=zone.minZ() && pos.getZ()!=zone.maxZ())continue;
                     var state=region.state(pos);
-                    if(target(state) && !overwritten(candidates,index+1,pos))counts.computeIfAbsent(state,key->new long[1])[0]++;
+                    if(target(state) && !overwritten(candidates,index+1,pos))accept.accept(pos,zone,state);
                 }
             }
         }

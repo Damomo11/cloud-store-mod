@@ -20,6 +20,8 @@ public final class BuildMaterialWork {
     private int readRetries;
     private String status="正在重新核对材料",stage="me",item="",lastVerifiedItem="";
     private JsonObject intent;
+    private String taskProgress="",operationId="";
+    private boolean originalOnly;
     private JsonElement serverTask=JsonNull.INSTANCE;
     public BuildMaterialWork(BuildProjectData.Project project,JsonObject check,String onlyItem){
         this.project=project;this.onlyItem=onlyItem;owner=HubCloudApi.text(check,"owner","");scope=project.scope();
@@ -39,10 +41,12 @@ public final class BuildMaterialWork {
             !project.sourceSha256().equals(HubCloudApi.text(check,"sourceSha256","")))
             throw new IllegalStateException("请切回原建筑和原默认仓库核对");
         var intent=BuildProjects.data().action(project.id());String item=HubCloudApi.text(intent,"itemId","");
+        if(!check.has("materials")){check=check.deepCopy();check.add("materials",new JsonObject());}
         var work=new BuildMaterialWork(project,check,item);
         if(!intent.has("pending")||!intent.get("pending").getAsBoolean()||!work.owner.equals(HubCloudApi.text(intent,"owner",""))||
-            !project.sourceSha256().equals(HubCloudApi.text(intent,"sourceSha256",""))||!work.demand.containsKey(item))
+            !project.sourceSha256().equals(HubCloudApi.text(intent,"sourceSha256",""))||item.isBlank()||HubCloudApi.number(intent,"amount",0)<=0)
             throw new IllegalStateException("原合成记录与当前建筑或仓库不一致");
+        work.originalOnly=work.demand.getOrDefault(item,0L)<=work.baseline.getOrDefault(item,0L);
         work.intent=intent;
         work.item=item;
         work.stopRequested=true;
@@ -59,9 +63,10 @@ public final class BuildMaterialWork {
         try{
             var cloud=FlightClient.instance().warehouse();long now=System.currentTimeMillis();
             if(!scope.equals(BuildProjects.scope())||!cloud.loggedIn()||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("连接或默认仓库已变化");
+            if(now>deadline && !reserved)throw new IllegalStateException("等待原取货单核对超过五分钟，未提交合成");
             if(!reserved){
-                if(GhastBuilder.active()&&GhastBuilder.pendingOrder()){status="等待施工当前取货单核对完成，再准备本建筑材料";deadline=now+300000;return;}
-                reserved=true;
+                if(GhastBuilder.active()&&GhastBuilder.pendingOrder()){status="等待施工当前取货单核对完成，再准备本建筑材料";return;}
+                reserved=true;deadline=now+300000;
             }
             var notice=cloud.lastCraftNotice();
             if(intent!=null&&notice.sequence()>observedReceipt&&notice.item().equals(item)&&notice.owner().equals(owner)){
@@ -76,7 +81,7 @@ public final class BuildMaterialWork {
                     intent=BuildProjects.data().action(project.id());stage="me";deadline=now+300000;status="已收到合成完成回执，正在核对云仓库存";
                 }
             }
-            if(now>deadline)throw new IllegalStateException("五分钟内未能确认任务结果");
+            if(now>deadline)throw new IllegalStateException("五分钟内未确认合成进展或回仓结果，请核对原任务");
             if(intent==null&&!sameInventory())throw new IllegalStateException("随身建材发生变化，请重新查询后再合成");
             if(requested||cloud.busy()||now<nextPoll)return;
             if(stage.equals("receipt")){
@@ -86,14 +91,21 @@ public final class BuildMaterialWork {
                 requested=true;
                 cloud.buildingRequest("/api/me",null,result->{
                     requested=false;if(done)return;readRetries=0;
-                    try{serverTask=result.has("active")?result.get("active").deepCopy():JsonNull.INSTANCE;
-                        if(!serverTask.isJsonNull()){status="云仓正在处理本人任务，等待合成或恢复回仓";deadline=System.currentTimeMillis()+300000;stage="receipt";nextPoll=System.currentTimeMillis()+3000;return;}
+                    try{
+                        if(!HubCloudApi.hasTaskState(result))throw new IllegalStateException("无法核实本人任务状态，保留原单");
+                        serverTask=result.get("active").deepCopy();
+                        if(!serverTask.isJsonNull()){
+                            var task=serverTask.getAsJsonObject();String phase=HubCloudApi.text(task,"phase","");
+                            status=phase.equals("queued")?"合成正在排队":"云仓正在处理本人任务，等待合成或恢复回仓";
+                            observeProgress(task,cloud.selfName());stage="receipt";nextPoll=System.currentTimeMillis()+3000;return;
+                        }
                         stage=intent==null?"quote":"verify";
                     }catch(Exception e){fail(e);}
                 },reason->{requested=false;readFailed(reason);});return;
             }
             if(stage.equals("quote")||stage.equals("verify")){
-                var body=request(demand,baseline,cloud);if(body.getAsJsonArray("items").isEmpty()){end("随身材料已覆盖需求，无需合成");return;}
+                var body=originalOnly?request(Map.of(item,HubCloudApi.number(intent,"amount",0)),Map.of(),cloud):request(demand,baseline,cloud);
+                if(body.getAsJsonArray("items").isEmpty()){end("随身材料已覆盖需求，无需合成");return;}
                 boolean stockOnly=stage.equals("verify");String route=stockOnly?"/api/inventory/query":"/api/action/withdraw/plan";long began=System.nanoTime();
                 BuildProjects.log(project,"material_query_started",stockOnly?"只读核对已合成材料库存":"规划后续材料合成",Map.of("stage",stage,"route",route,"items",body.getAsJsonArray("items").size(),"retry",readRetries));requested=true;
                 cloud.buildingRequest(route,body,result->{requested=false;if(done)return;readRetries=0;try{
@@ -101,6 +113,20 @@ public final class BuildMaterialWork {
                 }catch(Exception e){fail(e);}},reason->{requested=false;readFailed(reason);});
             }
         }catch(Exception e){fail(e);}
+    }
+    private void observeProgress(JsonObject task,String self){
+        if(intent==null || !HubCloudApi.text(task,"type","craft").equals("craft")
+                || !HubCloudApi.text(task,"username",self).equalsIgnoreCase(self))return;
+        String id=HubCloudApi.text(task,"operationId","");
+        if(!operationId.isEmpty()&&!operationId.equals(id))return;
+        if(!id.isEmpty())operationId=id;
+        var stable=new JsonObject();
+        for(var source:List.of(task,task.has("progress")&&task.get("progress").isJsonObject()?task.getAsJsonObject("progress"):new JsonObject()))
+            for(String key:List.of("phase","batchIndex","stepIndex","nextTrigger","produced","stored"))
+                if(source.has(key)&&source.get(key).isJsonPrimitive())stable.add(key,source.get(key));
+        if(stable.size()==0)return;
+        String progress=stable.toString();
+        if(!progress.equals(taskProgress)){taskProgress=progress;deadline=System.currentTimeMillis()+300000;}
     }
     private void readFailed(String reason){
         if(done)return;
@@ -114,6 +140,24 @@ public final class BuildMaterialWork {
     }
     private void quoted(JsonObject quote,HubWarehouse cloud,boolean stockOnly)throws Exception {
         if(!scope.equals(BuildProjects.scope())||!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner()))throw new IllegalStateException("查询期间连接或默认仓库变化");
+        if(intent!=null){
+            var current=BuildProjects.data().action(project.id());
+            if(!HubCloudApi.flag(current,"pending")||!HubCloudApi.text(current,"requestId","").equals(HubCloudApi.text(intent,"requestId","")))
+                throw new IllegalStateException("原合成单已变化，请重新查询");
+            intent=current;
+            if("recovery_required".equals(HubCloudApi.text(intent,"outcome",""))&&!manualAcknowledgement)
+                throw new IllegalStateException("原合成需要核对回仓，请确认机器人恢复结果后再手动核对");
+        }
+        if(originalOnly){
+            // The current material window no longer needs this line. Never overwrite its quote with the old one.
+            var original=Map.of(item,HubCloudApi.number(intent,"amount",0));
+            if(!GhastQuote.current(HubCloudApi.array(quote,"requests"),original,Map.of()))throw new IllegalStateException("原合成物品库存查询结果不匹配");
+            boolean covered=BuildMaterialPlan.parse(original,Map.of(),quote).stream().anyMatch(row->row.itemId().equals(item)&&row.missing()==0);
+            if(!covered&&!manualAcknowledgement&&!"completion_unverified".equals(HubCloudApi.text(intent,"outcome","")))
+                throw new IllegalStateException("当前清单已无需原材料，原单结果仍待手动核对，未重新合成");
+            resolve(covered?"covered":manualAcknowledgement?"manually_acknowledged":"completed_with_shortage","已查原物品库存并确认本人无运行任务，未推断实际合成量");
+            end("原任务已核对结束，当前无需再合成该物品");return;
+        }
         if(!GhastQuote.current(HubCloudApi.array(quote,"requests"),demand,baseline))throw new IllegalStateException("材料预览与工程需求不一致");
         var rows=BuildMaterialPlan.parse(demand,baseline,quote);
         dependencies.observe(quote,demand.keySet());
@@ -154,7 +198,7 @@ public final class BuildMaterialWork {
         nextIntent.add("plannedInputs",new Gson().toJsonTree(plannedInputs));nextIntent.add("shortagesBefore",new Gson().toJsonTree(missingBefore));
         BuildProjects.data().action(project.id(),nextIntent);intent=nextIntent; // Durable before command dispatch, including a crash inside craft().
         BuildProjects.log(project,"material_craft_intent","提交云仓合成",Map.of("intent",intent.deepCopy()));
-        observedReceipt=receiptSequence=cloud.craftReceiptSequence();cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
+        observedReceipt=receiptSequence=cloud.craftReceiptSequence();taskProgress=operationId="";cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
     }
     private void resolve(String outcome,String message)throws Exception {
         var completed=intent.deepCopy();completed.addProperty("pending",false);completed.addProperty("outcome",outcome);completed.addProperty("resolvedAt",Instant.now().toString());completed.addProperty("message",message);

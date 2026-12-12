@@ -6,7 +6,7 @@ import java.util.*;
 
 /** Reusable observation data is separate from current equipment and a new order's authoritative preview. */
 public final class BuildCheckCache {
-    static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback","materialStartZone","legacyResumeLayer");
+    static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback","materialStartZone","legacyResumeLayer","zoneObserved");
     private BuildCheckCache(){}
     public static String sceneKey(BuildProjectData.Project p){return (p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();}
     public static boolean geometry(BuildProjectData.Project p,JsonObject check,String scope){
@@ -19,6 +19,7 @@ public final class BuildCheckCache {
     public static boolean stock(JsonObject check,String scope,String owner){return stock(check,scope,owner,BuildProjectData.ZonePolicy.DEFAULT);}
     public static boolean stock(JsonObject check,String scope,String owner,BuildProjectData.ZonePolicy policy){return matchesMaterialScope(check,policy)&&flag(check,"materialsComplete")&&fresh(check)&&scope.equals(HubCloudApi.text(check,"scope",""))&&owner.equals(HubCloudApi.text(check,"owner",""));}
     public static boolean matchesMaterialScope(JsonObject check,BuildProjectData.ZonePolicy policy){
+        if(check.has("unverifiedZones")&&!flag(check,"zoneObserved"))return false;
         String mode=HubCloudApi.text(check,"materialScope","all");
         boolean fallback=flag(check,"materialScopeFallback");
         return !flag(check,"materialRangeInvalid") && (!policy.materialByZones()||check.has("materialZoneCount")) && materialZoneCount(check)==policy.materialZoneCount()

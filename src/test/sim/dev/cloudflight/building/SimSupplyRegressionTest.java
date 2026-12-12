@@ -62,7 +62,7 @@ final class SimSupplyRegressionTest {
         tight.execute();check(tight.orders.size()==2 && tight.delivered==2 && tight.buckets==1,"one slot must fund the block first and then water");
 
         var composter=new BuildSimEngine("composter_level",1,limit);target(ORIGIN,Blocks.COMPOSTER.defaultBlockState().setValue(ComposterBlock.LEVEL,3));
-        composter.execute(Set.of(ORIGIN));check(composter.delivered==1 && "没有安全的状态交互".equals(composter.journal.lastDeferred.get("reason")),"composter triggered extra supply or bypassed safe deferral: "+composter.journal.lastDeferred);
+        composter.execute(Set.of(ORIGIN));check(composter.delivered==1 && "堆肥桶需要指定投入物或等待熟成，保留现有内容".equals(composter.journal.lastDeferred.get("reason")),"composter triggered extra supply or bypassed safe deferral: "+composter.journal.lastDeferred);
         defaultInventoryPolicy(limit);
         System.setProperty("tslhub.autoMerge","true");
         try{

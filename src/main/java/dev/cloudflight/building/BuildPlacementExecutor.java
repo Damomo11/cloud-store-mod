@@ -42,14 +42,24 @@ final class BuildPlacementExecutor {
     boolean canUseEmptyHand(){return candidateSlot(Items.AIR)>=0;}
     private Item switchTool(){
         // Standard switches accept a normal right click. Never substitute a placeable or a usable item.
-        if(inventoryReady() && switchedTick!=run.ticks && !mc.player.isSecondaryUseActive()){
-            for(int slot=0;slot<36;slot++){
-                var stack=mc.player.getInventory().getItem(slot);
-                if(stack.is(Items.STICK) || stack.is(net.minecraft.tags.ItemTags.PICKAXES) && BuildToolSelector.isSafeTool(stack))
-                    return stack.getItem();
-            }
+        for(int slot=0;slot<36;slot++){
+            var stack=mc.player.getInventory().getItem(slot);
+            if(stack.is(Items.STICK) || stack.is(net.minecraft.tags.ItemTags.PICKAXES) && BuildToolSelector.isSafeTool(stack))
+                return stack.getItem();
         }
         return Items.AIR;
+    }
+    boolean reserveSwitchSlot(){
+        if(GhastInventory.emptySlots()>1 || switchTool()!=Items.AIR)return false;
+        for(var entry:run.cells.current.entrySet()){
+            if(!GhastBuildTools.cruiseAdjustment(entry.getValue(),mc.level.getBlockState(entry.getKey())))continue;
+            if(GhastInventory.emptySlots()==0)throw noSwitchHand();
+            return true;
+        }
+        return false;
+    }
+    private IllegalStateException noSwitchHand(){
+        return new IllegalStateException("调整方块状态需要空手，背包已满且没有木棍或可用镐。请腾出一格后继续");
     }
     boolean ownsAdjustment(BlockState wanted,BlockState actual){
         if(run.mapArt())return false;
@@ -153,7 +163,10 @@ final class BuildPlacementExecutor {
                 if(!parked && (run.mapArt() || !GhastBuildTools.cruiseAdjustment(wanted,actual)))continue;
                 var item=run.stock.interactionItem(wanted,actual);
                 if(item==null){run.deferUnchanged(pos,"没有安全的状态交互");continue;}
-                if(item==Items.AIR && !canUseEmptyHand() && GhastBuildTools.cruiseAdjustment(wanted,actual))item=switchTool();
+                if(item==Items.AIR && !canUseEmptyHand() && GhastBuildTools.cruiseAdjustment(wanted,actual)){
+                    if(!inventoryReady() || switchedTick==run.ticks || mc.player.isSecondaryUseActive())continue;
+                    item=switchTool();if(item==Items.AIR)throw noSwitchHand();
+                }
                 int slot=candidateSlot(item);if(slot<0)continue;
                 if(kind==GhastBlockInteraction.Kind.FLUID){
                     var click=GhastWaterlogging.click(player,eye,pos,actual,item);

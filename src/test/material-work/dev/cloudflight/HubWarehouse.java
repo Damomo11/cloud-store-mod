@@ -14,7 +14,7 @@ public final class HubWarehouse {
         if(route.equals("/api/inventory/query")&&stockFailures>0){stockFailures--;failure.accept(readError);return;}
         if(route.equals("/api/me")&&meFailures>0){meFailures--;failure.accept(readError);return;}
         if(route.equals("/api/action/withdraw/plan")&&planFailures>0){planFailures--;failure.accept(readError);return;}
-        if(route.equals("/api/me")){var result=new JsonObject();result.add("active",active?new JsonObject():JsonNull.INSTANCE);success.accept(result);}
+        if(route.equals("/api/me")){var result=new JsonObject();var task=new JsonObject();task.addProperty("type","craft");task.addProperty("phase","crafting");result.add("active",active?task:JsonNull.INSTANCE);success.accept(result);}
         else if(failQuote)failure.accept("fixture timeout");else {if(changeDuringQuote)GhastInventory.have=java.util.Map.of("minecraft:stone",1L);var result=quote.deepCopy();if(route.equals("/api/inventory/query")){result.remove("craft");result.addProperty("stockOnly",true);}success.accept(result);}
     }
     public void craft(String item,long amount){if(!BuildProjects.data().action(BuildProjects.project.id()).get("pending").getAsBoolean())throw new AssertionError("dispatch before durable intent");commands++;submitted.add(item+"="+amount);craftedAmount=amount;pending=craftedItem=item;}

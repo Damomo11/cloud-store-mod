@@ -544,7 +544,7 @@ public final class BuildProjects {
     public static void prepareCheck()throws Exception {
         if(materialBusy())throw new IllegalStateException("请先等待当前合成核对结束");var p=Objects.requireNonNull(selected(),"请先选择建筑");
         if(checkJob!=null&&!checkJob.done())return;
-        boolean reuse=reusableCheck(p.id());
+        boolean reuse=reusableCheck(p.id()) && (GhastBuilder.active()||!data().check(p.id()).has("unverifiedZones"));
         if(GhastBuilder.active()&&!reuse)throw new IllegalStateException("此建筑尚无完整现场缓存，请暂停后首次扫描；已有缓存可直接查询");
         checkJob=new BuildStartCheck(p,reuse);log(p,"check_started",reuse?"复用现场缓存，仅刷新云仓库存":"首次核算投影与现场，再查询云仓材料",Map.of("reusedScene",reuse,"withdrawalsSubmitted",0,"craftsSubmitted",0));
     }
@@ -615,6 +615,7 @@ public final class BuildProjects {
         if(Set.of("recovery_required","failed","completion_unverified").contains(outcome)&&action.has("message"))return (outcome.equals("completion_unverified")?"原任务已返回完成回执，需查询核对 · ":"机器人合成异常 · ")+action.get("message").getAsString()+(outcome.equals("recovery_required")?"；先处理机器人恢复，再核对原单":"");
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
         if(materialPending(id))return "上次合成结果待核对，请先查询；不会自动重发";
+        if(data().check(id).has("unverifiedZones")&&!GhastBuilder.active())return "刷新将按施工起层重新核对现场，未加载区域按投影估算";
         if(zonePolicy(id).materialByZones())return reusableCheck(id)?"使用当前范围缓存 · 刷新库存无需重扫":"请按当前分块范围刷新库存";
         return reusableCheck(id)?"使用现场缓存 · 刷新库存不会重扫建筑":"首次扫描后保存现场需求，后续可主动重扫";
     }

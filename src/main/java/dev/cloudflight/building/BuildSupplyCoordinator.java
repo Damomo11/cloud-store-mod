@@ -165,7 +165,7 @@ final class BuildSupplyCoordinator {
         // route prefix. Keep the physical order within both groups.
         if(!priority.isEmpty())cellsInOrder.sort(Comparator.comparing(p->!priority.contains(p)));
         var uses=cellsInOrder.stream().map(p->useAt(p,session.cells.current.get(p),have)).toList();
-        int slots=received?0:GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
+        int slots=received || session.executor.reserveSwitchSlot()?0:GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
         ToIntFunction<Item> mergeRoom=received?i->0:GhastInventory::mergeRoom;
         ToIntFunction<Item> size=i->i.getDefaultInstance().getMaxStackSize();
         Predicate<Item> reusable=i->i.getDefaultInstance().isDamageableItem();
@@ -293,10 +293,15 @@ final class BuildSupplyCoordinator {
                 }
             }
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);
+            if(!session.mapArt())supply.reserveHand=session.executor.reserveSwitchSlot();
         }
         supply.tick();session.status=(session.reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();
         if(!supply.ready())return;
         if(supply.pending())throw new IllegalStateException("原单仍未结清，禁止离开补货或重新取货");
+        if(supply.stopAfterReview()){
+            supply=null;session.reconciling=false;session.refillTarget=null;
+            GhastBuilder.pause("连续三次无实物到账，原单已核对结束，未自动补单。请核对库存后再继续");return;
+        }
         var project=BuildProjects.running();
         if(project!=null&&dev.cloudflight.HubCloudApi.flag(BuildProjects.data().shared(project.id()),"deleted")){
             supply=null;session.refillTarget=null;session.recordLocal("deleted_project_order_reconciled",Map.of("projectId",project.id()));

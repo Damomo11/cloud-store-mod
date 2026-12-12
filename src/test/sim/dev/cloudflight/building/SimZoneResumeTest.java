@@ -22,7 +22,7 @@ final class SimZoneResumeTest {
     private static final BlockPos FIRST_RETRY=new BlockPos(33,LOW,29),SECOND_RETRY=new BlockPos(35,LOW,29);
 
     static void run(int limit)throws Throwable {
-        activeWork(limit);pendingOrder(limit);startLayer(limit,false);startLayer(limit,true);migrateLegacy(limit);
+        activeWork(limit);pendingOrder(limit);startLayer(limit,false,false);startLayer(limit,false,true);startLayer(limit,true,true);migrateLegacy(limit);
         System.out.println("ZONE_RESUME_OK: work, zone_transit, seam, deferred_retry, unresolved original, legacy and explicit start; closed ledgers");
     }
     private static BuildSimEngine fixture(int limit,String name)throws Exception {
@@ -123,21 +123,21 @@ final class SimZoneResumeTest {
         restored(sim,original);finish(sim,3,0);
         check(sim.withdrawPosts==submissions && sim.orders.size()==1 && sim.delivered==2,"original order reposted or its materials lost");
     }
-    private static void startLayer(int limit,boolean explicit)throws Throwable {
+    private static void startLayer(int limit,boolean explicit,boolean built)throws Throwable {
         var sim=fixture(limit,explicit?"zone_explicit_layer":"zone_legacy_checkpoint");sim.add(Items.STONE,128);
-        var low=stone(29,LOW,29);var high=stone(93,LOW+1,29);blocks.put(high.below(),Blocks.STONE.defaultBlockState());blocks.put(high,blueprint.get(high));
+        var low=stone(29,LOW,29);var high=stone(93,LOW+1,29);blocks.put(high.below(),Blocks.STONE.defaultBlockState());if(built)blocks.put(high,blueprint.get(high));
         sim.start();
         var legacy=new JsonObject();legacy.addProperty("phase","paused");legacy.addProperty("layer",LOW+1);legacy.addProperty("mainLayer",LOW+1);
         sim.newSession();sim.run.startLayer=explicit?LOW+1:null;
         sim.run.restoreCheckpoint(explicit?null:legacy,sim.journal.snapshot.getParent(),null,false);sim.run.beginCheckpointWork();
         if(explicit){var beforeIndex=restart(sim);check(beforeIndex.indexPending()&&beforeIndex.startLayer()==LOW+1,"initial checkpoint did not protect the selected start layer");}
         waitFor(sim,()->sim.run.zonePass!=null,"initial zoning state");
-        check(sim.run.layer==(explicit?LOW+1:LOW) && sim.run.plan.unverifiedZones()==(explicit?1:2)
-            && sim.run.plan.previewDemand().get(Items.STONE)==(explicit?1:2),"wrong cold start layer, scope or material count");
+        check(sim.run.layer==(built?LOW+1:LOW) && sim.run.plan.unverifiedZones()==(built?1:2)
+            && sim.run.plan.previewDemand().getOrDefault(Items.STONE,0L)==(built?0:2),"wrong cold start layer, scope or material count");
         if(explicit){var state=restart(sim);check(state.startLayer()==LOW+1,"missing explicit start");restored(sim,state);}
         check(sim.count("explicit_start_layer")== (explicit?1:0),"wrong explicit start event count");
-        finish(sim,explicit?1:2,0);
-        check(sim.serverState(low).isAir()==explicit,"legacy highest layer skipped existing holes or explicit start changed excluded blocks");
+        finish(sim,explicit?1:2,built&&!explicit?1:0);
+        check(sim.serverState(low).isAir()==built,"low gap ignored without evidence or repaired below a verified start");
 
         var result=saved(sim);var zoning=result.getAsJsonObject("zoning");zoning.addProperty("size",32);
         try{BuildZoneCheckpoint.read(result);throw new AssertionError("accepted invalid size");}

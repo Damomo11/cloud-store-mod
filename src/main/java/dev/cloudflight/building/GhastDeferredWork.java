@@ -9,10 +9,12 @@ import net.minecraft.core.BlockPos;
 public final class GhastDeferredWork {
     public record Entry(BlockPos pos,String wanted,String reason,String state){}
     enum Category {
-        UNSUPPORTED("不支持自动放置"), CONDITIONS("支撑或现场条件未满足"), PROTECTED("保护禁拆"), OTHER("材料不足或其他");
+        UNSUPPORTED("不支持自动放置"), CONDITIONS("支撑或现场条件未满足"), PROTECTED("保护禁拆"), OTHER("材料不足或其他"), SKIPPED("起层以下跳过"), CHANGED("已核对区域发生变化");
         final String label;
         Category(String label){this.label=label;}
         static Category of(String reason){
+            if(reason.contains("已越过楼层"))return SKIPPED;
+            if(reason.startsWith("已核对区域"))return CHANGED;
             if(reason.contains("禁止自动拆除")||reason.contains("不可破坏"))return PROTECTED;
             if(reason.startsWith(GhastProjectionPlan.NO_PLACEMENT_ITEM)||reason.startsWith("需要外部环境或生成条件")
                     ||reason.startsWith("需方块实体数据")||reason.startsWith("没有安全的状态交互"))return UNSUPPORTED;
@@ -45,6 +47,7 @@ public final class GhastDeferredWork {
     public void completed(int layer){completedThrough=Math.max(completedThrough,layer);}
     public double retryHeight(){return retryHeight;}
     public void retryHeight(double height){retryHeight=height;}
+    boolean changedAfterCheck(BlockPos pos){var e=entries.get(pos);return e!=null&&Category.of(e.reason())==Category.CHANGED;}
     boolean recorded(BlockPos pos){return entries.containsKey(pos);}
     public boolean excluded(BlockPos pos){var e=entries.get(pos);return e!=null && !e.state().equals("route_pending");}
     void keepOnLayer(BlockPos pos,String wanted){put(new Entry(pos.immutable(),wanted,"起点通道受阻，保留原层施工目标","route_pending"));}

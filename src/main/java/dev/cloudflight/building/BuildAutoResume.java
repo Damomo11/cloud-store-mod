@@ -24,7 +24,7 @@ public final class BuildAutoResume {
         if(!waiting())return false;
         cancelledProject=projectId;
         try{disarm(projectId);}catch(Exception e){GhastBuilder.report("保存续建取消失败 · "+FlightClient.message(e));}
-        wait.cancel();status="自动续建等待已取消";return true;
+        generation++;requested=false;wait.cancel();status="自动续建等待已取消";return true;
     }
     public static void configure(String scope,boolean enabled)throws Exception{
         BuildProjects.data().autoResume(scope,enabled);
@@ -67,6 +67,10 @@ public final class BuildAutoResume {
         if(!BuildProjects.supported())return;
         var current=mc.getConnection();
         if(current!=connection){connection=current;generation++;requested=false;projectId="";wait.cancel();status="";}
+        long now=System.currentTimeMillis();
+        if(waiting()&&wait.expired(now)){
+            generation++;requested=false;wait.finish();status="自动续建等待超时，工程与原单已保留";GhastBuilder.report(status);return;
+        }
         if(current==null||mc.player==null||mc.level==null)return;
         try{
             if(projectId.isEmpty()){
@@ -75,8 +79,6 @@ public final class BuildAutoResume {
                 if(candidates.size()!=1)return;projectId=candidates.getFirst().id();BuildProjects.select(projectId);wait.begin(System.currentTimeMillis());status="重连续建 · 等待世界与实体加载";GhastBuilder.report(status+" · Esc取消，最长等待5分钟");
             }
             if(GhastBuilder.active()||!wait.active()||requested)return;
-            long now=System.currentTimeMillis();
-            if(wait.expired(now)){wait.finish();status="自动续建等待超时，工程与原单已保留";GhastBuilder.report(status);return;}
             if(!wait.poll(now))return;
             var p=BuildProjects.data().get(projectId);var cloud=FlightClient.instance().warehouse();
             if(p==null||!enabled(projectId)){wait.cancel();return;}
@@ -84,9 +86,11 @@ public final class BuildAutoResume {
             String owner=HubCloudApi.text(BuildProjects.data().continuation(projectId),"owner","");
             if(!owner.equals(cloud.owner())||!owner.equals(cloud.defaultOwner())){wait.finish();status="自动续建暂停：默认仓库与原工程不同";GhastBuilder.report(status);return;}
             if(cloud.busy())return;
-            requested=true;int token=generation;String id=projectId;
+            requested=true;int token=++generation;String id=projectId;
             cloud.buildingRequest("/api/bots/ready",null,result->{
-                if(token!=generation || mc.getConnection()!=connection || mc.player==null || mc.level==null)return;requested=false;
+                if(token!=generation || mc.getConnection()!=connection)return;
+                requested=false;
+                if(mc.player==null || mc.level==null)return;
                 if(!wait.active() || !enabled(id) || !HubCloudApi.flag(BuildProjects.data().continuation(id),"armed"))return;
                 if(wait.expired(System.currentTimeMillis())){wait.finish();status="自动续建等待超时，原单已保留";GhastBuilder.report(status);return;}
                 if(GhastBuilder.active()){wait.finish();return;}

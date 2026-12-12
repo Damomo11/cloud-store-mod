@@ -82,6 +82,8 @@ final class GhastQuoteSafetyTest {
         var saved=replay(empty,good,good,null,null);saved.addProperty("stage","uncertain");saved.addProperty("trackedRequest",true);
         cloud.trackedStatus="not_found";cloud.offlineRequote=quote(full);cloud.mutations=GhastBuilder.persisted=0;
         var original=GhastSupply.recover(saved);original.tick();
+        check(original.stage().equals("requote") && cloud.mutations==0 && GhastBuilder.persisted==0,"lookup must defer requote until the next active tick");
+        original.tick();
         try{original.tick();throw new AssertionError("unsafe original replay advanced");}catch(IllegalStateException refusal){
             check(refusal.getMessage().contains("空潜影盒") && original.pending() && cloud.mutations==0 && GhastBuilder.persisted==0
                 && original.checkpoint().get("requestId").equals(saved.get("requestId")),"unsafe recovery lost or resubmitted original: "+refusal);

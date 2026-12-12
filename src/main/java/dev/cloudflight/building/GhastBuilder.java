@@ -814,9 +814,28 @@ public final class GhastBuilder {
         if(n<3600)return n/60+" 分 "+n%60+" 秒";
         return n/3600+" 小时 "+n/60%60+" 分";
     }
+    private boolean previouslyChecked(BlockPos pos,BuildZoneGrid.ZoneId zone){
+        return zonePass!=null && savedZoning==null && pos.getY()>=plan.scopeStart()
+            && (pos.getY()<layer || pos.getY()==layer&&completedZones.contains(zone));
+    }
+    void reviewChecked(BlockPos pos,BuildZoneGrid.ZoneId zone,BlockState wanted){
+        if(previouslyChecked(pos,zone)&&MC.level.hasChunkAt(pos))
+            checkedEcho(pos,wanted,MC.level.getBlockState(pos));
+    }
+    private void checkedEcho(BlockPos pos,BlockState wanted,BlockState actual){
+        if(wanted.isAir()||cells.deferred.recorded(pos)&&!cells.deferred.changedAfterCheck(pos))return;
+        if(plan.matchesAt(pos,wanted,actual)){
+            if(cells.deferred.changedAfterCheck(pos)){cells.deferred.resolved(pos);verifiedBlocks++;confirmed++;}
+        }else if(!cells.deferred.recorded(pos)){
+            cells.deferred.unverified(pos,wanted.toString(),"已核对区域收到不同方块状态，保留待复核");
+            verifiedBlocks--;confirmed--;
+        }
+    }
     public static void chunkSnapshot(int x,int z){
         var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
         if(run.mapSession.chunk(x,z))return;
+        if(run.plan.zoned()&&run.plan.done()&&run.zonePass!=null&&run.savedZoning==null)
+            run.plan.reviewChunk(x,z,run.completedZones.contains(BuildZoneGrid.ZoneId.of(x<<4,z<<4))?run.layer:run.layer-1,run::reviewChecked);
         for(var pos:run.plan.chunkTargets(x,z))blockEcho(pos,MC.level.getBlockState(pos));
         if(!run.plan.done())for(var pos:run.plan.requiredEchoes(x,z))blockEcho(pos,MC.level.getBlockState(pos));
     }
@@ -830,7 +849,11 @@ public final class GhastBuilder {
         if(!running || instance==null)return;
         var run=instance;
         if(run.mapSession.echo(p,state))return;
-        if(run.plan.zoned() && (!run.zoneScanned || !run.plan.zoneObserved(p)))return;
+        if(run.plan.zoned() && (!run.zoneScanned || !run.plan.zoneObserved(p))){
+            if(run.plan.done() && run.previouslyChecked(p,BuildZoneGrid.ZoneId.of(p)) && run.plan.contains(p))
+                run.checkedEcho(p,run.plan.indexedState(p),state);
+            return;
+        }
         if(!run.plan.done()){
             if(run.plan.contains(p))run.cells.echoed.put(p.immutable(),state);
             return;

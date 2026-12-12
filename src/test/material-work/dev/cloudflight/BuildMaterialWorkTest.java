@@ -54,6 +54,8 @@ public final class BuildMaterialWorkTest {
         check(verifyLate.done()&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"late completion did not close the original intent without another craft command");
         var longOrder=start();steps(longOrder,2);cloud.active=true;deadline.setLong(longOrder,System.currentTimeMillis()+1000);longOrder.tick();
         check(!longOrder.done()&&deadline.getLong(longOrder)>System.currentTimeMillis()+290000,"confirmed running task did not renew the bounded status-observation window");
+        long bound=System.currentTimeMillis()+10000;deadline.setLong(longOrder,bound);poll.setLong(longOrder,0);longOrder.tick();
+        check(deadline.getLong(longOrder)==bound,"unchanged task renewed the deadline");
         cloud.active=false;cloud.quote=quote(0);poll.setLong(longOrder,0);steps(longOrder,3);
         check(longOrder.done()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"idle task with delivered stock required a chat receipt or replayed the order");
         manualReconciliation();
@@ -95,6 +97,13 @@ public final class BuildMaterialWorkTest {
         try{BuildMaterialWork.verifyPending(BuildProjects.project,wrong,true);throw new AssertionError("another warehouse acknowledged the original");}catch(IllegalStateException expected){}
         wrong=savedCheck();wrong.addProperty("sourceSha256","b".repeat(64));
         try{BuildMaterialWork.verifyPending(BuildProjects.project,wrong,true);throw new AssertionError("another blueprint acknowledged the original");}catch(IllegalStateException expected){}
+        for(boolean removed:List.of(false,true)){
+            original=start();steps(original,2);var snapshot=savedCheck();
+            if(removed)snapshot.add("materials",json("{\"minecraft:dirt\":1}"));else GhastInventory.have=Map.of("minecraft:stone",8L);
+            cloud.readRoutes.clear();verify=BuildMaterialWork.verifyPending(BuildProjects.project,snapshot,true);steps(verify,3);
+            check(verify.done()&&!BuildProjects.store.action(BuildProjects.project.id()).get("pending").getAsBoolean()
+                &&cloud.commands==1&&cloud.readRoutes.equals(List.of("/api/me","/api/inventory/query")),"old line lost during reconciliation");
+        }
         System.out.println("Passed fresh manual reconciliation: stale cache, idle shortage, active recovery, read failure, login and original warehouse/blueprint guards");
     }
 }

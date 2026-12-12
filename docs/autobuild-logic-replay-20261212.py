@@ -63,16 +63,17 @@ public class Probe {
    var mc=new net.minecraft.client.Minecraft();var cloud=FlightClient.instance().cloud;
    cloud.ready=true;cloud.defer=true;BuildAutoResume.tick(mc);AutoResumeTest.poll(mc);
    var level=mc.level;var ready=new JsonObject();ready.addProperty("ready",true);
-   if(args[0].equals("world-gap"))mc.level=null;
+   if(!args[0].equals("normal"))mc.level=null;
    cloud.callback.accept(ready);mc.level=level;cloud.defer=false;
    var field=BuildAutoResume.class.getDeclaredField("wait");field.setAccessible(true);
    var w=(BuildResumeWait)field.get(null);var t=BuildResumeWait.class.getDeclaredField("started");t.setAccessible(true);
    // 保持同一连接，只让就绪回调那一帧没有世界。
-   if(BuildAutoResume.waiting())t.setLong(w,System.currentTimeMillis()-310_000);
+   if(args[0].equals("world-gap"))t.setLong(w,System.currentTimeMillis()-310_000);
    for(int n=0;n<3;n++)AutoResumeTest.poll(mc);
+   if(BuildAutoResume.waiting()||BuildProjects.resumes!=(args[0].equals("world-gap")?0:1))throw new AssertionError("resume timeout");
    System.out.println(args[0]+" requests="+cloud.requests+" waiting="+BuildAutoResume.waiting()+" pastDeadline="+w.expired(System.currentTimeMillis())+" resumes="+BuildProjects.resumes+" status="+BuildAutoResume.status());
  }
-}""",['BuildAutoResume','BuildResumeWait','BuildProjectData','BuildCheckCache'],['normal','world-gap'])
+}""",['BuildAutoResume','BuildResumeWait','BuildProjectData','BuildCheckCache'],['normal','world-gap','world-restored'])
 run('material-work',r"""
 import dev.cloudflight.building.*;
 import com.google.gson.*;
@@ -88,11 +89,13 @@ public class Probe {
      var check=savedCheck();
      var manual=BuildMaterialWork.verifyPending(BuildProjects.project,check,true);
      steps(manual,3);
+     if(pending()||cloud.commands!=1)throw new AssertionError("manual acknowledgement");
      System.out.println("acknowledge held="+held+" done="+manual.done()+" pending="+pending()+" sent="+cloud.commands+" reads="+cloud.readRoutes+" status="+manual.status());
    }
    var original=start();steps(original,2);var check=savedCheck();check.add("materials",json("{\"minecraft:dirt\":1}"));
-   try{BuildMaterialWork.verifyPending(BuildProjects.project,check,true);System.out.println("changed demand accepted");}
-   catch(IllegalStateException ex){System.out.println("changed demand pending="+pending()+" error="+ex.getMessage());}
+   var removed=BuildMaterialWork.verifyPending(BuildProjects.project,check,true);steps(removed,3);
+   System.out.println("changed demand pending="+pending()+" commands="+cloud.commands);
+   if(pending()||cloud.commands!=1)throw new AssertionError("old order lost when material list changed");
    var active=start();steps(active,2);cloud.active=true;
    var deadline=BuildMaterialWork.class.getDeclaredField("deadline");deadline.setAccessible(true);
    var poll=BuildMaterialWork.class.getDeclaredField("nextPoll");poll.setAccessible(true);
@@ -102,6 +105,7 @@ public class Probe {
      deadline.setLong(active,System.currentTimeMillis()+1000);poll.setLong(active,0);active.tick();
      if(deadline.getLong(active)>System.currentTimeMillis()+290000)renewals++;
    }
+   if(renewals>1||cloud.commands!=1)throw new AssertionError("unchanged activity renewed indefinitely");
    System.out.println("unchanged active /me renewed="+renewals+" done="+active.done()+" pending="+pending()+" sent="+cloud.commands);
  }
 }""",['BuildMaterialWork','BuildCraftDependencies','BuildMaterialReply','../HubCraftReply'])
@@ -133,8 +137,20 @@ public class Probe {
    addCell(b,false);addCell(b.east(),false);sim.start();
    while(time<sim.limit && GhastBuilder.active() && (zoned?sim.run.verifiedBlocks==0:!sim.run.layerStarted))sim.tick();
    if(!GhastBuilder.active()||time>=sim.limit)throw new AssertionError("probe never reached boundary: "+sim.run.status);
-   if(breakIt){if(!World.hasChunkAt(a))throw new AssertionError("unloaded mutation");sim.echo(a,Blocks.AIR.defaultBlockState());}
+   if(breakIt){
+     if(!World.hasChunkAt(a))throw new AssertionError("unloaded mutation");
+     sim.echo(a,Blocks.AIR.defaultBlockState());
+     if(zoned){
+       sim.echo(a,Blocks.AIR.defaultBlockState());sim.snapshot(a.getX()>>4,a.getZ()>>4);
+       if(sim.run.cells.deferred.failures()!=1)throw new AssertionError("duplicate rollback");
+       sim.echo(a,Blocks.STONE.defaultBlockState());
+       if(sim.run.cells.deferred.failures()!=0)throw new AssertionError("restored cell remains missing");
+       sim.echo(a,Blocks.AIR.defaultBlockState());
+     }
+   }
    finish(sim);
+   if(zoned)sim.run.zoning().validate(sim.run.plan,sim.run.cells.deferred,sim.run.totalTargets);
+   if(sim.run.confirmed!=(breakIt&&zoned?2:3)||sim.run.cells.deferred.failures()!=(breakIt&&zoned?1:0))throw new AssertionError("unreported rollback");
  }
  static void scope()throws Throwable{
    var sim=new BuildSimEngine("scope",1,6000);position(new Vec3(29.5,67,29.5));
@@ -146,6 +162,8 @@ public class Probe {
    if(!p.done())throw new AssertionError("scope not ready");
    var window=p.materialSlice(2,65,null);
    var missing=blueprint.entrySet().stream().filter(e->e.getKey().getY()>=65&&e.getValue()!=sim.serverState(e.getKey())).count();
+   if(missing!=1||p.preflightRemaining()!=1||p.previewDemand().get(Items.STONE)!=1||window.demand().get(Items.STONE)!=1)
+     throw new AssertionError("scope mismatch");
    System.out.println("scope raw="+p.totalTargets()+" fromY65="+p.targetsFrom(65)+" checkRemaining="+p.preflightRemaining()+" fullDemand="+p.previewDemand().get(Items.STONE)+" sliceDemand="+window.demand().get(Items.STONE)+" actualMissing="+missing);
  }
  static void top(boolean zoned)throws Throwable{
@@ -153,6 +171,7 @@ public class Probe {
    var a=new BlockPos(x,64,29);addCell(a,false);addCell(a.east(),false);addCell(a.above(),true);
 
    sim.start();finish(sim);
+   if(sim.run.confirmed!=1||sim.run.cells.deferred.failures()!=2)throw new AssertionError("start height differs across zone boundary");
  }
  static void switches(String hand)throws Throwable{
    var lever=Blocks.LEVER.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.ATTACH_FACE,net.minecraft.world.level.block.state.properties.AttachFace.FLOOR);
@@ -169,6 +188,8 @@ public class Probe {
        sim.inventory.stock(i,new net.minecraft.world.item.ItemStack(item,64));
      }
      sim.start();finish(sim);
+     if(sim.toggles!=(hand.equals("full")?0:1)||sim.count("live_repair_planned")!=0
+           ||hand.equals("full")&&!sim.run.status.contains("空手"))throw new AssertionError("unsafe or missing hand");
      System.out.println("switch toggles="+sim.toggles+" clicks="+sim.count("place_intent")+" repairs="+sim.count("live_repair_planned")+" ticks="+time);
    }
  }
@@ -201,13 +222,32 @@ public class Probe {
      for(int i=0;i<260&&GhastBuilder.active();i++)sim.tick();
      var saved=supply.checkpoint();
      System.out.println("third no_delivery pending="+supply.pending()+" phase="+sim.run.phase()+" partialBatches="+saved.get("partialBatches")+" status="+sim.run.status);
-     try{GhastSupply.recover(saved).tick();System.out.println("recovery allowed");}catch(IllegalStateException e){System.out.println("recovery blocked "+e.getMessage());}
+     var review=GhastSupply.recover(saved);
+     for(int i=0;i<220&&!review.ready();i++){time++;sim.drain();review.tick();}
+     if(!review.ready()||review.pending()||sim.withdrawPosts!=0||!review.stopAfterReview())throw new AssertionError("read-only recovery");
+     System.out.println("recovery allowed posts="+sim.withdrawPosts+" pending="+review.pending());
      return;
    }
    supply.tick();
    if(sim.withdrawPosts!=0)throw new AssertionError("unexpected early submission");
-   if(mode.equals("pause"))GhastBuilder.pause("玩家按 Esc 退出自动搭建");
-   for(int i=0;i<12;i++){time++;sim.drain();}
+   if(mode.startsWith("pause")){
+     if(!mode.equals("pause")){
+       time++;sim.drain();supply.tick();
+       if(sim.quotes!=1)throw new AssertionError("missing quote");
+       if(mode.equals("pause-ready")){time++;sim.drain();}
+     }
+     GhastBuilder.pause("玩家按 Esc 退出自动搭建");
+   }
+   for(int i=0;i<12;i++){
+     time++;sim.drain();
+     if(GhastBuilder.active()&&mode.equals("live")&&sim.withdrawPosts==0)supply.tick();
+   }
+   if(sim.withdrawPosts!=(mode.equals("live")?1:0))throw new AssertionError("withdraw dispatch: "+mode);
+   if(mode.equals("evidence")){
+     int reads=sim.statusReads.size();
+     var retry=GhastSupply.recover(supply.checkpoint());retry.tick();
+     if(sim.statusReads.size()!=reads+1||sim.withdrawPosts!=0)throw new AssertionError("conflict prevents fresh read");
+   }
    System.out.println(mode+" phase="+sim.run.phase()+" statusReads="+sim.statusReads.size()+" quote="+sim.quotes+" posts="+sim.withdrawPosts+" debited="+sim.debited);
  }
  public static void main(String[] args)throws Throwable{
@@ -216,6 +256,6 @@ public class Probe {
    revert(true,false);revert(true,true);revert(false,true);
    top(false);top(true);
    for(String hand:List.of("space","stick","full"))switches(hand);
-   for(String mode:List.of("live","pause","evidence","three-zero"))interruptedOrder(mode);
+   for(String mode:List.of("live","pause","pause-quote","pause-ready","evidence","three-zero"))interruptedOrder(mode);
  }
 }""", [], package="dev.cloudflight.building")

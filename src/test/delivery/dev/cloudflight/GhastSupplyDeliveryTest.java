@@ -391,6 +391,10 @@ public final class GhastSupplyDeliveryTest {
         catch(IllegalStateException mismatch){check(early.pending()&&mismatch.getMessage().contains("不一致"),"receipt mismatch lost original");}
         GhastInventory.have=Map.of(Items.STONE,54L);
         cloud.trackedStatus="not_found";var absent=GhastSupply.recover(tracked);absent.tick();
+        check(cloud.mutations==mutations&&absent.stage().equals("requote"),"status callback continued after pause");
+        absent.tick();
+        check(cloud.mutations==mutations&&absent.stage().equals("replay"),"quote callback submitted an order while paused");
+        absent.tick();
         check(cloud.mutations==mutations+1&&cloud.submittedIds.equals(List.of(id)),"ambiguous submit was retried with a new key");
         var replay=absent.checkpoint();replay.addProperty("stage","uncertain");var again=GhastSupply.recover(replay);again.tick();
         check(again.pending()&&cloud.mutations==mutations+1,"same original was submitted a second time after restart");

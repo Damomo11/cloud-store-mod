@@ -323,6 +323,7 @@ final class BuildReconciler {
             session.recordLocal("legacy_zone_resume",Map.of("layer",saved.layer(),"verified",saved.verified(),"retained",session.cells.deferred.failures()));
         }
         int start=saved!=null?saved.start(session.plan):session.startLayer==null?session.plan.minY():session.startLayer;
+        session.plan.materialScope(saved,session.explicitRepair);
         session.totalTargets=session.plan.targetsFrom(start);
         session.retainedEntities=session.plan.unsupportedEntities(start);
         session.cells.loadTargets(Map.of());session.routeRound=0;
@@ -337,8 +338,13 @@ final class BuildReconciler {
                     throw BuildZoneCheckpoint.invalid("未建索引却包含遗留位置");
                 session.startLayer=saved.startLayer();
             }
-            session.layerZones=zoneOrder(session.plan.zonesAt(start));
-            session.plan.restoreUnverified(session.plan.unverifiedFrom(start,Set.of()));
+            int first=session.plan.materialStart();
+            if(first>start){
+                session.verifiedBlocks=session.plan.retainBelow(first,session.cells.deferred);
+                session.layer=first;session.recordLocal("starting_layer_selected",Map.of("layer",first,"reason","完整现场已核对，接续最高已建层，低层缺口仅记录"));
+            }
+            session.layerZones=zoneOrder(session.plan.zonesAt(first));
+            session.plan.restoreUnverified(session.plan.unverifiedFrom(first,Set.of()));
             if(session.startLayer!=null)session.recordLocal("explicit_start_layer",Map.of("layer",start,"minY",session.plan.minY(),"totalTargets",session.totalTargets));
         }else{
             session.plan.restoreUnverified(saved.validate(session.plan,session.cells.deferred,session.totalTargets));
@@ -348,6 +354,11 @@ final class BuildReconciler {
             session.recordLocal("zoning_restored",Map.of("layer",session.layer,"zoning",saved.fields()));
         }
         session.savedZoning=null;session.confirmed=session.verifiedBlocks;
+        if(saved!=null&&!saved.indexPending()){
+            session.plan.reviewRestored(saved,session::reviewChecked);
+            for(var e:session.cells.deferred.entries())if(session.cells.deferred.changedAfterCheck(e.pos()))
+                session.reviewChecked(e.pos(),ZoneId.of(e.pos()),session.plan.indexedState(e.pos()));
+        }
         session.retryingLayer=session.layerStarted=session.finishingLayer=session.workHeightKnown=session.stock.layerMaterialsChecked=false;
         session.retryingLayer=session.zonePass==ZonePass.RETRY;
         session.newBatch();session.motion.resetWorkRoute();

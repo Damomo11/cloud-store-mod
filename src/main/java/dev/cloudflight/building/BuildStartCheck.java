@@ -78,6 +78,7 @@ public final class BuildStartCheck {
                     zoning.checkOrder(plan);
                     if(zoning.verified()<0 || zoning.verified()>plan.targetsFrom(zoning.start(plan)))throw BuildZoneCheckpoint.invalid("已确认格数超出投影范围");
                 }catch(IllegalStateException error){invalidMaterialCheckpoint(error);zoning=null;}
+                if(plan.zoned()){plan.materialScope(zoning,project.phase().equals("complete"));materialScope.addProperty("zoneObserved",true);}
                 BuildProjects.recordMaterials(project.id(),plan);
                 row(plan.zoned() || plan.unknown()==0&&plan.unknownCost()==0,"完整现场核算",plan.zoned()?plan.zoningSummary():plan.progress()+(plan.map!=null?" · 按接下来 128 列核对备料":" · "+plan.omissions()));
                 supportWarning(plan.unsupportedSource());
@@ -88,7 +89,9 @@ public final class BuildStartCheck {
                     materialScope.addProperty("materialScopeSummary",slice.summary());materialScope.addProperty("materialScopeZones",slice.selectedZones());
                     materialScope.addProperty("materialScopeTargets",slice.scopedTargets());demand=slice.demand();
                 }else{
-                    demand=plan.previewDemand();materialScope.addProperty("materialScopeTargets",plan.zoned()&&startLayer!=null?plan.targetsFrom(startLayer):plan.totalTargets());
+                    demand=plan.previewDemand();
+                    if(plan.zoned())materialScope.addProperty("materialScopeSummary",plan.zoningSummary());
+                    materialScope.addProperty("materialScopeTargets",plan.zoned()?plan.targetsFrom(zoning==null?plan.scopeStart():zoning.start(plan)):plan.totalTargets());
                 }
                 sceneReady=true;
                 rows.removeIf(r->r.name().equals("建材空间"));int slots=(BuildProjects.data().firstStart(project.id())?GhastInventory.emptySlots():GhastInventory.workingSlots(plan.buildItems())),required=GhastMaterialWindow.startSlots(plan.buildItems().size());row(project.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格");
@@ -141,13 +144,12 @@ public final class BuildStartCheck {
         if(sceneReady){
             if(reuse){for(String key:List.of("totalTargets","remaining","unknown","unknownCost","unsupportedSource","unverifiedZones"))if(cached.has(key))result.add(key,cached.get(key).deepCopy());}
             else if(plan!=null&&plan.done()){
-                boolean restored=zoning!=null&&materialScope.has("legacyResumeLayer");
-                long total=restored?plan.targetsFrom(zoning.start(plan)):plan.totalTargets();
+                long total=plan.zoned()?plan.targetsFrom(zoning==null?plan.scopeStart():zoning.start(plan)):plan.totalTargets();
                 long remaining=plan.map!=null?plan.map.remaining():plan.targets().values().stream().mapToLong(Map::size).sum();
-                if(plan.zoned())remaining=restored?total-zoning.verified():plan.preflightRemaining();
+                if(plan.zoned())remaining=plan.preflightRemaining();
                 result.addProperty("totalTargets",total);result.addProperty("remaining",remaining);
                 result.addProperty("unknown",plan.unknown());result.addProperty("unknownCost",plan.unknownCost());result.addProperty("unsupportedSource",plan.unsupportedSource());
-                if(plan.zoned())result.addProperty("unverifiedZones",restored?zoning.unverified():plan.preflightUnverifiedZones());
+                if(plan.zoned())result.addProperty("unverifiedZones",plan.preflightUnverifiedZones());
             }
             result.add("materials",new Gson().toJsonTree(GhastSupply.ids(demand)));
         }
