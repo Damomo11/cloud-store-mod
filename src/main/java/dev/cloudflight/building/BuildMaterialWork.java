@@ -21,6 +21,7 @@ public final class BuildMaterialWork {
     private String status="正在重新核对材料",stage="me",item="",lastVerifiedItem="";
     private JsonObject intent;
     private String taskProgress="",operationId="";
+    private long confirmedBatches=-1,stored=-1;
     private boolean originalOnly;
     private JsonElement serverTask=JsonNull.INSTANCE;
     public BuildMaterialWork(BuildProjectData.Project project,JsonObject check,String onlyItem){
@@ -115,11 +116,26 @@ public final class BuildMaterialWork {
         }catch(Exception e){fail(e);}
     }
     private void observeProgress(JsonObject task,String self){
-        if(intent==null || !HubCloudApi.text(task,"type","craft").equals("craft")
-                || !HubCloudApi.text(task,"username",self).equalsIgnoreCase(self))return;
+        String type=HubCloudApi.text(task,"type","craft");
+        if(intent==null || !(type.equals("craft")||type.equals("craft_recovery"))
+                || !HubCloudApi.text(task,"username",self).equalsIgnoreCase(self)
+                || !HubCloudApi.text(task,"itemId",item).equals(item)
+                || !HubCloudApi.text(task,"ownerUuid",owner).equals(owner))return;
         String id=HubCloudApi.text(task,"operationId","");
         if(!operationId.isEmpty()&&!operationId.equals(id))return;
         if(!id.isEmpty())operationId=id;
+        // The server counts committed batches across the whole group, including recovered parts.
+        long batches=HubCloudApi.number(task,"confirmedBatches",-1);
+        if(!id.isEmpty()&&batches>=0){
+            long delivered=HubCloudApi.number(task,"stored",0);
+            if(batches>confirmedBatches||delivered>stored){
+                confirmedBatches=Math.max(confirmedBatches,batches);stored=Math.max(stored,delivered);
+                deadline=System.currentTimeMillis()+300000;
+            }
+            status=(type.equals("craft_recovery")?"核对原合成":"合成中")+" · "+item+" · 已确认 "+confirmedBatches+" 批 · 已回仓 "+stored+"/"+HubCloudApi.number(intent,"amount",0);
+            return;
+        }
+        if(confirmedBatches>=0||type.equals("craft_recovery"))return;
         var stable=new JsonObject();
         for(var source:List.of(task,task.has("progress")&&task.get("progress").isJsonObject()?task.getAsJsonObject("progress"):new JsonObject()))
             for(String key:List.of("phase","batchIndex","stepIndex","nextTrigger","produced","stored"))
@@ -130,7 +146,8 @@ public final class BuildMaterialWork {
     }
     private void readFailed(String reason){
         if(done)return;
-        boolean temporary=reason.startsWith("云仓连接失败：")||reason.contains("请求超时")||reason.contains("request timed out");
+        boolean temporary=reason.startsWith("云仓连接失败：")||reason.contains("请求超时")||reason.contains("request timed out")
+                ||reason.matches("(?s).*HTTP (408|429|5[0-9]{2})\\b.*");
         if(temporary&&readRetries<3){
             long delay=5000L<<readRetries;readRetries++;nextPoll=System.currentTimeMillis()+delay;
             status="云仓查询暂时失败，"+(delay/1000)+" 秒后继续核对（"+readRetries+"/3）";
@@ -198,7 +215,7 @@ public final class BuildMaterialWork {
         nextIntent.add("plannedInputs",new Gson().toJsonTree(plannedInputs));nextIntent.add("shortagesBefore",new Gson().toJsonTree(missingBefore));
         BuildProjects.data().action(project.id(),nextIntent);intent=nextIntent; // Durable before command dispatch, including a crash inside craft().
         BuildProjects.log(project,"material_craft_intent","提交云仓合成",Map.of("intent",intent.deepCopy()));
-        observedReceipt=receiptSequence=cloud.craftReceiptSequence();taskProgress=operationId="";cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
+        observedReceipt=receiptSequence=cloud.craftReceiptSequence();taskProgress=operationId="";confirmedBatches=stored=-1;cloud.craft(item,amount);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+item+" ×"+amount;
     }
     private void resolve(String outcome,String message)throws Exception {
         var completed=intent.deepCopy();completed.addProperty("pending",false);completed.addProperty("outcome",outcome);completed.addProperty("resolvedAt",Instant.now().toString());completed.addProperty("message",message);

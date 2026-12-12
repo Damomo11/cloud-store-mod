@@ -7,7 +7,7 @@ public final class BuildMaterialWorkTest {
     static Path file;
     static BuildMaterialWork start()throws Exception {
         file=Files.createTempDirectory("material-work").resolve("projects.json");BuildProjects.store=new BuildProjectData(file);BuildProjects.project=BuildProjects.store.create("Fixture","a".repeat(24)+"/11111111-1111-4111-8111-111111111111","minecraft:overworld","fixture",json("{}"),"a".repeat(64),"");
-        var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.submitted.clear();cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
+        var cloud=FlightClient.instance().cloud;cloud.logged=true;cloud.active=false;cloud.craftTask=null;cloud.failQuote=false;cloud.changeDuringQuote=false;cloud.busyFlag=false;cloud.commands=0;cloud.submitted.clear();cloud.pending="";cloud.reply="";cloud.quote=quote(8);GhastInventory.have=Map.of();
         cloud.meFailures=cloud.planFailures=cloud.stockFailures=0;cloud.readRoutes.clear();cloud.readError="云仓连接失败：request timed out";
         GhastBuilder.active=GhastBuilder.pending=false;
         return new BuildMaterialWork(BuildProjects.project,json("{\"owner\":\"owner-a\",\"materials\":{\"minecraft:stone\":8},\"inventoryBaseline\":{}}"),"");
@@ -56,6 +56,24 @@ public final class BuildMaterialWorkTest {
         check(!longOrder.done()&&deadline.getLong(longOrder)>System.currentTimeMillis()+290000,"confirmed running task did not renew the bounded status-observation window");
         long bound=System.currentTimeMillis()+10000;deadline.setLong(longOrder,bound);poll.setLong(longOrder,0);longOrder.tick();
         check(deadline.getLong(longOrder)==bound,"unchanged task renewed the deadline");
+        var group=cloud.craftTask=json("{\"type\":\"craft\",\"operationId\":\"g1\",\"itemId\":\"minecraft:stone\",\"ownerUuid\":\"owner-a\",\"confirmedBatches\":17,\"stored\":3}");
+        poll.setLong(longOrder,0);longOrder.tick();
+        check(deadline.getLong(longOrder)>bound&&longOrder.status().contains("3/8"),"group progress was not observed");
+        deadline.setLong(longOrder,bound);
+        group.addProperty("type","craft_recovery");group.addProperty("phase","recovery_required");
+        poll.setLong(longOrder,0);longOrder.tick();
+        group.addProperty("confirmedBatches",16);poll.setLong(longOrder,0);longOrder.tick();
+        group.addProperty("confirmedBatches",17);poll.setLong(longOrder,0);longOrder.tick();
+        check(deadline.getLong(longOrder)==bound,"phase changes or stale snapshots renewed a stuck group");
+        for(String key:java.util.List.of("ownerUuid","itemId","operationId","username")){
+            var unrelated=group.deepCopy();unrelated.addProperty(key,"foreign");unrelated.addProperty("confirmedBatches",19);cloud.craftTask=unrelated;
+            poll.setLong(longOrder,0);longOrder.tick();
+            check(deadline.getLong(longOrder)==bound,"unrelated task renewed our group by "+key);
+        }
+        cloud.craftTask=group;group.addProperty("confirmedBatches",18);poll.setLong(longOrder,0);longOrder.tick();
+        check(deadline.getLong(longOrder)>bound,"confirmed recovery batch did not advance the original group");
+        cloud.meFailures=1;cloud.readError="云仓返回了无法识别的响应（HTTP 502）";poll.setLong(longOrder,0);longOrder.tick();
+        check(!longOrder.done()&&poll.getLong(longOrder)>System.currentTimeMillis(),"gateway failure discarded the original order");
         cloud.active=false;cloud.quote=quote(0);poll.setLong(longOrder,0);steps(longOrder,3);
         check(longOrder.done()&&cloud.commands==1&&cloud.craftPending().isEmpty(),"idle task with delivered stock required a chat receipt or replayed the order");
         manualReconciliation();
