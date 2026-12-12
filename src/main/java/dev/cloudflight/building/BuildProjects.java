@@ -641,7 +641,7 @@ public final class BuildProjects {
     }
     public static String materialStatus(String id){
         var action=data().action(id);String outcome=HubCloudApi.text(action,"outcome","");
-        if(materialBusy()&&materialWork.projectId().equals(id))return materialWork.status();
+        if(materialWork!=null&&materialWork.projectId().equals(id)&&(materialBusy()||outcome.equals("failed")))return materialWork.status();
         if(Set.of("recovery_required","failed","completion_unverified").contains(outcome)&&action.has("message"))return (outcome.equals("completion_unverified")?"原任务已返回完成回执，需查询核对 · ":"机器人合成异常 · ")+action.get("message").getAsString()+(outcome.equals("recovery_required")?"；先处理机器人恢复，再核对原单":"");
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
         if(materialPending(id))return "上次合成结果待核对，请先查询；不会自动重发";

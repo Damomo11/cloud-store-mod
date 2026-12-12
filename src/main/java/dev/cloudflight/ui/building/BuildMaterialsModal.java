@@ -77,7 +77,7 @@ public final class BuildMaterialsModal implements ModalDialog {
         this.shell=shell;int unit=(w-32)/3;var cloud=FlightClient.instance().warehouse();var list=materials();
         var query=shell.button("刷新库存",x+10,y+4,unit,20,HubButton.Variant.SECONDARY,()->{try{BuildProjects.prepareCheck();error="";shell.rebuildPreservingFocus();}catch(Exception failure){error=FlightClient.message(failure);}});query.active=!BuildProjects.materialBusy()&&!querying();query.tooltip("按当前备料范围刷新随身与云仓库存");
         String blocker=craftBlocker(id,"");
-        var craft=shell.button("一键合成缺料",x+16+unit,y+4,unit,20,HubButton.Variant.PRIMARY,()->craft(""));craft.active=blocker.isEmpty();craft.tooltip(blocker.isEmpty()?"逐项交给云仓机器人合成；不会取货，也不在背包合成":blocker);
+        var craft=shell.button("一键合成缺料",x+16+unit,y+4,unit,20,HubButton.Variant.PRIMARY,()->craft(""));craft.active=blocker.isEmpty();craft.tooltip(blocker.isEmpty()?"逐项合成并核对回仓，跳过明确失败的材料，继续其余项目。原单未结清时暂停，不自动取货。":blocker);
         var stop=shell.button("停止后续",x+22+2*unit,y+4,unit,20,HubButton.Variant.GHOST,()->attempt(BuildProjects::stopMaterialWork));stop.active=BuildProjects.materialBusy();stop.tooltip("停止后续待合成项；已提交给机器人的任务仍需核对");
         itemsY=91;
         rows=Math.max(1,(h-itemsY-30)/34);page=Math.clamp(page,0,Math.max(0,(list.size()-1)/rows));

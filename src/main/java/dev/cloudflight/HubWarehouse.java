@@ -47,6 +47,8 @@ public final class HubWarehouse {
     private long craftReceiptSequence;
     private String lastCraftReceipt = "";
     private String craftItem="",craftOwner="",craftProblem="";
+    private String craftName="";
+    private long craftAmount;
     private HubCraftReply.Notice craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");
     private JsonObject me = new JsonObject();
     private JsonObject lastPlan, lastInfoJson;
@@ -179,7 +181,8 @@ public final class HubWarehouse {
     public void watchCraftReceipt(String item,String warehouse,long amount,String problem){
         if(!loggedIn||!craftPending.isEmpty()&&(!craftItem.equals(item)||!craftOwner.equals(warehouse)))return;
         boolean changed=craftPending.isEmpty()||!problem.isEmpty()&&!craftProblem.equals(problem);
-        craftItem=item;craftOwner=warehouse;craftPending=item+" ×"+amount;if(!problem.isEmpty())craftProblem=problem;
+        if(craftPending.isEmpty())craftName="";
+        craftItem=item;craftOwner=warehouse;craftAmount=amount;craftPending=item+" ×"+amount;if(!problem.isEmpty())craftProblem=problem;
         if(ownActiveTask()){var active=me.getAsJsonObject("active");String assigned=HubCloudApi.text(active,"botName","");if(HubCloudApi.text(active,"type","").equals("craft")&&assigned.matches("[A-Za-z0-9_]{3,16}"))craftBot=assigned;}
         if(changed){watch=true;nextPoll=0;revision++;}
     }
@@ -654,13 +657,16 @@ public final class HubWarehouse {
         call(client -> client.request("/api/item-alias/save", body), result -> { status = HubCloudApi.text(result, "message", "别名已保存"); inventory(); });
     }
     public void craft(String item, long amount) {
+        craft(item,amount,"");
+    }
+    public void craft(String item, long amount, String displayName) {
         requireLogin();
         if (!owner.equals(defaultOwner)) throw new IllegalStateException("合成使用默认仓库，请先把所选仓库设为默认");
         if (!craftPending.isEmpty()) throw new IllegalStateException("已有合成回执待核对，请查看状态或手动结束等待");
         if (amount < 1 || amount > 1_000_000 || item.isBlank() || item.length() > 128 || item.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("请输入物品名称和 1～1000000 件的数量");
         String selected = owner;
         if(busy)throw new IllegalStateException("正在等待云仓响应");
-        craftItem=item.strip();craftOwner=selected;craftProblem="";craftBot="";craftPending=craftItem+" ×"+amount;revision++;
+        craftItem=item.strip();craftOwner=selected;craftAmount=amount;craftName=displayName;craftProblem="";craftBot="";craftPending=craftItem+" ×"+amount;revision++;
         call(client -> client.request("/api/me", null), result -> {
             try{
                 acceptMe(result);
@@ -755,7 +761,7 @@ public final class HubWarehouse {
         replies.addFirst(reply); while (replies.size() > 40) replies.removeLast();
         status = reply;
         var kind=HubCraftReply.kind(reply);
-        if (orderSender&&!craftPending.isEmpty()&&kind!=HubCraftReply.Kind.OTHER) {
+        if (orderSender&&!craftPending.isEmpty()&&kind!=HubCraftReply.Kind.OTHER&&HubCraftReply.matchesOrder(reply,craftItem,craftName,craftAmount)) {
             recordCraftResult(kind,reply,craftItem,craftOwner);
         }
         revision++; app.notifyUser("云仓 · " + reply);

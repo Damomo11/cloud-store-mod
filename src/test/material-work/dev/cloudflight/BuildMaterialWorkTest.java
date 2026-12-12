@@ -80,6 +80,7 @@ public final class BuildMaterialWorkTest {
         backgroundPreparation();
         BuildMaterialVerificationTest.run();
         BuildMaterialDependenciesTest.run();
+        ContinuousCraftTest.run();
         System.out.println("Passed actual material queue with offline transport: durable dispatch, success, disconnect, shortage, rejection, timeout, late inventory, stop and persistence failure; no network/game actions");
     }
     static void backgroundPreparation()throws Exception {

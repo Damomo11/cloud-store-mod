@@ -10,6 +10,22 @@ public final class HubCraftReply {
     }
     public record Notice(long sequence,String at,String item,String owner,Kind kind,String message) {}
     private HubCraftReply() {}
+    private static final Pattern RESULT=Pattern.compile("^(?:合成完成|合成失败|机器人已恢复并继续完成原合成订单)[：:]\\s*(.+?)\\s*×\\s*([0-9]+)");
+    /** An older group can report completion after the next command has been sent. */
+    public static boolean matchesOrder(String reply,String item,String name,long amount){
+        var result=RESULT.matcher(reply);
+        if(!result.find())return true;
+        if(!result.group(2).equals(Long.toString(amount)))return false;
+        String label=result.group(1).strip();
+        if(label.equals(item)||label.equals(item.replaceFirst("^minecraft:","")))return true;
+        if(label.startsWith("minecraft:"))return false;
+        return name.isBlank()||name.equals(item)||label.equals(name);
+    }
+    public static boolean itemFailure(String reply){
+        return kind(reply)==Kind.FAILED&&(reply.startsWith("仓库内原料不足")||reply.startsWith("无法合成")||
+            reply.startsWith("合成失败：")||reply.startsWith("操作失败：")&&
+            (reply.contains("保险槽位")||reply.contains("原料不足")||reply.contains("配方不可达")||reply.contains("合成过程中")&&reply.contains("超出额度")));
+    }
     public static String trustedMessage(String raw,String player,Collection<String> bots){
         if(!player.matches("[A-Za-z0-9_]{3,16}"))return "";
         String senders=bots.stream().filter(b->b.matches("[A-Za-z0-9_]{3,16}")).distinct().map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));

@@ -58,7 +58,7 @@ public final class BuildView implements HubView {
         if(craftBtn!=null&&!selectedId.isEmpty()){
             String why=BuildMaterialsModal.craftBlocker(selectedId,"");
             craftBtn.active=why.isEmpty();
-            craftBtn.tooltip(why.isEmpty()?"逐项交由云仓机器人合成缺料；不会自动取货":why);
+            craftBtn.tooltip(why.isEmpty()?"逐项核对回仓，跳过明确失败的材料，继续合成其余缺料。不自动取货。":why);
         }
         if(stopBtn!=null)stopBtn.active=BuildProjects.materialBusy();
         if(heroPrimaryBtn!=null&&heroPlan!=null){boolean syncing=BuildProjects.syncStarting(selectedId);heroPrimaryBtn.active=!syncing&&heroPlan.primaryEnabled();heroPrimaryBtn.setMessage(Component.literal(syncing?"正在同步并确认施工账号…":heroPlan.primaryLabel()));}
@@ -531,7 +531,7 @@ public final class BuildView implements HubView {
             catch(Exception e){failure(e);}
         });
         craftBtn.active=craftWhy.isEmpty();
-        craftBtn.tooltip(craftWhy.isEmpty()?"逐项交由云仓机器人合成缺料；不会自动取货":craftWhy);
+        craftBtn.tooltip(craftWhy.isEmpty()?"逐项核对回仓，跳过明确失败的材料，继续合成其余缺料。不自动取货。":craftWhy);
 
         boolean onlyMissing=shell.state().buildingOnlyMissing;
         button(onlyMissing?"当前：只看缺料 ("+missingCount+")":"当前：全部材料 ("+allList.size()+")",dx+unit+8,bodyY,dw-unit-8,HubButton.Variant.SECONDARY,()->{
