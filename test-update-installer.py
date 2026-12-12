@@ -21,7 +21,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced', 'replacement-incomplete'):
+for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced', 'replacement-incomplete', 'beta-on', 'beta-off', 'cancelled'):
     with tempfile.TemporaryDirectory(prefix='hub-updater-fixture-') as folder:
         sandbox = Path(folder)
         mods = sandbox / 'mods'
@@ -38,6 +38,9 @@ for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced
         source.write_bytes(new if mode != 'staged-tampered' else b'tampered download')
         plan = updates / 'pending.properties'
         plan.write_text(f'source={source}\ntarget={target}\nsha256={digest(new)}\npreviousSha256={digest(old)}\n')
+        if mode.startswith('beta-'):
+            plan.write_text(plan.read_text()+'version=0.10.102-beta.1\n')
+            (updates/'beta.enabled').write_text('true\n')
         marker = sandbox / 'helper.pid'
         parent = subprocess.Popen([str(java / 'java'), '-cp', str(classes),
                                    'dev.cloudflight.UpdateInstallerLauncher', str(plan), str(marker)],
@@ -53,7 +56,11 @@ for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced
             helper = int(marker.read_text())
             time.sleep(.2)
             assert target.read_bytes() != new, 'A running client must keep its current JAR'
-            if mode == 'pending-replaced':
+            if mode == 'beta-off':
+                (updates/'beta.enabled').unlink()
+            elif mode == 'cancelled':
+                plan.unlink()
+            elif mode == 'pending-replaced':
                 expected = b'newer verified update replaces earlier prepared release'
                 replacement = updates / 'newer.jar'
                 replacement.write_bytes(expected)
@@ -64,6 +71,16 @@ for mode in ('normal', 'staged-tampered', 'installed-changed', 'pending-replaced
                 (updates / 'download-next.tmp').write_bytes(b'incomplete download')
             parent.kill()  # No client stopping hook or Java shutdown hook can run.
             parent.wait(timeout=5)
+            if mode in ('cancelled','beta-off'):
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    try:os.kill(helper,0)
+                    except ProcessLookupError:break
+                    time.sleep(.05)
+                else:raise AssertionError('installer did not exit after cancellation')
+                assert target.read_bytes()==old and not (updates/'install-error.txt').exists()
+                print('Passed Java update installer:', mode)
+                continue
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 if succeeds and target.read_bytes() == expected:

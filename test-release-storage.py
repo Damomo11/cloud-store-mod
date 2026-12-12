@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real deploy CLI against isolated snapshots and a validated release archive."""
 from pathlib import Path
-import argparse, hashlib, json, subprocess, sys, tarfile, tempfile
+import argparse, hashlib, io, json, subprocess, sys, tarfile, tempfile, zipfile
 
 root=Path(__file__).resolve().parent
 parser=argparse.ArgumentParser(description=__doc__)
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='tsl-release-storage-') as folder:
   site=folder/str(conflict);previous=site/'releases/previous';previous.mkdir(parents=True);previous=previous.resolve()
   (site/'current').symlink_to(previous)
   (previous/'universal').mkdir()
-  (previous/'universal/latest.json').write_text('{"version":"previous"}')
+  (previous/'universal/latest.json').write_text('{"version":"0.0.1"}')
   (previous/'history.json').write_text('["previous"]')
   (previous/'SHA256SUMS').write_text('previous checksums\n')
   (previous/'old-version.jar').write_bytes(b'immutable historical plugin')
@@ -52,5 +52,53 @@ with tempfile.TemporaryDirectory(prefix='tsl-release-storage-') as folder:
   assert hashlib.sha256((current/package).read_bytes()).hexdigest()==manifest['sha256']
   assert (current/'mods/catalog.json').read_bytes()==before[Path('mods/catalog.json')]
   assert all((current/name).read_bytes()==data for name,data in payload.items()),'Published payload changed'
+  assert json.loads((current/'beta/latest.json').read_bytes())['version']==manifest['version']
+
+ # Build an isolated pre-release envelope around the tested modules, never contact the public host.
+ site=folder/'channels'
+ initial=site/'releases/initial'
+ (initial/'universal').mkdir(parents=True)
+ (initial/'universal/latest.json').write_text('{"version":"0.0.1"}')
+ (initial/'history.json').write_text('[]')
+ (initial/'SHA256SUMS').write_text('initial checksums')
+ (site/'current').symlink_to(initial)
+ beta=manifest['version']+'-beta.1'
+ beta_name=package.replace(manifest['version'],beta)
+ rows=[dict(version=beta,notes='fixture',date='2026-12-12')]+json.loads(payload['beta/history.json'])[1:]
+ binary=io.BytesIO()
+ with zipfile.ZipFile(io.BytesIO(payload[package])) as original,zipfile.ZipFile(binary,'w') as out:
+  for entry in original.infolist():
+   data=original.read(entry)
+   if entry.filename=='fabric.mod.json':data=json.dumps(dict(json.loads(data),version=beta)).encode()
+   if entry.filename=='assets/flight_console/update-history.json':data=json.dumps(rows).encode()
+   out.writestr(entry,data)
+ meta=dict(json.loads(payload['beta/latest.json']),version=beta,history=rows[:64],notes='fixture',
+           url=manifest['url'].replace(package,beta_name),sha256=hashlib.sha256(binary.getvalue()).hexdigest(),bytes=len(binary.getvalue()))
+ files={beta_name:binary.getvalue(),'beta/latest.json':json.dumps(meta).encode(),'beta/history.json':json.dumps(rows).encode()}
+ def beta_archive(contents):
+  checks={k:hashlib.sha256(v).hexdigest() for k,v in contents.items()}
+  path=folder/'fixture.tar.gz'
+  with tarfile.open(path,'w:gz',compresslevel=1) as handle:
+   for name,data in {**contents,'beta/release-checksums.json':json.dumps(checks).encode()}.items():
+    info=tarfile.TarInfo(name);info.size=len(data);handle.addfile(info,io.BytesIO(data))
+  return path
+ def deploy(path,success):
+  prior=(site/'current').resolve()
+  digest=hashlib.sha256((prior/'SHA256SUMS').read_bytes()).hexdigest()
+  result=subprocess.run([sys.executable,str(script),str(path),digest,str(site)],capture_output=True,text=True)
+  assert (result.returncode==0)==success,result.stderr
+  live=(site/'current').resolve()
+  assert (live!=prior)==success
+  return live
+ deploy(beta_archive({**files,'universal/latest.json':files['beta/latest.json']}),False)
+ candidate=beta_archive(files)
+ live=deploy(candidate,True)
+ assert (live/'universal/latest.json').read_bytes()==(initial/'universal/latest.json').read_bytes()
+ assert (live/'history.json').read_bytes()==(initial/'history.json').read_bytes()
+ assert json.loads((live/'beta/latest.json').read_bytes())['version']==beta
+ live=deploy(archive,True)
+ assert all(json.loads((live/channel/'latest.json').read_bytes())['version']==manifest['version'] for channel in ('beta','universal'))
+ deploy(candidate,False)
+ print('Passed opt-in only publishing, stable promotion, channel isolation and rollback rejection')
 
 print('Passed immutable JAR sharing, independent rollback metadata, payload integrity and overwrite rejection')

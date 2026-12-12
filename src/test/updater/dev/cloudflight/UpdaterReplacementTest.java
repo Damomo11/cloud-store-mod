@@ -30,7 +30,7 @@ public final class UpdaterReplacementTest {
   }
   void offer(String version,byte[] payload)throws Exception{
    var json=new JsonObject();json.addProperty("modId","flight_console");json.addProperty("minecraft",BuildTarget.MINECRAFT);json.addProperty("version",version);json.addProperty("url",URL);json.addProperty("bytes",payload.length);json.addProperty("sha256",HubUpdater.sha256(payload));json.addProperty("notes","new "+version);
-   http.bodies.put(HubUpdater.UPDATE_SOURCE,json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));http.bodies.put(URL,payload);
+   http.bodies.put(updater.source(),json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));http.bodies.put(URL,payload);
   }
   void preserved()throws Exception{
    check(Arrays.equals(oldPlan,Files.readAllBytes(plan)),"failed/same/older release preserves pending plan byte for byte");var p=properties(plan);check(HubUpdater.sha256(Files.readAllBytes(Path.of(p.getProperty("source")))).equals(p.getProperty("sha256")),"original prepared artifact intact");check(HubUpdateInstaller.launches==launches,"existing waiting installer reused");
@@ -58,7 +58,49 @@ public final class UpdaterReplacementTest {
   f.updater.check();f.work.all();check(Arrays.equals(advanced[0],Files.readAllBytes(f.plan)),"late older download cannot overwrite a newer prepared version");check(f.updater.status().contains("0.8.12"),"reports newer prepared version");try(var files=Files.list(f.root.resolve("updates"))){check(files.noneMatch(file->file.getFileName().toString().endsWith(".tmp")),"unused temporary download removed");}
   f=new Fixture("fresh",false);f.offer("0.8.11",next);f.updater.check();f.work.all();check(properties(f.plan).getProperty("version").equals("0.8.11"),"first download still stages normally");check(HubUpdateInstaller.launches==f.launches+1,"first download arms one installer");
   completeHistory();
+  updateChannels();
   System.out.println("UpdaterReplacementTest: "+checks+" replacement, failure, downgrade and scheduling checks passed");
+ }
+ static void updateChannels()throws Exception{
+  String beta="0.8.11-beta.2",stable="0.8.11";
+  var jar=jar(beta,BuildTarget.MINECRAFT);
+  var f=new Fixture("stable-default",false);
+  check(!f.updater.betaEnabled() && f.updater.source().equals(HubUpdater.UPDATE_SOURCE),"default must be stable");
+  f.offer(beta,jar);f.updater.check();f.work.all();
+  check(!f.http.requests.contains(URL) && !Files.exists(f.plan),"reject a beta even if the stable feed is misconfigured");
+  f.updater.setBetaEnabled(true);
+  check(f.updater.source().equals("https://101.42.109.219/tsl-hub/beta/latest.json") &&
+      new HubUpdater(new FlightClient(),f.root).betaEnabled(),"opt-in survives restart");
+  f.offer(beta,jar);
+  var feed=JsonParser.parseString(new String(f.http.bodies.get(f.updater.source()),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+  var history=new JsonArray();var row=new JsonObject();row.addProperty("version",beta);history.add(row);feed.add("history",history);
+  f.http.bodies.put(f.updater.source(),feed.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  f.updater.tick();f.work.all();
+  check(properties(f.plan).getProperty("version").equals(beta) && f.updater.history().stream().anyMatch(x->x.version().equals(beta)),"opt-in stages beta with history");
+  f.updater.setBetaEnabled(false);
+  check(!Files.exists(f.plan) && f.updater.history().stream().noneMatch(x->x.version().equals(beta))
+      && !new HubUpdater(new FlightClient(),f.root).betaEnabled(),"opt-out cancels staged beta and hides beta history");
+  f.offer(stable,jar(stable,BuildTarget.MINECRAFT));f.updater.tick();f.work.all();
+  check(properties(f.plan).getProperty("version").equals(stable),"stable check immediately after opt-out");
+  var all=new Fixture("both-releases",false);all.updater.setBetaEnabled(true);
+  all.offer(beta,jar);all.updater.check();all.work.all();
+  all.offer(stable,jar(stable,BuildTarget.MINECRAFT));all.updater.check();all.work.all();all.updater.setBetaEnabled(false);
+  check(properties(all.plan).getProperty("version").equals(stable),"stable succeeds beta with same base and survives opt-out");
+  var race=new Fixture("beta-switch-race",true);race.updater.setBetaEnabled(true);race.offer(beta,jar);
+  race.http.beforeJar=()->{try{race.updater.setBetaEnabled(false);}catch(IOException error){throw new AssertionError(error);}};
+  race.updater.check();race.work.all();race.preserved();
+  check(!race.updater.busy() && race.updater.latestVersion().isBlank(),"late beta did not overwrite pending stable or leave retry button");
+  var orphan=new Fixture("disabled-on-startup",false);prepared(orphan.root,beta);int launches=HubUpdateInstaller.launches;
+  var reboot=new HubUpdater(new FlightClient(),orphan.root);
+  check(!reboot.hasPendingUpdate() && HubUpdateInstaller.launches==launches,"orphan beta disarmed on startup");
+  FabricLoader.version=beta;
+  try{
+   var installed=new Fixture("installed-beta",false);installed.offer("0.8.10",jar("0.8.10",BuildTarget.MINECRAFT));
+   installed.updater.check();installed.work.all();
+   check(!Files.exists(installed.plan) && !installed.http.requests.contains(URL),"opt-out must not downgrade an installed beta");
+   installed.offer(stable,jar(stable,BuildTarget.MINECRAFT));installed.updater.check();installed.work.all();
+   check(properties(installed.plan).getProperty("version").equals(stable),"installed beta can move to matching stable");
+  }finally{FabricLoader.version="0.8.9";}
  }
  static void completeHistory()throws Exception{
   final String archive="https://101.42.109.219/tsl-hub/history.json";

@@ -17,5 +17,16 @@ sources += sorted((root / 'src/test/updater').rglob('*.java'))
 sources += [root / 'src/test/login/dev/cloudflight/FlightClient.java']
 subprocess.run([str(java / 'javac'), '--release', '25', '-encoding', 'UTF-8', '-cp', classpath, '-d', str(classes), *map(str, sources)], check=True)
 with tempfile.TemporaryDirectory(prefix='hub-update-lifecycle-') as directory:
+    # Use the actual signed loader, without the lifecycle stubs on this classpath.
+    probe=Path(directory)/'ChannelOrder.java'
+    probe.write_text('''import net.fabricmc.loader.api.Version;
+class ChannelOrder {
+    public static void main(String[] args) throws Exception {
+        String[] versions={"0.10.99","0.10.100","0.10.101-beta.1","0.10.101-beta.10","0.10.101"};
+        for(int i=1;i<versions.length;i++)
+            if(Version.parse(versions[i-1]).compareTo(Version.parse(versions[i]))>=0)throw new AssertionError(versions[i]);
+    }
+}''')
+    subprocess.run([str(java / 'java'),'-cp',classpath,str(probe)],check=True)
     subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.UpdaterLifecycleTest', directory], check=True)
     subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath, 'dev.cloudflight.UpdaterReplacementTest', str(Path(directory)/'replacement')], check=True)

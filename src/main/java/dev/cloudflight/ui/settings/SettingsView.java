@@ -269,6 +269,13 @@ public final class SettingsView implements HubView {
 
     private void initUpdates(int x, int y, int w, int h) {
         HubUpdater updater = app.updater();
+        shell.widget(new ToggleSwitch("Beta 模式", x + w - 43, y + 42, updater.betaEnabled(), () -> {
+            try {
+                updater.setBetaEnabled(!updater.betaEnabled());
+                shell.showMessage(updater.status(), false);
+            } catch (Exception error) { shell.showMessage(FlightClient.message(error), true); }
+            shell.rebuildPreservingFocus();
+        }).tooltip("开启后接收正式版和测试版。关闭会取消待安装的测试版，已安装版本不会降级。"));
         int bw = (w - 36) / 3;
         checkUpdateButton = shell.button("立即检查更新", x + 12, y + 66, bw, 22, HubButton.Variant.PRIMARY, () -> {
             try { updater.check(); shell.showMessage("正在检查新版本…", false); }
@@ -377,7 +384,8 @@ public final class SettingsView implements HubView {
         HubUpdater updater = app.updater();
         HubTheme.card(g, font, x, y, w, h, "版本与自动更新", "当前版本 v" + updater.current());
         HubTheme.text(g, font, updater.status(), x + 12, y + 28, w - 24, HubTheme.ACCENT);
-        HubTheme.text(g, font, "GitHub Releases 更新源 · 启动时及每 1 分钟自动检查", x + 12, y + 46, w - 24, HubTheme.MUTED);
+        HubTheme.text(g, font, (updater.betaEnabled() ? "正式版和测试版" : "仅正式版") + " · 每分钟检查更新", x + 12, y + 46, w - 130, HubTheme.MUTED);
+        HubTheme.text(g, font, "Beta 模式", x + w - 105, y + 46, 60, updater.betaEnabled() ? HubTheme.ACCENT : HubTheme.MUTED);
         HubTheme.text(g,font,"版本更新记录 · 已显示 "+historyScroll.shown(updater.history().size())+" / "+updater.history().size()+" 个",x+12,y+105,w-24,HubTheme.TEXT);
         if(historyList==null)HubTheme.text(g,font,"放大窗口后可滚动查看更新记录",x+12,y+124,w-24,HubTheme.MUTED);
     }

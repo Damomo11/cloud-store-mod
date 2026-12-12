@@ -28,13 +28,17 @@ public final class HubUpdateInstaller {
     }
     public static void main(String[] args) throws Exception {
         if (args.length!=2) throw new IllegalArgumentException("Expected parent PID and update plan");
-        Path plan = Path.of(args[1]).toRealPath(); Path directory = plan.getParent();
+        Path plan = Path.of(args[1]).toAbsolutePath(); Path directory = plan.getParent().toRealPath();
         try {
             ProcessHandle parent = ProcessHandle.of(Long.parseLong(args[0])).orElse(null);
             if (parent!=null) parent.onExit().get(24,java.util.concurrent.TimeUnit.HOURS);
+            if (Files.notExists(plan)) return; // Cancelled while the client was still running.
+            if (!plan.toRealPath().getParent().equals(directory)) throw new IOException("Invalid update plan path");
             if (Files.size(plan)>100000) throw new IOException("Update plan too large");
             Properties properties = new Properties();
             try (Reader reader = Files.newBufferedReader(plan)) { properties.load(reader); }
+            if (properties.getProperty("version","").contains("-beta.")
+                    && !Files.isRegularFile(directory.resolve("beta.enabled"), LinkOption.NOFOLLOW_LINKS)) return;
             Path source = Path.of(properties.getProperty("source")).toRealPath();
             Path target = Path.of(properties.getProperty("target")).toRealPath();
             String expected = properties.getProperty("sha256",""), previous = properties.getProperty("previousSha256","");

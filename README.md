@@ -146,6 +146,19 @@ Fabric 版本接口参考：[Fabric 26.3 迁移说明](https://www.fabricmc.net/
 
 ## 发布兼容约束
 
+### 正式版与 Beta 模式
+
+「设置 → 版本与更新 → Beta 模式」默认关闭，每个游戏实例独立保存。关闭时只检查正式版，开启时检查包含正式版与测试版的最新版本。切换后会重新检查。关闭时会取消尚未安装的测试版，已安装的版本保持不变，等更高版本的正式版发布后再更新。
+
+| 发布类型 | 插件版本示例 | 发布命令 | 更新范围 |
+| --- | --- | --- | --- |
+| 测试版 | `0.10.102-beta.1` | `python3 release.py --beta --publish` | 仅 `beta/latest.json` 和对应版本记录 |
+| 正式版 | `0.10.102` | `python3 release.py --publish` | 同时更新 `universal/latest.json` 和 `beta/latest.json` |
+
+每次发布都要同步修改 `src/main/resources/fabric.mod.json` 和 `assets/flight_console/update-history.json` 的首条记录，保留测试版记录，正式通道会自动过滤。序号从 1 起递增，例如 `0.10.102-beta.2 < 0.10.102-beta.10 < 0.10.102`。先完成当前版本的转正，再发下一版本的测试包，服务器拒绝通道回退和同版本覆盖。去掉 `--publish` 可只在本地准备发布包。
+
+### 兼容与部署
+
 普通云仓只需要 Fabric 与对应游戏版本的 Fabric API。本地投影材料导入另需对应版本的 Litematica 与 MaLiLib，不依赖 EMT。除 26.2 的无 EMT 路径外，自动建造要求通过能力检查的 EMT 接口；错误或缺失的可选打印器不能使主界面崩溃。
 
 `python3 release.py --publish` 在所有模块通过验证后，将版本安装包和清单发布到自有服务器，原子切换 `/opt/tsl-hub-updates/current`，保留前一发布目录用于回滚。已发布的历史 JAR 保持不可变；旧更新源继续提供固定迁移桥接包。只运行 `python3 release.py` 则完成本地检查和发布包准备，不上传。

@@ -23,6 +23,7 @@ public final class HubUpdater {
     private static final int MAX_HISTORY = 512 * 1024;
     private static final long CHECK_INTERVAL_MS = 60_000;
     public static final String UPDATE_SOURCE = BuildTarget.UPDATE_SOURCE;
+    static final String BETA_SOURCE = secureUri(UPDATE_SOURCE).resolve("../beta/latest.json").toString();
     public record UpdateRecord(String version, String date, String notes) {}
     private record Release(String version, URI url, String sha256, String notes, long bytes) {}
     private final FlightClient app;
@@ -31,6 +32,8 @@ public final class HubUpdater {
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r,"muyu-update"); t.setDaemon(true); return t; });
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
     private volatile List<UpdateRecord> history = List.of();
+    private volatile boolean betaEnabled;
+    private volatile long channelGeneration;
     private volatile boolean busy;
     private volatile String status = "准备检查更新", notes = "";
     private volatile Release latest;
@@ -42,6 +45,7 @@ public final class HubUpdater {
     HubUpdater(FlightClient app, Path root) {
         this.app = app; directory = root.resolve("updates"); plan = directory.resolve("pending.properties");
         current = FabricLoader.getInstance().getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString();
+        betaEnabled = Files.isRegularFile(directory.resolve("beta.enabled"), LinkOption.NOFOLLOW_LINKS);
         try {
             Path seen = directory.resolve("seen-version.txt");
             if (Files.isRegularFile(seen) && Files.size(seen) <= 256) seenVersion = Files.readString(seen).strip();
@@ -51,7 +55,7 @@ public final class HubUpdater {
                 if (stream != null) {
                     byte[] bytes = stream.readNBytes(MAX_HISTORY+1);
                     if (bytes.length > MAX_HISTORY) throw new IOException("版本历史过大");
-                    history = parseHistory(JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray());
+                    history = visibleHistory(parseHistory(JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray()));
                 }
             }
             if (Files.exists(plan)) {
@@ -63,6 +67,9 @@ public final class HubUpdater {
                         history.stream().filter(row -> row.version().equals(current)).map(UpdateRecord::notes).findFirst().orElse("");
                     status = startupMessage;
                     Files.deleteIfExists(plan);
+                } else if (!betaEnabled && isBeta(version)) {
+                    Files.deleteIfExists(plan);
+                    status = "已取消待安装的 Beta 版";
                 } else if (Files.exists(directory.resolve("install-error.txt"))) {
                     status = "上次更新未完成，请查看更新详情";
                     notes = Files.readString(directory.resolve("install-error.txt"));
@@ -72,7 +79,31 @@ public final class HubUpdater {
         } catch (Exception error) { status = "更新记录读取失败：" + FlightClient.message(error); }
     }
     public String current() { return current; }
-    public String source() { return UPDATE_SOURCE; }
+    public String source() { return betaEnabled ? BETA_SOURCE : UPDATE_SOURCE; }
+    public boolean betaEnabled() { return betaEnabled; }
+    private static boolean isBeta(String version) { return version.contains("-beta."); }
+    private List<UpdateRecord> visibleHistory(List<UpdateRecord> rows) {
+        return betaEnabled ? rows : rows.stream().filter(row -> !isBeta(row.version())).toList();
+    }
+    public synchronized void setBetaEnabled(boolean enabled) throws IOException {
+        if (enabled == betaEnabled) return;
+        Path flag = directory.resolve("beta.enabled");
+        if (enabled) HubCloudSettings.write(flag,"true\n");
+        else Files.deleteIfExists(flag);
+        // An HTTP response or main-thread callback from the previous channel cannot stage a new plan.
+        channelGeneration++;
+        betaEnabled = enabled;
+        busy = false;
+        latest = null;
+        notes = "";
+        nextCheck = 0;
+        history = visibleHistory(history);
+        status = enabled ? "已开启 Beta 模式，将接收正式版和测试版" : "已关闭 Beta 模式，仅接收正式版";
+        if (!enabled) {
+            Properties prepared = pending();
+            if (prepared != null && isBeta(prepared.getProperty("version",""))) Files.deleteIfExists(plan);
+        }
+    }
     public List<UpdateRecord> history() { return history; }
     public boolean releaseNoticePending() { return !current.equals(seenVersion); }
     public boolean firstOpen() { return seenVersion.isEmpty(); }
@@ -99,82 +130,111 @@ public final class HubUpdater {
         }
         if (!busy && System.currentTimeMillis() >= nextCheck) check();
     }
-    public void check() {
+    public synchronized void check() {
         if (busy) throw new IllegalStateException("正在检查或下载更新");
-        URI manifest = secureUri(UPDATE_SOURCE);
+        long generation = channelGeneration;
+        boolean includeBeta = betaEnabled;
+        URI manifest = secureUri(source());
         busy = true; status = "正在检查更新…"; nextCheck = System.currentTimeMillis() + CHECK_INTERVAL_MS;
         org.slf4j.LoggerFactory.getLogger("flight_console").info("Checking TSL Hub update (current {})",current);
         worker.execute(() -> {
             try {
+                if (generation != channelGeneration) return;
                 JsonObject json = JsonParser.parseString(new String(fetch(manifest,64000),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                if (generation != channelGeneration) return;
                 if (!"flight_console".equals(HubCloudApi.text(json,"modId","")) || !supportsMinecraft(json.get("minecraft"))) throw new IOException("更新清单不适用于 TSL Hub / Minecraft " + BuildTarget.MINECRAFT);
-                if (json.has("history") && json.get("history").isJsonArray()) history = mergeHistory(parseHistory(json.getAsJsonArray("history")),history);
+                String version = HubCloudApi.text(json,"version","");
+                if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-beta\\.[1-9][0-9]*)?") || !includeBeta && isBeta(version))
+                    throw new IOException("更新版本与所选通道不符");
+                List<UpdateRecord> records = json.has("history") && json.get("history").isJsonArray()
+                    ? parseHistory(json.getAsJsonArray("history")) : List.of();
                 String historyUrl=HubCloudApi.text(json,"historyUrl","");
                 if(!historyUrl.isEmpty())try{
                     URI archive=secureUri(historyUrl);
                     if(!manifest.getHost().equalsIgnoreCase(archive.getHost())||manifest.getPort()!=archive.getPort())throw new IOException("版本历史必须来自同一更新服务器");
-                    var records=JsonParser.parseString(new String(fetch(archive,MAX_HISTORY),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray();
-                    history=mergeHistory(parseHistory(records),history);
+                    var full=JsonParser.parseString(new String(fetch(archive,MAX_HISTORY),java.nio.charset.StandardCharsets.UTF_8)).getAsJsonArray();
+                    records=mergeHistory(parseHistory(full),records);
                 }catch(Exception error){org.slf4j.LoggerFactory.getLogger("flight_console").warn("Could not refresh complete update history; retained existing records",error);}
-                String version = HubCloudApi.text(json,"version","");
-                notes = HubCloudApi.text(json,"notes","");
-                Properties prepared = pending();
-                if (!newer(version,prepared)) { keepPrepared(prepared); busy = false; return; }
+                synchronized (this) {
+                    if (generation != channelGeneration) return;
+                    history = visibleHistory(mergeHistory(records,history));
+                    notes = HubCloudApi.text(json,"notes","");
+                    Properties prepared = pending();
+                    if (!newer(version,prepared)) { keepPrepared(prepared); busy = false; return; }
+                }
                 String digest = HubCloudApi.text(json,"sha256","");
                 long bytes = HubCloudApi.number(json,"bytes",0);
                 if (!digest.matches("[a-fA-F0-9]{64}") || bytes < 1 || bytes > MAX_JAR) throw new IOException("更新清单缺少有效的 SHA-256 或文件大小");
                 Release release = new Release(version,secureUri(HubCloudApi.text(json,"url","")),digest.toLowerCase(Locale.ROOT),HubCloudApi.text(json,"notes",""),bytes);
                 Minecraft.getInstance().execute(() -> {
+                    if (generation != channelGeneration) return;
                     busy = false; latest = release; notes = release.notes(); status = "发现新版 " + release.version(); app.notifyUser(status);
                     try { download(); } catch (RuntimeException error) { status = FlightClient.message(error); }
                 });
             } catch (Exception error) {
-                status = "检查更新失败：" + FlightClient.message(error) + (Files.exists(plan) ? "；待安装更新已保留" : ""); busy = false;
+                synchronized (this) {
+                    if (generation != channelGeneration) return;
+                    status = "检查更新失败：" + FlightClient.message(error) + (Files.exists(plan) ? "；待安装更新已保留" : ""); busy = false;
+                }
                 org.slf4j.LoggerFactory.getLogger("flight_console").warn(status,error);
             }
         });
     }
-    public void download() {
+    public synchronized void download() {
         if (latest == null) throw new IllegalStateException("请先检查新版本");
         if (busy) throw new IllegalStateException("正在处理更新");
+        long generation = channelGeneration;
         Release release = latest; busy = true; status = "正在下载 " + release.version() + "…";
         worker.execute(() -> {
             Path temporary = null;
             boolean committed = false;
             String phase = "准备更新失败：";
             try {
-                Properties prepared = pending();
-                if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
+                synchronized (this) {
+                    if (generation != channelGeneration) return;
+                    Properties prepared = pending();
+                    if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
+                }
                 Path installed = installedJar();
                 phase = "下载更新失败：";
                 byte[] bytes = fetch(release.url(),(int)release.bytes());
+                if (generation != channelGeneration) return;
                 if (bytes.length != release.bytes() || !sha256(bytes).equals(release.sha256())) throw new IOException("更新包大小或 SHA-256 校验失败");
                 Files.createDirectories(directory); temporary = Files.createTempFile(directory,"download-",".tmp"); Files.write(temporary,bytes);
                 validateJar(temporary,release.version());
-                prepared = pending();
-                if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
                 String previousSha256 = sha256(Files.readAllBytes(installed));
-                if (prepared != null && (!installed.equals(Path.of(prepared.getProperty("target","")).toRealPath()) ||
-                        !previousSha256.equals(prepared.getProperty("previousSha256",""))))
-                    throw new IOException("已安装插件与原待安装记录不一致，请完全退出客户端后核对");
-                Path staged = directory.resolve("muyu-hub-" + release.sha256() + ".jar");
-                Files.move(temporary,staged,StandardCopyOption.REPLACE_EXISTING); temporary = null;
-                Properties pending = new Properties();
-                pending.setProperty("version",release.version()); pending.setProperty("sha256",release.sha256()); pending.setProperty("notes",release.notes());
-                pending.setProperty("target",installed.toString()); pending.setProperty("source",staged.toString());
-                pending.setProperty("previousSha256",previousSha256);
-                StringWriter text = new StringWriter(); pending.store(text,"Muyu Hub update"); HubCloudSettings.write(plan,text.toString());
-                committed = true; latest = null;
-                armInstaller();
-                status = "已下载并校验 " + release.version() + "，请完全退出并重启 Minecraft 客户端后生效";
-                org.slf4j.LoggerFactory.getLogger("flight_console").info("TSL Hub {} downloaded and verified; installer waits for client process exit",release.version());
-                Minecraft.getInstance().execute(() -> app.notifyUser(status));
+                synchronized (this) {
+                    if (generation != channelGeneration) return;
+                    Properties prepared = pending();
+                    if (!newer(release.version(),prepared)) { keepPrepared(prepared); return; }
+                    if (prepared != null && (!installed.equals(Path.of(prepared.getProperty("target","")).toRealPath()) ||
+                            !previousSha256.equals(prepared.getProperty("previousSha256",""))))
+                        throw new IOException("已安装插件与原待安装记录不一致，请完全退出客户端后核对");
+                    Path staged = directory.resolve("muyu-hub-" + release.sha256() + ".jar");
+                    Files.move(temporary,staged,StandardCopyOption.REPLACE_EXISTING); temporary = null;
+                    Properties pending = new Properties();
+                    pending.setProperty("version",release.version()); pending.setProperty("sha256",release.sha256()); pending.setProperty("notes",release.notes());
+                    pending.setProperty("target",installed.toString()); pending.setProperty("source",staged.toString());
+                    pending.setProperty("previousSha256",previousSha256);
+                    StringWriter text = new StringWriter(); pending.store(text,"Muyu Hub update"); HubCloudSettings.write(plan,text.toString());
+                    committed = true; latest = null;
+                    armInstaller();
+                    status = "已下载并校验 " + release.version() + "，请完全退出并重启 Minecraft 客户端后生效";
+                    org.slf4j.LoggerFactory.getLogger("flight_console").info("TSL Hub {} downloaded and verified; installer waits for client process exit",release.version());
+                    Minecraft.getInstance().execute(() -> { if (generation == channelGeneration) app.notifyUser(status); });
+                }
             } catch (Exception error) {
-                status = (committed ? "更新包已下载，安装程序启动失败：" : phase) + FlightClient.message(error) +
-                    (!committed && Files.exists(plan) ? "；原待安装更新已保留" : "");
+                synchronized (this) {
+                    if (generation != channelGeneration) return;
+                    status = (committed ? "更新包已下载，安装程序启动失败：" : phase) + FlightClient.message(error) +
+                        (!committed && Files.exists(plan) ? "；原待安装更新已保留" : "");
+                }
                 org.slf4j.LoggerFactory.getLogger("flight_console").warn(status,error);
             }
-            finally { if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { } busy = false; }
+            finally {
+                if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+                synchronized (this) { if (generation == channelGeneration) busy = false; }
+            }
         });
     }
     private Properties pending() throws IOException { return Files.exists(plan) ? readProperties(plan) : null; }
@@ -199,6 +259,7 @@ public final class HubUpdater {
     private synchronized void armInstaller() throws Exception {
         if (!Files.exists(plan) || (installer != null && installer.isAlive())) return;
         Properties pending = readProperties(plan);
+        if (!betaEnabled && isBeta(pending.getProperty("version",""))) return;
         if (Version.parse(current).compareTo(Version.parse(pending.getProperty("version", ""))) >= 0) return;
         installer = HubUpdateInstaller.launch(plan);
     }
