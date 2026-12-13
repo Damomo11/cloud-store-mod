@@ -39,7 +39,8 @@ public final class GhastBuilder {
     GhastProjectionPlan.ZonePass zonePass;
     boolean zoneScanned;
     BuildProjectData.ZonePolicy zonePolicy=BuildProjectData.ZonePolicy.DEFAULT;
-    int zoneRunQuota,sessionCompletedZones,zoneCompletedAt;
+    int zoneRunQuota,sessionCompletedZones,sessionCompletedLayers,zoneCompletedAt;
+    boolean layerHadWork;
     long verifiedBlocks;
     long retainedEntities;
     Integer startLayer;
@@ -101,7 +102,9 @@ public final class GhastBuilder {
         savedZoning=zoning();zoneScanned=false;
         var previous=mapSession.beforeScan(journal);
         var project=BuildProjects.running();if(project==null)project=BuildProjects.selected();
-        var next=new GhastProjectionPlan(project,previous,savedZoning!=null,savedZoning==null?startLayer:savedZoning.startLayer());
+        var policy=project==null?BuildProjectData.ZonePolicy.DEFAULT:BuildProjects.zonePolicy(project.id());
+        var next=new GhastProjectionPlan(project,previous,savedZoning!=null||policy.buildByLayers()||policy.materialByLayers(),
+            savedZoning==null?startLayer:savedZoning.startLayer());
         if(savedZoning!=null){
             if(plan!=null && !plan.fingerprint().equals(next.fingerprint()))throw BuildZoneCheckpoint.invalid("投影位置或变换已改变");
             savedZoning.checkBounds(next);
@@ -742,10 +745,12 @@ public final class GhastBuilder {
     void resetZonePolicy(){
         var project=BuildProjects.running();
         zonePolicy=project==null?BuildProjectData.ZonePolicy.DEFAULT:BuildProjects.zonePolicy(project.id());
-        zoneRunQuota=zonePolicy.runQuota();sessionCompletedZones=0;
+        zoneRunQuota=zonePolicy.runQuota();sessionCompletedZones=sessionCompletedLayers=0;layerHadWork=false;
     }
+    int completedUnits(){return zonePolicy.buildByLayers()?sessionCompletedLayers:sessionCompletedZones;}
+    void flushProgress(){journal.flush();checkPersistence();}
     void zoneCompletionSaved(){
-        journal.flush();checkPersistence();
+        flushProgress();
         sessionCompletedZones++;zoneCompletedAt=ticks;stable=0;
     }
     void showBatch(Map<BlockPos,BlockState> selected){
@@ -811,7 +816,7 @@ public final class GhastBuilder {
         else if(phase().equals("verify")&&plan.done())remaining=plan.targets().values().stream().mapToLong(Map::size).sum();
         var lines=new ArrayList<>(List.of("累计运行 · "+BuildProjectHistory.duration(usageClock.activeMillis()),
             BuildFeedback.progress(totalTargets,remaining),"当前 · "+status+" · "+elapsed,counts));
-        if(plan.zoned()&&zoneRunQuota>0)lines.add("本轮 "+sessionCompletedZones+"/"+zoneRunQuota+" 区");
+        if(plan.zoned()&&zoneRunQuota>0)lines.add("本轮 "+completedUnits()+"/"+zoneRunQuota+(zonePolicy.buildByLayers()?" 层":" 区"));
         if(map==null && (plan.zoned()||cells.deferred.failures()>0||retainedEntities>0))lines.add(retainedText());
         if(!mapArt()&&motion.workRoute!=null&&!cells.current.isEmpty()&&!phase().equals("complete")&&!phase().equals("verify")){
             if(ticks-etaTick>=20){

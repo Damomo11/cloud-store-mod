@@ -292,10 +292,11 @@ public final class GhastProjectionPlan {
     record LayerZone(int layer,ZoneId zone) {}
     record MaterialSlice(Map<Item,Long> demand,long scopedTargets,int selectedZones,long totalPendingZones,String startZone,String summary) {}
 
-    List<LayerZone> upcomingZones(int limit,int start,ZoneId near,BuildZoneCheckpoint saved,boolean includeActive){
+    List<LayerZone> upcomingZones(int limit,int start,ZoneId near,BuildZoneCheckpoint saved,boolean includeActive,int layerLimit){
         if(limit<=0)return List.of();
         var results=new ArrayList<LayerZone>();
-        int first=saved==null?start:saved.layer();
+        int first=saved==null||saved.indexPending()?start:saved.layer();
+        int layers=0;
         for(var entry:zonesByLayer.tailMap(first,true).entrySet()){
             int height=entry.getKey();
             Collection<ZoneId> indexed=entry.getValue().keySet();
@@ -310,6 +311,12 @@ public final class GhastProjectionPlan {
                     remaining.addAll(BuildZoneGrid.orderForLayer(remaining.isEmpty()?near:remaining.getLast(),saved.seams()));
                 order=remaining;
             }else order=BuildZoneGrid.orderForLayer(near,indexed);
+            if(layerLimit>0){
+                // A loaded, already matching floor costs no round. Active work counts even at its last zone.
+                boolean active=!includeActive && height==first && saved!=null && saved.active()!=null;
+                if(!active && order.stream().noneMatch(zone->!estimates.get(new LayerZone(height,zone)).missing.isEmpty()))continue;
+                if(++layers>layerLimit)break;
+            }
             for(var zone:order){
                 results.add(new LayerZone(height,zone));near=zone;
                 if(results.size()==limit)return results;
@@ -318,12 +325,15 @@ public final class GhastProjectionPlan {
         return results;
     }
     MaterialSlice materialSlice(int count,Integer configuredStart,BuildZoneCheckpoint saved){
-        if(!done)throw new IllegalStateException("请等待投影索引完成后再核对分块备料");
+        return materialSlice(count,configuredStart,saved,false);
+    }
+    MaterialSlice materialSlice(int count,Integer configuredStart,BuildZoneCheckpoint saved,boolean byLayers){
+        if(!done)throw new IllegalStateException("请等待投影索引完成后再核对备料范围");
         if(!zoned())return new MaterialSlice(Map.copyOf(previewDemand()),targets.values().stream().mapToLong(Map::size).sum(),0,0,"","小投影未启用分区 · 核对整座工程总料");
         int start=configuredStart==null?materialStart:configuredStart;
         if(saved!=null)saved.checkOrder(this);
         var near=ZoneId.of(mc.player.blockPosition());
-        var selected=upcomingZones(count,start,near,saved,true);
+        var selected=upcomingZones(byLayers?Integer.MAX_VALUE:count,start,near,saved,true,byLayers?count:0);
         long pending=saved==null?unverifiedFrom(start,Set.of()):unverifiedFrom(saved.layer(),saved.completed());
         var demand=new LinkedHashMap<Item,Long>();var layers=new LinkedHashMap<Integer,Integer>();var palette=new IdentityHashMap<BlockState,long[]>();long targets=0;
         for(var entry:selected){
@@ -332,14 +342,16 @@ public final class GhastProjectionPlan {
         }
         palette.forEach((state,total)->addOfflineDemand(demand,state,total[0]));
         var heights=layers.entrySet().stream().limit(3).map(entry->"Y"+entry.getKey()+"("+entry.getValue()+"区)").toList();
-        String summary=selected.isEmpty()?"没有剩余待施工层区":"接下来 "+selected.size()+" 个层区 · "+String.join("、",heights)
+        String units=byLayers?layers.size()+" 层":selected.size()+" 个层区";
+        String summary=selected.isEmpty()?"没有剩余待施工层区":"接下来 "+units+" · "+String.join("、",heights)
             +(layers.size()>3?" 等 "+layers.size()+" 层":"")+" · 共 "+String.format(Locale.ROOT,"%,d",targets)+" 格";
         String startZone="";
         if(!selected.isEmpty()){
             var first=selected.getFirst();
             var order=saved!=null && first.layer()==saved.layer() && !saved.indexPending()
                 ?saved.order():BuildZoneGrid.orderForLayer(near,zonesAt(first.layer()));
-            startZone="起始 Y"+first.layer()+" 第 "+(order.indexOf(first.zone())+1)+"/"+order.size()+" 区 ("+first.zone().key()+")";
+            startZone=byLayers?"Y"+first.layer()+(layers.size()>1?"–Y"+selected.getLast().layer():"")+" · "+layers.size()+" 层"
+                :"起始 Y"+first.layer()+" 第 "+(order.indexOf(first.zone())+1)+"/"+order.size()+" 区 ("+first.zone().key()+")";
         }
         return new MaterialSlice(Map.copyOf(demand),targets,selected.size(),pending,startZone,summary);
     }

@@ -76,8 +76,8 @@ public final class BuildProjects {
     public static void setZonePolicy(String id,BuildProjectData.ZonePolicy policy)throws IOException {
         var project=data().get(id);
         if(project==null || project.type()!=BuildProjectData.Type.BUILDING || !project.scope().equals(scope()))
-            throw new IllegalStateException("只能设置当前服务器的普通建筑分块策略");
-        if(!canSetZonePolicy(id))throw new IllegalStateException("请先暂停施工、结束开工确认并核对合成任务，再修改分块策略");
+            throw new IllegalStateException("只能设置当前服务器的普通建筑施工策略");
+        if(!canSetZonePolicy(id))throw new IllegalStateException("请先暂停施工、结束开工确认并核对合成任务，再修改施工策略");
         if(!zonePolicy(id).sameMaterialRange(policy))cancelProjectCheck(id);
         data().setZonePolicy(id,policy);
     }
@@ -646,7 +646,7 @@ public final class BuildProjects {
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
         if(materialPending(id))return "上次合成结果待核对，请先查询；不会自动重发";
         if(data().check(id).has("unverifiedZones")&&!GhastBuilder.active())return "刷新将按施工起层重新核对现场，未加载区域按投影估算";
-        if(zonePolicy(id).materialByZones())return reusableCheck(id)?"使用当前范围缓存 · 刷新库存无需重扫":"请按当前分块范围刷新库存";
+        if(zonePolicy(id).scopedMaterials())return reusableCheck(id)?"使用当前范围缓存 · 刷新库存无需重扫":"请按当前备料范围刷新库存";
         return reusableCheck(id)?"使用现场缓存 · 刷新库存不会重扫建筑":"首次扫描后保存现场需求，后续可主动重扫";
     }
     public static List<BuildMaterialPlan.Material> materialRows(String id){
@@ -768,7 +768,7 @@ public final class BuildProjects {
         data().update(p.id(),phase,String.valueOf(state.get("status")),confirmed,remaining,
             ((Number)state.get("layer")).intValue(),unresolved,String.valueOf(state.get("mount")),journal.toString());
         var cached=data().check(p.id());var demand=GhastBuilder.materialDemand(p.id());
-        if(state.containsKey("zoning")&&zonePolicy(p.id()).materialByZones()&&cached.has("materials")&&!HubCloudApi.flag(cached,"materialRangeInvalid")){
+        if(state.containsKey("zoning")&&zonePolicy(p.id()).scopedMaterials()&&cached.has("materials")&&!HubCloudApi.flag(cached,"materialRangeInvalid")){
             BuildCheckCache.invalidateMaterialRange(cached);data().check(p.id(),cached);
         }
         if(demand!=null&&cached.has("materials")&&HubCloudApi.number(cached,"unknown",1)==0&&HubCloudApi.number(cached,"unknownCost",1)==0){

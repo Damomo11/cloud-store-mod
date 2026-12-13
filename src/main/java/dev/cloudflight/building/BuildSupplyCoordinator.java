@@ -156,6 +156,8 @@ final class BuildSupplyCoordinator {
     }
     Map<Item,Long> allDemand() {
         if(session.mapArt())return session.mapSession.demand();
+        if(session.plan.zoned() && session.zonePolicy.materialByLayers())
+            return session.plan.materialSlice(session.zonePolicy.materialZoneCount(),session.startLayer,session.zoning(),true).demand();
         if(session.plan.zoned())return session.plan.previewDemand();
         var blocks=new LinkedHashMap<BlockPos,BlockState>();
         session.cells.targets.values().forEach(row->row.forEach((p,state)->{if(!session.cells.deferred.failed(p))blocks.put(p,state);}));
@@ -313,8 +315,9 @@ final class BuildSupplyCoordinator {
             }
             if(session.plan.zoned() && !session.retryingLayer && !session.reconciling){
                 var zoning=session.zoning();int lookahead=session.zonePolicy.supplyLookahead();
-                var upcoming=session.zonePolicy.materialByZones()
-                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false)
+                var upcoming=session.zonePolicy.scopedMaterials()
+                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false,
+                        session.zonePolicy.materialByLayers()?session.zonePolicy.materialZoneCount():0)
                     :session.reconciler.pendingZones().stream().limit(lookahead).map(zone->new GhastProjectionPlan.LayerZone(session.layer,zone)).toList();
                 if(!upcoming.isEmpty()){
                     var window=new LinkedHashMap<>(session.supplyWindow);

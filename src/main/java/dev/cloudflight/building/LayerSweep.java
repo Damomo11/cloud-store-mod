@@ -107,6 +107,10 @@ final class LayerSweep {
     }
 
     static Route plan(List<Point> cells, Set<Point> parked, Point start, double radius) {
+        return plan(cells,parked,start,radius,false);
+    }
+
+    static Route plan(List<Point> cells, Set<Point> parked, Point start, double radius, boolean compareGap) {
         if (cells.isEmpty()) return new Route(List.of(), 0);
         Point far = Collections.max(cells, Comparator.comparingDouble(start::distance));
         Point end = nearest(start, far, radius);
@@ -142,9 +146,62 @@ final class LayerSweep {
                 path.removeLast();
             path.add(endPoint);
         }
-        if(path.size()==best.stops().size()+1)return best;
-        var shorter=route(start,parking(path.subList(1,path.size()),parked,start,radius));
-        return cost(shorter,start,columns,parked,radius,cells.size())<=score+EPS?shorter:best;
+        if(path.size()!=best.stops().size()+1){
+            var shorter=route(start,parking(path.subList(1,path.size()),parked,start,radius));
+            double value=cost(shorter,start,columns,parked,radius,cells.size());
+            if(value<=score+EPS){best=shorter;score=value;}
+        }
+        if(!compareGap || !parked.isEmpty())return best;
+        var alternative=splitAtGap(best,cells,columns,start,radius);
+        if(alternative==null)return best;
+        // LayerWorkRoute.append coalesces adjacent equal waypoints. Score those same turns.
+        var original=coalesced(start,best);
+        var split=coalesced(start,alternative);
+        return cost(split,start,columns,parked,radius,cells.size())<cost(original,start,columns,parked,radius,cells.size())-EPS ? split : best;
+    }
+
+    private static Route coalesced(Point start,Route route){
+        var stops=new ArrayList<Point>();
+        for(var p:route.stops())if(stops.isEmpty() || stops.getLast().distance(p)>=EPS)stops.add(p);
+        return route(start,stops);
+    }
+
+    /** One extra candidate for an internal gap wider than a working diameter. Never split recursively. */
+    private static Route splitAtGap(Route original,List<Point> cells,NavigableMap<Double,List<Point>> columns,Point start,double r){
+        double longest=2*r;
+        Point cut=null,from=start;
+        Axis axis=null;
+        for(var end:original.stops()){
+            double length=from.distance(end);
+            if(length>longest){
+                var windows=new ArrayList<Window>();
+                for(var column:columns.subMap(Math.min(from.x(),end.x())-r-EPS,true,Math.max(from.x(),end.x())+r+EPS,true).values())
+                    for(var p:column){
+                        var w=window(from,end,p,r);
+                        if(w!=null)windows.add(w);
+                    }
+                windows.sort(Comparator.comparingDouble(Window::enter));
+                double leave=-1;
+                for(var w:windows){
+                    if(leave>=0 && (w.enter-leave)*length>longest){
+                        longest=(w.enter-leave)*length;
+                        cut=at(from,end,(leave+w.enter)*.5);
+                        axis=new Axis(end.x()-from.x(),end.z()-from.z());
+                    }
+                    leave=Math.max(leave,w.leave);
+                }
+            }
+            from=end;
+        }
+        if(cut==null)return null;
+        double boundary=axis.project(cut).x();
+        boolean left=axis.project(start).x()<=boundary;
+        var first=new ArrayList<Point>();var second=new ArrayList<Point>();
+        for(var p:cells)((axis.project(p).x()<=boundary)==left?first:second).add(p);
+        if(first.isEmpty() || second.isEmpty())return null;
+        var stops=new ArrayList<>(plan(first,Set.of(),start,r).stops());
+        stops.addAll(plan(second,Set.of(),stops.getLast(),r).stops());
+        return route(start,stops);
     }
 
     private static List<Point> singlePass(List<Point> cells,Point start,double radius){

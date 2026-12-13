@@ -22,6 +22,9 @@ final class SimZonePolicyTest {
             quota(limit,new ZonePolicy(false,4,false,17),1);
             quota(limit,new ZonePolicy(false,4,true,2),2);
             quota(limit,ZonePolicy.DEFAULT,0);
+            layerQuota(limit,1);
+            layerQuota(limit,2);
+            layerSeamAndRetry(limit);
             materialScopes(limit);
             materialEdits(limit);
         }finally{BuildProjects.project=null;BuildProjects.store=null;}
@@ -87,6 +90,61 @@ final class SimZonePolicyTest {
         check(pauses==(expectedQuota==0?0:2/expectedQuota)&&sim.count("zone_completed")==3,"missed a pause or counted a resumed zone twice");
         complete(sim);
     }
+    private static void layerSeamAndRetry(int limit)throws Throwable {
+        var sim=fixture(limit);
+        var torch=new BlockPos(63,LOW,29);var lantern=new BlockPos(29,LOW,29);
+        target(64,LOW,29,Blocks.STONE);
+        blueprint.put(torch,Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING,net.minecraft.core.Direction.WEST));
+        blueprint.put(lantern,Blocks.LANTERN.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HANGING,true));
+        blueprint.put(lantern.above(),Blocks.STONE.defaultBlockState());
+        target(96,LOW+2,29,Blocks.BRICKS);
+        start(sim,ZonePolicy.DEFAULT.withBuild(true,false,0).withMaterials(false,true,1));
+        waitFor(sim,()->!GhastBuilder.active(),"seam pause");
+        check(sim.run.phase().equals("paused") && sim.serverState(torch).is(Blocks.WALL_TORCH)
+            && sim.serverState(lantern).isAir(),"layer paused before seam or skipped the deferred support");
+        restart(sim,saved(sim));
+        waitFor(sim,()->!GhastBuilder.active(),"retry pause");
+        check(sim.run.phase().equals("paused") && sim.serverState(lantern).is(Blocks.LANTERN)
+            && sim.count("deferred_retry_zone_completed")==1 && BuildZoneCheckpoint.read(saved(sim)).layer()==LOW+2,
+            "layer quota interrupted or double-counted a deferred retry");
+        restart(sim,saved(sim));waitFor(sim,()->!GhastBuilder.active(),"finish after retry");complete(sim);
+    }
+    private static void layerQuota(int limit,int quota)throws Throwable {
+        var sim=fixture(limit);
+        target(29,LOW,29,Blocks.STONE);target(30,LOW,29,Blocks.STONE);
+        blocks.put(new BlockPos(30,LOW,29),Blocks.STONE.defaultBlockState());
+        target(93,LOW,29,Blocks.COBBLESTONE);
+        target(96,LOW+1,29,Blocks.BRICKS);
+        target(95,LOW+3,29,Blocks.POLISHED_ANDESITE);
+        var policy=ZonePolicy.DEFAULT.withBuild(true,quota!=1,quota).withMaterials(false,true,1);
+        start(sim,policy);
+        waitFor(sim,()->sim.run.zonePass!=null,"layer index");
+        var first=sim.run.plan.materialSlice(1,null,null,true);
+        check(first.demand().equals(Map.of(Items.STONE,1L,Items.COBBLESTONE,1L)) && first.selectedZones()==2,
+            "first layer did not include both zones or charged for an existing block: "+first);
+        check(sim.run.stock.allDemand().equals(first.demand()),"preflight expanded the layer range");
+        waitFor(sim,()->!GhastBuilder.active(),"layer pause");
+        var checkpoint=saved(sim);var zoning=BuildZoneCheckpoint.read(checkpoint);
+        check(sim.run.phase().equals("paused")&&sim.run.sessionCompletedLayers==quota && zoning.layer()==LOW+quota
+            && zoning.active()==null && zoning.completed().isEmpty() && zoning.verified()==2+quota && !GhastBuilder.pendingOrder()
+            && sim.count("zone_completed")==quota+1 && !GhastBuilder.remoteStatus().get("majorFailure").getAsBoolean()
+            && sim.run.mount().getDeltaMovement().lengthSqr()<=.001225 && GhastBuilder.progress().contains("本轮 "+quota+"/"+quota+" 层"),
+            "not a settled layer checkpoint: "+checkpoint);
+        check(sim.delivered==quota+1 && sim.debited==sim.delivered,"one-floor supply fetched a later layer");
+        var next=sim.run.plan.materialSlice(1,null,zoning,true);
+        check(next.demand().equals(Map.of(quota==1?Items.BRICKS:Items.POLISHED_ANDESITE,1L)),"empty layer or completed floor charged: "+next);
+        var both=sim.run.plan.materialSlice(2,null,zoning,true);
+        check(both.demand().size()==3-quota && both.summary().contains("Y67"),"layer lookahead did not skip empty height");
+        restart(sim,checkpoint);
+        check(sim.run.zonePolicy.equals(policy) && sim.run.sessionCompletedLayers==0,"layer settings did not survive restart");
+        waitFor(sim,()->!GhastBuilder.active(),"resume layer");
+        if(quota==1){
+            check(sim.run.phase().equals("paused")&&sim.run.sessionCompletedLayers==1,"second single layer did not pause");
+            restart(sim,saved(sim));waitFor(sim,()->!GhastBuilder.active(),"last layer");
+        }
+        complete(sim);
+        check(sim.delivered==4&&sim.debited==4,"layer resume duplicated supply");
+    }
     private static void materialEdits(int limit)throws Throwable {
         var rules=BuildMaterialRules.change(new JsonObject(),"minecraft:diamond_ore",BuildMaterialRules.OMIT);
         rules=BuildMaterialRules.change(rules,"minecraft:stone","minecraft:cobblestone");
@@ -138,6 +196,8 @@ final class SimZonePolicyTest {
         check(fromUpper.demand().equals(Map.of(Items.BRICKS,4L,Items.POLISHED_ANDESITE,5L))&&fromUpper.summary().contains("Y67(1区)"),"explicit start or empty layer handling is wrong");
         waitFor(sim,()->!GhastBuilder.active(),"first material window round");
         var checkpoint=saved(sim);var after=plan.materialSlice(2,null,BuildZoneCheckpoint.read(checkpoint));
+        var partial=plan.materialSlice(1,null,BuildZoneCheckpoint.read(checkpoint),true);
+        check(partial.demand().equals(Map.of(Items.COBBLESTONE,8L))&&partial.selectedZones()==1,"mid-layer resume included other floors or finished zones");
         check(after.demand().equals(Map.of(Items.COBBLESTONE,8L,Items.BRICKS,4L))&&after.scopedTargets()==12
             &&after.selectedZones()==2&&after.totalPendingZones()==3&&after.summary().contains("Y64(1区)、Y65(1区)"),"checkpoint did not slide across layers: "+after);
         check(windows.size()==1&&((List<?>)windows.getFirst().get("nextZones")).size()==1

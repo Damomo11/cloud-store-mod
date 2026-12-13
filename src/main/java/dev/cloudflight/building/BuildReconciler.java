@@ -424,10 +424,18 @@ final class BuildReconciler {
                         session.recordLocal("deferred_retry_started",Map.of("afterLayer",session.layer,"count",due.size()));GhastBuilder.checkpoint();return false;
                     }
                 }else session.cells.deferred.finishRetry();
+                // Count only a whole working floor, after seams and the previous floor's retry pass.
+                if(session.zonePolicy.buildByLayers() && session.layerHadWork){
+                    session.sessionCompletedLayers++;session.layerHadWork=false;session.zoneCompletedAt=session.ticks;session.stable=0;
+                }
                 if(session.layer>=session.plan.maxY()){session.transition("verify","各层分区已核对，结算实收和遗留");return false;}
                 session.layer++;session.printer.layer(session.layer);session.zonePass=ZonePass.WORK;session.retryingLayer=false;
                 session.completedZones.clear();session.seamZones.clear();session.deferredRetryZonesDone.clear();
-                session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));GhastBuilder.checkpoint();return false;
+                session.layerZones=zoneOrder(session.plan.zonesAt(session.layer));GhastBuilder.checkpoint();
+                if(session.zonePolicy.buildByLayers() && session.zoneRunQuota>0 && session.completedUnits()>=session.zoneRunQuota){
+                    session.flushProgress();
+                }
+                return false;
             }
         }
         int height=session.retryingLayer?session.layer-1:session.layer;
@@ -449,21 +457,25 @@ final class BuildReconciler {
             session.motion.workY=session.layer+1.3;session.cells.deferred.retryHeight(session.motion.workY);
             session.workHeightKnown=true;
         }
+        if(!session.retryingLayer && !session.cells.current.isEmpty())session.layerHadWork=true;
         session.status="分区现场已核对 · Y"+height+" · "+session.activeZone;
         return !session.cells.current.isEmpty();
     }
     private boolean pauseAtZoneQuota(){
-        if(session.zoneRunQuota==0||session.sessionCompletedZones<session.zoneRunQuota||session.plan.unverifiedZones()==0||GhastBuilder.pendingOrder())return false;
+        if(session.zoneRunQuota==0||session.completedUnits()<session.zoneRunQuota||session.plan.unverifiedZones()==0||GhastBuilder.pendingOrder())return false;
         session.printer.pause();session.flight.coast();
-        session.status="本轮分块已完成，等待乐魂停稳";
+        boolean layers=session.zonePolicy.buildByLayers();
+        String unit=layers?"楼层":"分块";
+        session.status="本轮"+unit+"已完成，等待乐魂停稳";
         if(session.mount().getDeltaMovement().lengthSqr()>.001225)session.stable=0;
         else if(++session.stable>=5){
-            String prefix="已完成本轮 "+session.sessionCompletedZones+" 个分块（";
-            GhastBuilder.pause(session.zonePolicy.continuousZones()?prefix+"当前层 Y"+session.layer+"），已按分块限额自动暂停"
+            String prefix="已完成本轮 "+session.completedUnits()+" 个"+unit+"（";
+            if(layers)GhastBuilder.pause(prefix+"已完成至 Y"+(session.layer-1)+"），继续时从下一层开始");
+            else GhastBuilder.pause(session.zonePolicy.continuousZones()?prefix+"当前层 Y"+session.layer+"），已按分块限额自动暂停"
                 :prefix+"单区暂停 · 当前层 Y"+session.layer+"），下次继续将进入下一分块");
             return true;
         }
-        if(session.ticks-session.zoneCompletedAt>=200)throw new IllegalStateException("本轮分块已完成，但乐魂未能停稳，请检查现场");
+        if(session.ticks-session.zoneCompletedAt>=200)throw new IllegalStateException("本轮"+unit+"已完成，但乐魂未能停稳，请检查现场");
         return true;
     }
     void confirm(){

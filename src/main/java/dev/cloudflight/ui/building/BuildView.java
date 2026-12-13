@@ -233,7 +233,7 @@ public final class BuildView implements HubView {
         if(next.action()==BuildWorkflow.Action.START||next.action()==BuildWorkflow.Action.RESUME){
             String label=next.action()==BuildWorkflow.Action.START?"开始自动建造":"继续自动建造";
             var stop=BuildProjects.data().interruption(p.id());
-            if(p.phase().equals("paused")&&stop!=null&&stop.advice().title().equals("本轮分块已完成"))
+            if(p.phase().equals("paused")&&stop!=null&&Set.of("本轮分块已完成","本轮楼层已完成").contains(stop.advice().title()))
                 return new HeroPlan(stop.advice().title(),stop.reason(),stop.advice().next(),HubTheme.ACCENT_BORDER,HubTheme.CARD,HubTheme.ACCENT,
                     label,HubButton.Variant.PRIMARY,true,stop.advice().next(),this::tryStart,"查看材料",()->selectTab(TAB_MATERIALS));
             if(missingCount>0)return new HeroPlan("缺料警告 · 可先施工",missingCount+" 种材料存在缺口；先使用当前可用材料","施工时按路线合成和补货，实际用料不足且无法补齐时自动暂停",
@@ -442,23 +442,31 @@ public final class BuildView implements HubView {
             if(!id.equals(selectedId))return;
             boolean rangeChanged=!BuildProjects.zonePolicy(id).sameMaterialRange(policy);
             BuildProjects.setZonePolicy(id,policy);
-            message=rangeChanged?"备料范围已保存，请刷新库存":"分块建造节奏已保存";messageError=false;
+            message=rangeChanged?"备料范围已保存，请刷新库存":"建造节奏已保存";messageError=false;
             if(rangeChanged)scroll=0;
             saveView();shell.rebuildPreservingFocus();
         }catch(Exception error){failure(error);}
     }
     private void initZonePolicy(BuildProjectData.Project project){
         String id=project.id();var policy=BuildProjects.zonePolicy(id);boolean editable=BuildProjects.canSetZonePolicy(id);
-        int inset=dx+8,axis=dx+124,paceY=policyY+(compact?19:24),rangeY=policyY+(compact?37:48),controlH=compact?16:20;
+        int inset=dx+8,axis=dx+174,paceY=policyY+(compact?19:24),rangeY=policyY+(compact?37:48),controlH=compact?16:20;
+        boolean layers=policy.buildByLayers();
         var toggle=shell.widget(new ToggleSwitch("连续建造",inset,paceY+(controlH-15)/2,policy.continuousZones(),()->changePolicy(id,
-            new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),!policy.continuousZones(),policy.buildZoneLimit()))));
-        toggle.active=editable;toggle.tooltip(editable?"分区施工时，关闭后每次只建完一个 64×64 层区":"暂停施工并结清合成任务后可以修改");
+            policy.withBuild(layers,!policy.continuousZones(),policy.buildZoneLimit()))));
+        toggle.active=editable;toggle.tooltip(editable?"关闭后每次完成一"+(layers?"层":"个分块")+"就暂停。开启后可指定数量，0 为不限":"暂停施工并结清合成任务后可以修改");
+        for(boolean byLayer:new boolean[]{false,true}){
+            var unit=shell.button(byLayer?"按层建":"按区建",dx+(byLayer?125:78),paceY,45,controlH,
+                layers==byLayer?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->changePolicy(id,
+                    policy.withBuild(byLayer,policy.continuousZones(),policy.buildZoneLimit())));
+            unit.active=editable;
+            unit.tooltip(byLayer?"每个有待建目标的 Y 层算一次，完成本层各区、接缝和到期补放后计数":"以一个 64×64 层区为单位计数");
+        }
         if(policy.continuousZones()){
-            stepper(axis,paceY,controlH,policy.buildZoneLimit(),0,editable,"建造限额",value->changePolicy(id,
-                new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),true,value)));
-            var unlimited=shell.button("不限",axis+92,paceY,48,controlH,HubButton.Variant.GHOST,()->changePolicy(id,
-                new BuildProjectData.ZonePolicy(policy.materialByZones(),policy.materialZoneCount(),true,0)));
-            unlimited.active=editable&&policy.buildZoneLimit()!=0;unlimited.tooltip("取消本轮分块限额，连续建造至完工");
+            stepper(axis,paceY,controlH,policy.buildZoneLimit(),0,editable,layers?"建造层数":"建造分块数",value->changePolicy(id,
+                policy.withBuild(layers,true,value)));
+            var unlimited=shell.button("不限",axis+89,paceY,36,controlH,HubButton.Variant.GHOST,()->changePolicy(id,
+                policy.withBuild(layers,true,0)));
+            unlimited.active=editable&&policy.buildZoneLimit()!=0;unlimited.tooltip("取消本轮建造限额，连续建造至完工");
         }
         initScopeControls(id,policy,inset,rangeY,controlH,editable);
         if(project.journals().isEmpty()){
@@ -469,15 +477,16 @@ public final class BuildView implements HubView {
         }
     }
     private void initScopeControls(String id,BuildProjectData.ZonePolicy policy,int controlX,int controlY,int controlH,boolean editable){
-        for(boolean zones:new boolean[]{false,true}){
-            var mode=shell.button(zones?"按分块":"全工程",controlX+(zones?54:0),controlY,52,controlH,
-                policy.materialByZones()==zones?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->changePolicy(id,
-                    new BuildProjectData.ZonePolicy(zones,policy.materialZoneCount(),policy.continuousZones(),policy.buildZoneLimit())));
-            mode.active=editable;mode.tooltip((zones?"按接下来的 64×64 层区核料":"按整座工程核料")
-                +(zones&&policy.materialByZones()?"\n"+BuildMaterialsModal.scopeSummary(id,false):"")+(editable?"":"\n暂停施工并结清合成后可修改"));
+        for(int index=0;index<3;index++){
+            boolean zones=index==1,layers=index==2,chosen=policy.materialByZones()==zones&&policy.materialByLayers()==layers;
+            var mode=shell.button(layers?"按层":zones?"按分块":"全工程",controlX+index*54,controlY,layers?40:52,controlH,
+                chosen?HubButton.Variant.TAB_ACTIVE:HubButton.Variant.SECONDARY,()->changePolicy(id,
+                    policy.withMaterials(zones,layers,layers&&!chosen?1:policy.materialZoneCount())));
+            mode.active=editable;mode.tooltip((layers?"从续建进度开始，核对接下来指定层数的剩余用料":zones?"按接下来的 64×64 层区核料":"按整座工程核料")
+                +(chosen&&policy.scopedMaterials()?"\n"+BuildMaterialsModal.scopeSummary(id,false):"")+(editable?"":"\n暂停施工并结清合成后可修改"));
         }
-        if(policy.materialByZones())stepper(controlX+112,controlY,controlH,policy.materialZoneCount(),1,editable,"备料分块数",value->changePolicy(id,
-            new BuildProjectData.ZonePolicy(true,value,policy.continuousZones(),policy.buildZoneLimit())));
+        if(policy.scopedMaterials())stepper(controlX+154,controlY,controlH,policy.materialZoneCount(),1,editable,policy.materialByLayers()?"备料层数":"备料分块数",value->changePolicy(id,
+            policy.withMaterials(policy.materialByZones(),policy.materialByLayers(),value)));
     }
     private void stepper(int controlX,int controlY,int height,int value,int min,boolean editable,String label,java.util.function.IntConsumer save){
         var minus=shell.button("−",controlX,controlY,22,height,HubButton.Variant.SECONDARY,()->save.accept(value-1));
@@ -558,10 +567,10 @@ public final class BuildView implements HubView {
         scopeY=bodyY+23;scopeH=0;
         if(showPolicy){
             var policy=BuildProjects.zonePolicy(selected.id());
-            boolean wrap=!compact&&dw<490;
+            boolean wrap=!compact&&dw<530;
             scopeH=wrap?43:24;
             initScopeControls(selected.id(),policy,dx+46,scopeY+2,20,BuildProjects.canSetZonePolicy(selected.id()));
-            scopeTextX=wrap?dx+9:dx+(policy.materialByZones()?253:160);
+            scopeTextX=wrap?dx+9:dx+(policy.scopedMaterials()?295:202);
             scopeTextY=scopeY+(wrap?29:8);
         }
         materialGridY=scopeY+scopeH+(showCraftHint?15:3);
@@ -827,7 +836,7 @@ public final class BuildView implements HubView {
             // Right: Material coverage
             int rx=dx+half+gap,rw=dw-half-gap;
             HubTheme.panel(g,rx,cardsY,rw,cardsH,HubTheme.CARD,HubTheme.BORDER);
-            HubTheme.text(g,font,BuildProjects.zonePolicy(p.id()).materialByZones()?"备料范围覆盖":"材料覆盖",rx+8,cardsY+4,rw-48,HubTheme.MUTED);
+            HubTheme.text(g,font,BuildProjects.zonePolicy(p.id()).scopedMaterials()?"备料范围覆盖":"材料覆盖",rx+8,cardsY+4,rw-48,HubTheme.MUTED);
             HubTheme.textRight(g,font,stock.isEmpty()?"待刷新":Math.round(covered*100)+"%",rx+rw-8,cardsY+4,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
             HubTheme.progressBar(g,rx+8,cardsY+15,rw-16,Math.min(5,cardsH-16),covered,missingKinds>0?HubTheme.WARN:HubTheme.SUCCESS);
             String matSub=stock.isEmpty()?"刷新后查看随身与云仓可用配额":missingKinds==0?"已备齐（随身 + 云仓可覆盖全部）":"缺 "+missingKinds+" 种（可合 "+craftKinds+" · 需补 "+(missingKinds-craftKinds)+"）";
@@ -846,12 +855,12 @@ public final class BuildView implements HubView {
         var policy=BuildProjects.zonePolicy(project.id());
         int paceY=policyY+(compact?19:24),rangeY=policyY+(compact?37:48),controlH=compact?16:20;
         HubTheme.panel(graphics,dx,policyY,dw,policyH,HubTheme.CARD,HubTheme.BORDER);
-        HubTheme.text(graphics,font,"分块施工与备料策略",dx+8,policyY+6,dw-(project.journals().isEmpty()?150:16),HubTheme.TEXT);
-        HubTheme.text(graphics,font,"连续建造 · "+(policy.continuousZones()?"开":"关"),dx+44,paceY+(controlH-8)/2,78,HubTheme.TEXT);
-        if(policy.continuousZones())renderStepValue(graphics,font,dx+124,paceY,controlH,policy.buildZoneLimit());
-        else HubTheme.badge(graphics,font,"每次建 1 个分块后暂停",dx+124,paceY+(controlH-14)/2,HubTheme.ACCENT_BG,HubTheme.ACCENT_BORDER,HubTheme.ACCENT_TEXT);
-        if(policy.materialByZones())renderStepValue(graphics,font,dx+120,rangeY,controlH,policy.materialZoneCount());
-        int summaryX=dx+(policy.materialByZones()?213:123);
+        HubTheme.text(graphics,font,"建造节奏与备料范围",dx+8,policyY+6,dw-(project.journals().isEmpty()?150:16),HubTheme.TEXT);
+        HubTheme.text(graphics,font,"连续",dx+44,paceY+(controlH-8)/2,32,HubTheme.TEXT);
+        if(policy.continuousZones())renderStepValue(graphics,font,dx+174,paceY,controlH,policy.buildZoneLimit());
+        else HubTheme.badge(graphics,font,policy.buildByLayers()?"每建 1 层暂停":"每建 1 个分块暂停",dx+174,paceY+(controlH-14)/2,HubTheme.ACCENT_BG,HubTheme.ACCENT_BORDER,HubTheme.ACCENT_TEXT);
+        if(policy.scopedMaterials())renderStepValue(graphics,font,dx+162,rangeY,controlH,policy.materialZoneCount());
+        int summaryX=dx+(policy.scopedMaterials()?255:165);
         int summaryWidth=dx+dw-8-summaryX;
         String summary=BuildMaterialsModal.scopeSummary(project.id(),true);
         HubTheme.text(graphics,font,font.width(summary)>summaryWidth?summary.replace(" ",""):summary,summaryX,rangeY+(controlH-8)/2,summaryWidth,HubTheme.MUTED);
@@ -884,7 +893,7 @@ public final class BuildView implements HubView {
             var policy=BuildProjects.zonePolicy(selectedId);
             HubTheme.panel(g,dx,scopeY,dw,scopeH,HubTheme.CARD,HubTheme.BORDER);
             HubTheme.text(g,font,"范围：",dx+8,scopeY+8,36,HubTheme.MUTED);
-            if(policy.materialByZones())renderStepValue(g,font,dx+158,scopeY+2,20,policy.materialZoneCount());
+            if(policy.scopedMaterials())renderStepValue(g,font,dx+200,scopeY+2,20,policy.materialZoneCount());
             HubTheme.text(g,font,BuildMaterialsModal.scopeSummary(selectedId,compact||scopeTextX!=dx+9&&dw<660),scopeTextX,scopeTextY,dx+dw-8-scopeTextX,HubTheme.TEXT);
         }
         if(showCraftHint){

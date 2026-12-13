@@ -27,11 +27,11 @@ public final class BuildCheckCache {
         if(check.has("unverifiedZones")&&!flag(check,"zoneObserved"))return false;
         String mode=HubCloudApi.text(check,"materialScope","all");
         boolean fallback=flag(check,"materialScopeFallback");
-        return !flag(check,"materialRangeInvalid") && (!policy.materialByZones()||check.has("materialZoneCount")) && materialZoneCount(check)==policy.materialZoneCount()
-            && (policy.materialByZones()?mode.equals("zones")&&!fallback || mode.equals("all")&&fallback:mode.equals("all")&&!fallback);
+        return !flag(check,"materialRangeInvalid") && (!policy.scopedMaterials()||check.has("materialZoneCount")) && materialZoneCount(check)==policy.materialZoneCount()
+            && (fallback?policy.materialByZones()&&mode.equals("all")&&!policy.buildByLayers():mode.equals(policy.materialMode()));
     }
     private static long materialZoneCount(JsonObject check){return check.has("materialZoneCount")?HubCloudApi.number(check,"materialZoneCount",-1):BuildProjectData.ZonePolicy.DEFAULT.materialZoneCount();}
-    static boolean zonedMaterials(JsonObject check){return HubCloudApi.text(check,"materialScope","all").equals("zones");}
+    static boolean zonedMaterials(JsonObject check){return !HubCloudApi.text(check,"materialScope","all").equals("all");}
     static void invalidateMaterialRange(JsonObject check){
         check.addProperty("materialRangeInvalid",true);check.addProperty("materialsFresh",false);check.add("warehouseQuote",new JsonObject());
     }
@@ -50,7 +50,8 @@ public final class BuildCheckCache {
     }
     public static JsonObject preserve(JsonObject previous,JsonObject result){
         if(flag(result,"materialsComplete")||!flag(previous,"materialsComplete")&&!flag(previous,"scanComplete")||!HubCloudApi.text(previous,"sourceSha256","").equals(HubCloudApi.text(result,"sourceSha256",""))||!HubCloudApi.text(previous,"scope","").equals(HubCloudApi.text(result,"scope","")))return result;
-        if(flag(previous,"materialRangeInvalid")||flag(result,"materialRangeInvalid")||zonedMaterials(previous)!=zonedMaterials(result)
+        if(flag(previous,"materialRangeInvalid")||flag(result,"materialRangeInvalid")
+                ||!HubCloudApi.text(previous,"materialScope","all").equals(HubCloudApi.text(result,"materialScope","all"))
                 ||flag(previous,"materialScopeFallback")!=flag(result,"materialScopeFallback")||materialZoneCount(previous)!=materialZoneCount(result))return result;
         boolean sameOwner=HubCloudApi.text(previous,"owner","").equals(HubCloudApi.text(result,"owner",""));
         boolean newSiteEvidence=List.of("materials","materialStartZone","legacyResumeLayer").stream()

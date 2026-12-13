@@ -52,13 +52,14 @@ public final class BuildMaterialsModal implements ModalDialog {
     }
     static String scopeSummary(String id,boolean brief){
         var policy=BuildProjects.zonePolicy(id);
-        if(!policy.materialByZones())return "核对整座工程总料";
+        if(!policy.scopedMaterials())return "核对整座工程总料";
         var check=BuildProjects.data().check(id);
-        if(!BuildProjects.reusableCheck(id))return "前 "+policy.materialZoneCount()+" 区 · 待刷新";
+        if(!BuildProjects.reusableCheck(id))return "前 "+policy.materialZoneCount()+(policy.materialByLayers()?" 层":" 区")+" · 待刷新";
         if(HubCloudApi.flag(check,"materialScopeFallback"))return brief?"小投影 · 全图备料":"小投影未启用分区 · 核对整座工程总料";
         long zones=HubCloudApi.number(check,"materialScopeZones",0);
         String start=HubCloudApi.text(check,"materialStartZone","");
         if(brief&&zones==0)return "无待施工层区";
+        if(policy.materialByLayers())return brief?start:HubCloudApi.text(check,"materialScopeSummary",start);
         String range=brief?zones+" 区 · "+HubTheme.compactCount(HubCloudApi.number(check,"materialScopeTargets",0))+" 格"
             :HubCloudApi.text(check,"materialScopeSummary","核对接下来的 "+policy.materialZoneCount()+" 个层区");
         return start.isEmpty()?range:start+" · "+range;

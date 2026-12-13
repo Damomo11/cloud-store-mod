@@ -23,15 +23,29 @@ public final class BuildProjectData {
         BuildingState(String label){this.label=label;}
         public String label(){return label;}
     }
-    public record ZonePolicy(boolean materialByZones,int materialZoneCount,boolean continuousZones,int buildZoneLimit) {
+    public record ZonePolicy(boolean materialByZones,int materialZoneCount,boolean continuousZones,int buildZoneLimit,
+                             boolean buildByLayers,boolean materialByLayers) {
+        // Missing flags in existing project JSON keep the original zone-based behaviour.
+        public ZonePolicy(boolean materialByZones,int materialZoneCount,boolean continuousZones,int buildZoneLimit){
+            this(materialByZones,materialZoneCount,continuousZones,buildZoneLimit,false,false);
+        }
         public static final ZonePolicy DEFAULT=new ZonePolicy(false,4,true,0);
         public ZonePolicy {
-            if(materialZoneCount<1 || materialZoneCount>256)throw new IllegalArgumentException("备料分块数必须在 1–256 之间");
-            if(buildZoneLimit<0 || buildZoneLimit>256)throw new IllegalArgumentException("建造分块限额必须在 0–256 之间（0 为不限）");
+            if(materialByZones && materialByLayers)throw new IllegalArgumentException("备料范围不能同时按层和分块");
+            if(materialZoneCount<1 || materialZoneCount>256)throw new IllegalArgumentException("备料数量必须在 1–256 之间");
+            if(buildZoneLimit<0 || buildZoneLimit>256)throw new IllegalArgumentException("建造限额必须在 0–256 之间（0 为不限）");
         }
-        public boolean sameMaterialRange(ZonePolicy other){return materialByZones==other.materialByZones && materialZoneCount==other.materialZoneCount;}
+        public boolean scopedMaterials(){return materialByZones||materialByLayers;}
+        public String materialMode(){return materialByLayers?"layers":materialByZones?"zones":"all";}
+        public boolean sameMaterialRange(ZonePolicy other){return materialMode().equals(other.materialMode()) && materialZoneCount==other.materialZoneCount;}
+        public ZonePolicy withBuild(boolean layers,boolean continuous,int limit){
+            return new ZonePolicy(materialByZones,materialZoneCount,continuous,limit,layers,materialByLayers);
+        }
+        public ZonePolicy withMaterials(boolean zones,boolean layers,int count){
+            return new ZonePolicy(zones,count,continuousZones,buildZoneLimit,buildByLayers,layers);
+        }
         int runQuota(){return continuousZones?buildZoneLimit:1;}
-        int supplyLookahead(){return materialByZones?Math.min(8,materialZoneCount-1):2;}
+        int supplyLookahead(){return materialByLayers?8:materialByZones?Math.min(8,materialZoneCount-1):2;}
     }
     public record Project(String id, String name, String scope, String dimension, String fingerprint,
                           JsonObject placement, String sourceSha256, String mount, List<String> journals,

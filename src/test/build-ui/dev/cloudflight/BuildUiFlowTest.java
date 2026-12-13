@@ -100,13 +100,13 @@ public final class BuildUiFlowTest {
   check(shell.switches.getLast().checked&&button(shell,"起始层：自动(minY)").active&&!button(shell,"不限").active,"initial policy controls missing");
   button(shell,"+").action.run();check(BuildProjects.zonePolicy(id).buildZoneLimit()==1,"plus did not save build quota");
   shell.buttons.clear();view.init(shell,0,0,417,182);button(shell,"不限").action.run();check(BuildProjects.zonePolicy(id).buildZoneLimit()==0,"unlimited shortcut did not clear quota");
-  button(shell,"连续建造").action.run();check(!BuildProjects.zonePolicy(id).continuousZones(),"continuous toggle did not persist");
+  shell.buttons.clear();view.init(shell,0,0,417,182);button(shell,"连续建造").action.run();check(!BuildProjects.zonePolicy(id).continuousZones(),"continuous toggle did not persist");
   shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);button(shell,"按分块").action.run();
   check(BuildProjects.zonePolicy(id).materialByZones()&&!BuildProjects.reusableCheck(id),"scope switch kept the full project cache");
   for(var size:new int[][]{{417,182},{320,300},{720,300},{832,414}}){
    int width=size[0],height=size[1];shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,width,height);layout(shell,width,height);
    var canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,width,height);
-   check(canvas.texts.stream().anyMatch(text->text.text().equals("分块施工与备料策略"))&&canvas.texts.stream().anyMatch(text->text.text().equals("施工进度")),"policy or progress was clipped at "+width+"x"+height);
+   check(canvas.texts.stream().anyMatch(text->text.text().equals("建造节奏与备料范围"))&&canvas.texts.stream().anyMatch(text->text.text().equals("施工进度")),"policy or progress was clipped at "+width+"x"+height);
    check(canvas.fills.stream().allMatch(fill->fill.bottom()<=height)&&canvas.texts.stream().allMatch(text->text.y()+9<=height),"overview rendered below footer at "+width+"x"+height);
    button(shell,"材料").action.run();shell.buttons.clear();view.init(shell,0,0,width,height);layout(shell,width,height);
    canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,width,height);
@@ -128,6 +128,16 @@ public final class BuildUiFlowTest {
    canvas=new net.minecraft.client.gui.GuiGraphicsExtractor();view.render(canvas,0,0,0,0,0,832,414);
    check(canvas.texts.stream().anyMatch(text->text.text().contains("本轮第 2/4 区")),"project overview did not show the current zone");
   }finally{GhastBuilder.zone="";}
+  button(shell,"按层建").action.run();
+  check(BuildProjects.zonePolicy(id).buildByLayers()&&BuildProjects.zonePolicy(id).materialByZones()&&BuildProjects.reusableCheck(id),"build mode changed material scope");
+  shell.buttons.clear();view.init(shell,0,0,320,300);layout(shell,320,300);button(shell,"按层").action.run();
+  var layers=BuildProjects.zonePolicy(id);
+  check(layers.buildByLayers()&&layers.materialByLayers()&&layers.materialZoneCount()==1&&!BuildProjects.reusableCheck(id),"layer scope kept the zone cache or used its count");
+  shell.buttons.clear();view.init(shell,0,0,320,300);layout(shell,320,300);button(shell,"+").action.run();
+  check(BuildProjects.zonePolicy(id).materialZoneCount()==2,"layer material count was not saved");
+  shell.buttons.clear();view.init(shell,0,0,320,300);button(shell,"连续建造").action.run();
+  shell.buttons.clear();view.init(shell,0,0,320,300);layout(shell,320,300);button(shell,"+").action.run();
+  check(BuildProjects.zonePolicy(id).buildZoneLimit()==1&&BuildProjects.zonePolicy(id).materialZoneCount()==2,"layer limits not independent");
   BuildProjects.store.type(id,BuildProjectData.Type.MAP_ART);shell.state().buildingTab=0;shell.buttons.clear();view.init(shell,0,0,417,182);layout(shell,417,182);
   check(shell.buttons.stream().noneMatch(control->control.label.equals("按分块")),"zone strategy controls shown for map art");
  }

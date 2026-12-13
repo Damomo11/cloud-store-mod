@@ -76,7 +76,7 @@ final class LayerWorkRoute {
         for(var p:tall)if(!targets.contains(p))chunks.computeIfAbsent(key(p.getX()>>4,p.getZ()>>4),k->new ArrayList<>()).add(p);
         var points=ordered.stream().map(LayerWorkRoute::point).toList();
         var parkedPoints=new HashSet<Point>();parked.forEach(p->parkedPoints.add(point(p)));
-        var nominal=sweeping ? LayerSweep.plan(points,parkedPoints,from,radius) : LayerRoute.plan(points,from,radius,4);
+        var nominal=sweeping ? LayerSweep.plan(points,parkedPoints,from,radius,tall.isEmpty()) : LayerRoute.plan(points,from,radius,4);
         var path=new ArrayList<Point>();
         var a=from;
         for(var b:nominal.stops()){

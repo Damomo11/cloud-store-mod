@@ -118,6 +118,18 @@ public final class LayerSweepTest {
         verify(sweep,dense,Set.of());
         var baseline=new LayerWorkRoute(dense,from,4.4);
         check(sweep.route().distance()<baseline.route().distance(),"dense floor did not benefit from continuous passes");
+        var wings=new ArrayList<BlockPos>();
+        for(int x=0;x<14;x++)for(int z=0;z<20;z++){
+            wings.add(new BlockPos(x,80,z));wings.add(new BlockPos(63-x,80,z));
+        }
+        var points=wings.stream().map(LayerWorkRoute::point).toList();
+        var original=LayerSweep.plan(points,Set.of(),from,5);
+        var divided=new LayerWorkRoute(wings,from,5,true,Set.of(),Set.of(),0,5,0);
+        verify(divided,wings,Set.of());
+        check(divided.route().distance()<original.distance()-20,"separated wings still require repeated empty crossings");
+        var parkedWing=Set.of(points.getFirst());
+        check(LayerSweep.plan(points,parkedWing,from,5,true).equals(LayerSweep.plan(points,parkedWing,from,5)),
+            "gap candidate changed a mandatory parking route");
         // Start to one side of a diagonal wing. The approach and one straight pass cover its full width.
         for(int sign:new int[]{-1,1}){
             var wing=new ArrayList<BlockPos>();

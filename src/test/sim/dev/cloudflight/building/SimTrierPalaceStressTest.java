@@ -39,14 +39,15 @@ final class SimTrierPalaceStressTest {
         System.out.println("TRIER 双半幅包围盒重叠=0");
         String wholeName="特里尔宫殿";
         if(Files.isRegularFile(directory.resolve(wholeName+".litematic"))){
-            var schematic=Objects.requireNonNull(LitematicaSchematic.createFromFile(directory,wholeName+".litematic"));
-            var whole=SchematicPlacement.createTemporary(schematic,new BlockPos(0,64,0));
+            var original=load(directory,wholeName+".litematic",0,643);
+            var whole=original.placement;
             for(var half:List.of(first,second)){
                 try{BuildZoneGrid.requireDisjoint(half.boxes.values(),GhastProjectionPlan.bounds(whole).values().stream().map(box->new BuildZoneGrid.NamedBounds(wholeName,box)).toList());
                     throw new AssertionError("完整投影未拦截");}
                 catch(IllegalStateException overlap){check(overlap.getMessage().contains("《特里尔宫殿》"),overlap.toString());}
             }
             System.out.println("TRIER 同时启用《特里尔宫殿》：两个半幅均拦截");
+            audit(original,2_346_628);
         }else System.out.println("TRIER 完整投影文件不存在，跳过整图重叠测试");
         long firstCount=audit(first,1_188_892),secondCount=audit(second,1_157_736);
         check(firstCount+secondCount==2_346_628,"invalid combined target count");
@@ -75,6 +76,24 @@ final class SimTrierPalaceStressTest {
         start=System.nanoTime();while(!plan.done())plan.tick();double planIndexMs=(System.nanoTime()-start)/1e6;
         check(plan.totalTargets()==expected && plan.unverifiedZones()==counts.size(),"plan index disagrees with reference counts");
         counts.forEach((scan,count)->check(plan.zoneTargets(scan.y,scan.zone)==count,"layer/zone count differs"));
+
+        if(expected==2_346_628){
+            // The fixture starts at Y64. Relative heights 12 and 13 are the two continuation floors.
+            int y=plan.minY()+12;
+            var one=plan.materialSlice(1,y,null,true);var two=plan.materialSlice(2,y,null,true);
+            long first=plan.targetsFrom(y)-plan.targetsFrom(y+1);
+            check(one.selectedZones()==plan.zonesAt(y).size() && one.scopedTargets()==first && !one.demand().isEmpty()
+                && two.scopedTargets()==plan.targetsFrom(y)-plan.targetsFrom(y+2),"whole projection lost a floor");
+            var order=BuildZoneGrid.orderForLayer(new ZoneId(0,0),plan.zonesAt(y));
+            var completed=new HashSet<>(order.subList(0,order.size()/2));
+            long verified=completed.stream().mapToLong(z->plan.zoneTargets(y,z)).sum();
+            var saved=new BuildZoneCheckpoint(y,GhastProjectionPlan.ZonePass.WORK,null,completed,Set.of(),order,Set.of(),verified,
+                plan.unverifiedFrom(y,completed),y,false);
+            var remainder=plan.materialSlice(1,y,saved,true);
+            check(remainder.scopedTargets()==first-verified && remainder.selectedZones()==order.size()-completed.size(),
+                "whole projection resumed with already checked zones or leaked into the next floor");
+            System.out.printf("TRIER_WHOLE_OK first=%d zones=%d two=%d remaining=%d%n",first,one.selectedZones(),two.scopedTargets(),remainder.scopedTargets());
+        }
 
         var summary=new TreeMap<String,Long>();var palette=new TreeMap<String,Long>();
         states.forEach((state,count)->{

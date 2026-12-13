@@ -48,6 +48,14 @@ public final class BuildCheckCacheTest {
         check(!BuildCheckCache.stock(saved,scope,"owner-a",two),"legacy whole-build stock passed as zoned stock");
         var zoned=saved.deepCopy();zoned.addProperty("materialScope","zones");zoned.addProperty("materialZoneCount",2);zoned.addProperty("materialScopeSummary","接下来 2 个层区");
         check(BuildCheckCache.stock(zoned,scope,"owner-a",two)&&!BuildCheckCache.stock(zoned,scope,"owner-a",four)&&!BuildCheckCache.stock(zoned,scope,"owner-a"),"stock did not match scope and count exactly");
+        var legacy=new com.google.gson.Gson().fromJson("{\"materialByZones\":true,\"materialZoneCount\":2,\"continuousZones\":true,\"buildZoneLimit\":0}",BuildProjectData.ZonePolicy.class);
+        check(two.equals(legacy),"old zone policy did not load");
+        var layerPolicy=two.withMaterials(false,true,2);
+        var layers=zoned.deepCopy();layers.addProperty("materialScope","layers");
+        check(BuildCheckCache.stock(layers,scope,"owner-a",layerPolicy)&&!BuildCheckCache.stock(layers,scope,"owner-a",two)
+            &&!BuildCheckCache.stock(zoned,scope,"owner-a",layerPolicy),"layer and zone caches mixed");
+        layers.addProperty("materialsComplete",false);layers.remove("materials");
+        check(!BuildCheckCache.preserve(zoned,layers).has("materials"),"failed layer refresh borrowed zone materials");
         var wrongScope=zoned.deepCopy();wrongScope.addProperty("materialZoneCount",4);wrongScope.addProperty("materialsComplete",false);wrongScope.remove("materials");
         check(!BuildCheckCache.preserve(zoned,wrongScope).has("materials"),"failed range refresh borrowed a mismatched quote");
         var freshlyScoped=zoned.deepCopy();freshlyScoped.addProperty("materialZoneCount",4);
