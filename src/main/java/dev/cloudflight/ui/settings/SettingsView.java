@@ -360,7 +360,7 @@ public final class SettingsView implements HubView {
         HubTheme.text(g, font, "仓库物品图标大小：", x + 12, y + 156, 98, HubTheme.TEXT);
         HubTheme.text(g, font, "当前生效机器人：" + (cloud.effectiveBot().isEmpty() ? "未获取" : cloud.effectiveBot())
             + " · 角色：" + (cloud.selfName().isEmpty() ? "—" : cloud.selfName()), x + 12, y + 184, w - 24, HubTheme.FAINT);
-        HubTheme.text(g, font, "提示：登录会话仅保存在内存中，切换服务器或重启客户端会自动清理。", x + 12, y + 198, w - 24, HubTheme.FAINT);
+        HubTheme.text(g, font, "官方直连 " + HubCloudApi.DEFAULT_ENDPOINT + " · 域名 " + HubCloudApi.DOMAIN_ENDPOINT, x + 12, y + 198, w - 24, HubTheme.FAINT);
     }
 
     private void renderKeys(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {

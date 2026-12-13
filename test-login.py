@@ -25,6 +25,7 @@ subprocess.run(['openssl', 'pkcs12', '-export', '-inkey', str(work / 'key.pem'),
 
 class Handler(BaseHTTPRequestHandler):
     sessions = {}
+    domain_cookie = ''
     mode = 'normal'
     requests = []
     failures = 0
@@ -47,10 +48,21 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_api()
 
     def handle_api(self):
+        cls = type(self)
         if self.path.startswith('http://'):
             target = urllib.parse.urlsplit(self.path)
             self.path = target.path + ('?' + target.query if target.query else '')
-        cls = type(self)
+            if target.hostname == 'tslmc.cc.cd' and cls.mode in ('domain-down', 'both-down'):
+                self.close_connection = True
+                return
+            if target.hostname == 'tslmc.cc.cd' and cls.mode == 'gateway-down':
+                self.send_error(502)
+                return
+            if target.hostname == '106.15.65.173' and self.path == '/api/me' and cls.mode == 'both-down':
+                self.reply({'ok': False, 'error': 'anonymous probe rejected'}, status=401)
+                return
+            if target.hostname == '106.15.65.173' and self.headers.get('Cookie') == cls.domain_cookie:
+                cls.requests.append('LEAKED_DOMAIN_COOKIE')
         raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
         body = json.loads(raw) if raw else {}
         if self.path == '/bridge/restock':
@@ -86,7 +98,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'ok': True})
             return
         if self.path == '/api/requests':
-            self.reply({'ok': True, 'requests': cls.requests, 'bridgeRequests': cls.bridge_requests, 'orderBodies': cls.order_bodies})
+            self.reply({'ok': True, 'requests': cls.requests, 'bridgeRequests': cls.bridge_requests, 'orderBodies': cls.order_bodies,
+                        'domainSession': bool(cls.domain_cookie)})
             return
         cls.requests.append(self.command + ' ' + self.path)
         cookie = self.headers.get('Cookie', '')
@@ -124,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({'ok': True, 'status': 'pending'}, sid)
             else:
                 cls.sessions[sid] = 'FixturePlayer'
+                if self.headers.get('Host') == 'tslmc.cc.cd:25555':
+                    cls.domain_cookie = 'cs_sid=' + sid
                 self.reply({'ok': True, 'status': 'approved'}, sid)
         elif self.path == '/api/logout':
             cls.sessions[sid] = None

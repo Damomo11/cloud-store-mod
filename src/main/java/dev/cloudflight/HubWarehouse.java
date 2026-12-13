@@ -245,15 +245,43 @@ public final class HubWarehouse {
         signingIn = true;
         status = api.session().isEmpty() ? "正在自动登录云仓…" : "正在恢复云仓登录…";
         if (api.session().isEmpty()) { createChallenge(); return; }
-        call(client -> client.request("/api/me", null), result -> {
+        loginRequest("/api/me", null, result -> {
             if (result.has("loggedIn") && result.get("loggedIn").getAsBoolean() &&
                     self.equalsIgnoreCase(HubCloudApi.text(result.getAsJsonObject("user"), "username", ""))) {
                 acceptMe(result); nextPoll = System.currentTimeMillis() + pollInterval(); inventory();
             } else { forgetSession(); createChallenge(); }
         });
     }
+    // Only the initial login may change endpoints. Never replay a transaction or forward a session.
+    private void loginRequest(String route, JsonObject body, Consumer<JsonObject> success) {
+        call(client -> {
+            try { return Optional.of(client.request(route, body)); }
+            catch (HubCloudApi.Unreachable failure) {
+                if (!client.usesOfficialDomain()) throw failure;
+                var probe = new HubCloudApi(HubCloudApi.DEFAULT_ENDPOINT, java.time.Duration.ofSeconds(5));
+                JsonObject state;
+                try { state = probe.request("/api/me", null); }
+                catch (IOException unavailable) {
+                    // A rejection from the anonymous probe cannot expire the domain's saved session.
+                    failure.addSuppressed(unavailable);
+                    throw failure;
+                }
+                if (!new JsonPrimitive(false).equals(state.get("loggedIn"))) throw failure;
+                return Optional.<JsonObject>empty();
+            }
+        }, response -> {
+            if (response.isPresent()) { success.accept(response.get()); return; }
+            try {
+                configure(HubCloudApi.DEFAULT_ENDPOINT, preferences().bot);
+                status = "官方域名连接失败，已切换云仓直连，正在重新验证游戏身份";
+            } catch (Exception error) {
+                signingIn = false;
+                status = "云仓直连设置保存失败：" + FlightClient.message(error);
+            }
+        });
+    }
     private void createChallenge() {
-        call(client -> client.request("/api/login/challenge", new JsonObject()), result -> {
+        loginRequest("/api/login/challenge", new JsonObject(), result -> {
             if (result.has("loggedIn") && result.get("loggedIn").getAsBoolean()) { refresh(); return; }
             String command = HubCloudApi.text(result, "command", "");
             if (!command.matches("/msg [A-Za-z0-9_]{3,16} 登录 [0-9]{6}")) throw new IllegalArgumentException("服务器返回的登录指令格式错误");

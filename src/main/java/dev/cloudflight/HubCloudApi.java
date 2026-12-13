@@ -13,7 +13,11 @@ import java.util.zip.GZIPInputStream;
 /** Independent implementation of the documented warehouse HTTP contract. */
 public final class HubCloudApi {
     public static boolean flag(JsonObject object,String key){return object!=null && object.has(key) && object.get(key).isJsonPrimitive() && object.getAsJsonPrimitive(key).isBoolean() && object.get(key).getAsBoolean();}
-    public static final String DEFAULT_ENDPOINT = "http://tslmc.cc.cd:25555";
+    public static final String DEFAULT_ENDPOINT = "http://106.15.65.173:25555";
+    public static final String DOMAIN_ENDPOINT = "http://tslmc.cc.cd:25555";
+    static final class Unreachable extends IOException {
+        Unreachable(String message, Throwable cause) { super(message, cause); }
+    }
     public static final class Rejected extends IOException {
         final boolean unauthorized;
         int status;
@@ -38,21 +42,23 @@ public final class HubCloudApi {
         if (!cookie.isEmpty() && !cookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) throw new IllegalArgumentException("无效的云仓会话");
         session = cookie;
     }
+    private static boolean officialHttp(String address) {
+        return DEFAULT_ENDPOINT.equalsIgnoreCase(address) || DOMAIN_ENDPOINT.equalsIgnoreCase(address);
+    }
+    boolean usesOfficialDomain() { return base.toString().equalsIgnoreCase(DOMAIN_ENDPOINT + "/"); }
     static URI endpoint(String value) {
         String address = value.strip();
-        if (address.matches("(?i)tslmc\\.cc\\.cd:25555/*")) address = "http://" + address;
+        if (address.endsWith("/")) address = address.substring(0, address.length() - 1);
+        if (officialHttp("http://" + address)) address = "http://" + address;
         URI uri = URI.create(address);
-        boolean officialHttp = "http".equalsIgnoreCase(uri.getScheme()) && "tslmc.cc.cd".equalsIgnoreCase(uri.getHost()) &&
-            uri.getPort() == 25555 && (uri.getPath().isEmpty() || uri.getPath().equals("/"));
-        if (!("https".equalsIgnoreCase(uri.getScheme()) || officialHttp) || uri.getHost() == null || uri.getUserInfo() != null ||
-                uri.getFragment() != null || uri.getQuery() != null) throw new IllegalArgumentException("云仓地址需要使用 HTTPS，或官方直连入口 " + DEFAULT_ENDPOINT);
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || officialHttp(address)) || uri.getHost() == null || uri.getUserInfo() != null ||
+                uri.getFragment() != null || uri.getQuery() != null) throw new IllegalArgumentException("云仓地址需要使用 HTTPS，或官方入口 " + DEFAULT_ENDPOINT + "、" + DOMAIN_ENDPOINT);
         return URI.create(uri.toString().replaceAll("/+$", "") + "/");
     }
     static boolean officialEndpoint(String value) {
         URI uri = endpoint(value);
-        return "tslmc.cc.cd".equalsIgnoreCase(uri.getHost()) && uri.getPath().equals("/") &&
-            ("http".equalsIgnoreCase(uri.getScheme()) && uri.getPort() == 25555 ||
-                "https".equalsIgnoreCase(uri.getScheme()) && (uri.getPort() == -1 || uri.getPort() == 443));
+        return officialHttp(uri.toString().replaceAll("/+$", "")) || ("https".equalsIgnoreCase(uri.getScheme()) && "tslmc.cc.cd".equalsIgnoreCase(uri.getHost())
+            && uri.getPath().equals("/") && (uri.getPort() == -1 || uri.getPort() == 443));
     }
     JsonObject request(String route, JsonObject body) throws IOException, InterruptedException {
         if (!route.startsWith("/api/")) throw new IllegalArgumentException("无效的云仓接口");
@@ -84,8 +90,15 @@ public final class HubCloudApi {
         var pending = http.sendAsync(request.build(), BoundedBodyHandler.bytes(12_000_000));
         HttpResponse<byte[]> response;
         try { response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS); }
-        catch (TimeoutException error) { pending.cancel(true); throw new IOException("云仓请求超时，请稍后重试", error); }
-        catch (ExecutionException error) { throw new IOException("云仓连接失败：" + error.getCause().getMessage(), error.getCause()); }
+        catch (TimeoutException error) { pending.cancel(true); throw new Unreachable("云仓请求超时，请稍后重试", error); }
+        catch (ExecutionException error) {
+            var cause = error.getCause();
+            String message = "云仓连接失败：" + cause.getMessage();
+            if (cause instanceof SocketException || cause instanceof HttpTimeoutException || cause instanceof UnknownHostException
+                    || cause instanceof EOFException || cause.getCause() instanceof EOFException || cause.getCause() instanceof SocketException)
+                throw new Unreachable(message, cause);
+            throw new IOException(message, cause);
+        }
         catch (InterruptedException error) { pending.cancel(true); throw error; }
         String encoding = response.headers().firstValue("Content-Encoding").orElse("identity");
         InputStream bodyStream = new ByteArrayInputStream(response.body());
@@ -102,7 +115,11 @@ public final class HubCloudApi {
             if (response.statusCode() == 404) { var error = new Rejected("云仓尚未提供此接口"); error.status = 404; throw error; }
             JsonObject json;
             try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
-            catch (RuntimeException error) { throw new IOException("云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）"); }
+            catch (RuntimeException error) {
+                String message = "云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）";
+                if (response.statusCode() >= 502 && response.statusCode() <= 504) throw new Unreachable(message, error);
+                throw new IOException(message);
+            }
             if (response.statusCode() / 100 != 2 || !json.has("ok") || !json.get("ok").getAsBoolean())
                 throw new Rejected(text(json, "error", text(json, "message", "请求失败（HTTP " + response.statusCode() + "）")));
             return warehouse?ownTask(json):json;

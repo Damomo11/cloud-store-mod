@@ -95,9 +95,13 @@ public final class WarehouseLoginTest {
         }
     }
     private static void endpointMigration(Path directory)throws Exception {
-        check(HubCloudApi.endpoint("tslmc.cc.cd:25555").toString().equals(HubCloudApi.DEFAULT_ENDPOINT+"/"),"official host:port was not normalized to its current HTTP entry");
+        check(HubCloudApi.endpoint("tslmc.cc.cd:25555").toString().equals("http://tslmc.cc.cd:25555/"),"official domain was rewritten");
+        check(HubCloudApi.DEFAULT_ENDPOINT.equals("http://106.15.65.173:25555")
+            && HubCloudApi.endpoint("106.15.65.173:25555/").toString().equals(HubCloudApi.DEFAULT_ENDPOINT+"/"),"direct entry was not normalized");
+        check(HubCloudApi.officialEndpoint("TSLMC.CC.CD:25555/") && !HubCloudApi.officialEndpoint("https://106.15.65.173:25555"),"official endpoint scope changed");
         check(HubCloudApi.officialEndpoint(HubCloudApi.DEFAULT_ENDPOINT)&&!HubCloudApi.officialEndpoint("https://other.invalid"),"official integrations accept another warehouse");
-        for(String value:new String[]{"http://other.invalid:25555","http://tslmc.cc.cd","http://tslmc.cc.cd:25556","http://tslmc.cc.cd:25555/other","http://tslmc.cc.cd:25555@other.invalid","http://tslmc.cc.cd:25555?next=other","http://tslmc.cc.cd:25555#other"}){
+        for(String value:new String[]{"http://other.invalid:25555","http://tslmc.cc.cd","http://tslmc.cc.cd:25556","http://tslmc.cc.cd:25555/other","http://tslmc.cc.cd:25555@other.invalid","http://tslmc.cc.cd:25555?next=other","http://tslmc.cc.cd:25555#other",
+                "http://106.15.65.173:25556","http://106.15.65.173:25555/other","http://106.15.65.173:25555@other.invalid","http://106.15.65.173:25555?next=other","http://106.15.65.173:25555#other","http://106.15.65.174:25555"}){
             try{HubCloudApi.endpoint(value);throw new AssertionError("Unexpected insecure endpoint accepted: "+value);}catch(IllegalArgumentException expected){checks++;}
         }
         var file=directory.resolve("migration.json");String scope="a".repeat(24)+"/fixtureplayer",other="b".repeat(24)+"/fixtureplayer";
@@ -122,6 +126,29 @@ public final class WarehouseLoginTest {
             check(warehouse.preferences().endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT),"actual login still used the stopped HTTPS entry");
             check(MC.connection.commands.size()==1&&!warehouse.preferences().sessionCookie.isEmpty()&&!warehouse.preferences().sessionCookie.equals("cs_sid=legacy_must_not_be_forwarded"),"migrated HTTP entry did not complete a fresh game-identity challenge");
             check(warehouse.recordsSession()!=null,"new official entry lost construction archive authentication");
+            var fixture=new HubCloudApi(HubCloudApi.DEFAULT_ENDPOINT);
+            fixture.request("/api/control/normal",null);
+            warehouse.configure(HubCloudApi.DOMAIN_ENDPOINT,"FixtureBot");awaitReady(warehouse);
+            var domainSession=warehouse.preferences().sessionCookie;
+            check(warehouse.recordsSession()!=null && fixture.request("/api/requests",null).get("domainSession").getAsBoolean(),"domain login did not reach its own host");
+            reconnect(warehouse);awaitReady(warehouse);
+            check(MC.connection.commands.isEmpty() && domainSession.equals(warehouse.preferences().sessionCookie),"working domain session was replaced");
+            fixture.request("/api/control/both-down",null);reconnect(warehouse);
+            await(warehouse,()->!warehouse.busy());
+            check(!warehouse.loggedIn() && warehouse.preferences().endpoint.equals(HubCloudApi.DOMAIN_ENDPOINT)
+                && domainSession.equals(warehouse.preferences().sessionCookie),"failed anonymous probe changed a saved login");
+            fixture.request("/api/control/domain-down",null);reconnect(warehouse);awaitReady(warehouse);
+            var saved=new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24)+"/fixtureplayer");
+            var calls=fixture.request("/api/requests",null).getAsJsonArray("requests").toString();
+            check(!calls.contains("LEAKED_DOMAIN_COOKIE") && MC.connection.commands.size()==1 && !saved.sessionCookie.equals(domainSession)
+                && saved.endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT) && saved.bot.equals("FixtureBot"),"domain fallback did not isolate and persist a new login: "+calls);
+            reconnect(warehouse);awaitReady(warehouse);
+            check(MC.connection.commands.isEmpty() && warehouse.recordsSession()!=null,"direct login did not survive reconnect");
+            fixture.request("/api/control/gateway-down",null);
+            MC.connection.commands.clear();
+            warehouse.configure(HubCloudApi.DOMAIN_ENDPOINT,"FixtureBot");awaitReady(warehouse);
+            check(warehouse.preferences().endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT) && MC.connection.commands.size()==1,
+                "new login did not recover from a gateway failure before a challenge was sent");
         }finally{java.net.ProxySelector.setDefault(previous);}
     }
     public static void main(String[] args) throws Exception {
