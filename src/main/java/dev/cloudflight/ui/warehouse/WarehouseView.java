@@ -1,5 +1,6 @@
 package dev.cloudflight.ui.warehouse;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.google.gson.GsonBuilder;
 import dev.cloudflight.FlightClient;
 import dev.cloudflight.HubItemSearch;
@@ -26,6 +27,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.InputWithModifiers;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -40,6 +42,9 @@ import net.minecraft.world.item.Items;
 public final class WarehouseView implements HubView {
     private static final int DELEGATE_BUTTON_WIDTH = 34;
     private static final int NARROW_CART_BAR_HEIGHT = 46;
+    // GLFW modifier bits are also carried unchanged by the legacy key adapter.
+    private static final int SHIFT_MODIFIER = 1;
+    private static final int SHORTCUT_MODIFIERS = 2 | 4 | 8;
     private final FlightClient app;
     private final HubWarehouse cloud;
     private final HubSessionState state;
@@ -68,6 +73,8 @@ public final class WarehouseView implements HubView {
     private HubButton loginButton;
     private EditBox delegateInput;
     private HubButton delegateButton;
+    private final PlayerIdSuggestions delegateSuggestions = new PlayerIdSuggestions();
+    private String delegateTooltip = "";
     private int inspectorStackSize = 64;
 
     public WarehouseView(FlightClient app, HubSessionState state) {
@@ -84,6 +91,7 @@ public final class WarehouseView implements HubView {
         this.loginButton = null;
         this.delegateInput = null;
         this.delegateButton = null;
+        this.delegateTooltip = "";
         this.scrollGrid = null;
         this.lastRevision = cloud.revision();
         this.lastSearch = state.warehouseSearch;
@@ -563,8 +571,48 @@ public final class WarehouseView implements HubView {
                 catch (IOException error) { shell.showMessage(FlightClient.message(error), true); }
             }
             updateDelegateButton();
+            updateDelegateSuggestions();
         });
-        delegateInput.setTooltip(Tooltip.create(Component.literal("代取玩家 ID 需为 3–16 位字母、数字或下划线，输入会自动保存")));
+        delegateInput.setTooltip(Tooltip.create(Component.literal("代取玩家 ID 需为 3–16 位字母、数字或下划线，输入会自动保存\nTab 补全在线 ID，连续 Tab 切换，Shift+Tab 反向切换")));
+    }
+
+    private void updateDelegateSuggestions() {
+        if (delegateInput == null) { delegateSuggestions.clear(); return; }
+        String tip = "代取玩家 ID 需为 3–16 位字母、数字或下划线，输入会自动保存\nTab 补全在线 ID，连续 Tab 切换，Shift+Tab 反向切换";
+        if (delegateInput.isFocused()) {
+            var connection = Minecraft.getInstance().getConnection();
+            var online = connection == null ? List.<String>of()
+                : connection.getOnlinePlayers().stream().map(info -> info.getProfile().name()).toList();
+            delegateSuggestions.update(delegateInput.getValue(), online);
+            String suffix = delegateSuggestions.suffix();
+            delegateInput.setSuggestion(suffix != null && delegateInput.getCursorPosition() == delegateInput.getValue().length()
+                && delegateInput.getHighlighted().isEmpty() ? suffix + " [Tab]" : null);
+            var matches = delegateSuggestions.matches();
+            tip += matches.isEmpty() ? "\n没有匹配的在线玩家 ID"
+                : "\n在线推荐（" + matches.size() + "）：\n" + String.join("\n", matches.stream().limit(8).toList())
+                    + (matches.size() > 8 ? "\n… 其余 ID 可继续按 Tab 切换" : "");
+        } else {
+            delegateSuggestions.clear();
+            delegateInput.setSuggestion(null);
+        }
+        if (!tip.equals(delegateTooltip)) {
+            delegateTooltip = tip;
+            delegateInput.setTooltip(Tooltip.create(Component.literal(tip)));
+        }
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (event.key() != InputConstants.KEY_TAB || (event.modifiers() & SHORTCUT_MODIFIERS) != 0
+            || delegateInput == null || !delegateInput.active || !delegateInput.visible || !delegateInput.isFocused()
+            || delegateInput.getCursorPosition() != delegateInput.getValue().length() || !delegateInput.getHighlighted().isEmpty()) return false;
+        updateDelegateSuggestions();
+        String name = delegateSuggestions.complete((event.modifiers() & SHIFT_MODIFIER) != 0);
+        if (name == null) return false;
+        delegateInput.setValue(name);
+        delegateInput.setCursorPosition(name.length());
+        delegateInput.setHighlightPos(name.length());
+        return true;
     }
 
     private void initDelegateButton(int x, int y, int h) {
@@ -964,6 +1012,7 @@ public final class WarehouseView implements HubView {
             }
         }
         updateMutationButtons();
+        updateDelegateSuggestions();
         if (inspectorCraftBtn != null && selected != null && selected.amount() > 0) {
             long total = currentRequestedTotal(inspectorStackSize);
             long shortage = total > selected.amount() ? (total - selected.amount()) : 0L;

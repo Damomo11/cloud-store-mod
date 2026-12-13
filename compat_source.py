@@ -105,6 +105,8 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
             s=s.replace('onDrag(LegacyMouseEvent event, double dx, double dy) {','onDrag(double mouseX,double mouseY,double dx,double dy) { var event=new dev.cloudflight.compat.LegacyMouseEvent(mouseX,mouseY);')
             if path.name=='HubShellScreen.java':
                 s=s.replace('keyPressed(LegacyKeyEvent event) {','keyPressed(int keyCode,int scanCode,int modifiers) { var event=new dev.cloudflight.compat.LegacyKeyEvent(keyCode,scanCode,modifiers);').replace('super.keyPressed(event)','super.keyPressed(keyCode,scanCode,modifiers)')
+        if path.name=='WarehouseView.java' and not symbols.method('com.mojang.authlib.GameProfile','name'):
+            s=s.replace('getProfile().name()', 'getProfile().getName()')
         if path.name=='FlightClient.java':
             if not symbols.has('net.minecraft.client.KeyMapping$Category'):
                 s=re.sub(r'KeyMapping.Category category = KeyMapping.Category.register\([^;]+;', 'String category="key.categories.flight_console";',s)
