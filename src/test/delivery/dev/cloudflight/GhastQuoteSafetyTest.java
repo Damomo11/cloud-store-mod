@@ -97,6 +97,7 @@ final class GhastQuoteSafetyTest {
         loose.addProperty("metaJson","{\"components\":[],\"metadata\":0}");loose.addProperty("nbtJson","null");
         split.getAsJsonArray("allocations").get(0).getAsJsonObject().addProperty("amount",500);split.getAsJsonArray("allocations").add(loose);
         replay(extract,quote(extract),split,null,null);
+        compactExtract(extract,split);
         var sourceOrder=extract.deepCopy();sourceOrder.add("itemKey",sourceOrder.get("sourceShulkerItemKey"));refuseBoth(extract,quote(sourceOrder),"itemKey");
         var ambiguous=extract.deepCopy();ambiguous.remove("withdrawMode");refuseBoth(extract,quote(ambiguous),"拆盒");
         var mixed=extract.deepCopy();var source=JsonParser.parseString(mixed.get("sourceShulkerMetaJson").getAsString()).getAsJsonObject();
@@ -105,6 +106,31 @@ final class GhastQuoteSafetyTest {
         looseEvidence(loose);
         sparseMixedBox(fixtures);
         System.out.println("QUOTE_SAFETY_OK 4393 full box and malformed quotes: zero intents/withdrawals at both gates; empty, dyed and 1319 extracted material: exact withdrawals");
+    }
+    private static void compactExtract(JsonObject extract,JsonObject split){
+        var source=JsonParser.parseString(extract.get("sourceShulkerMetaJson").getAsString()).getAsJsonObject();
+        var slots=source.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonObject("data").getAsJsonArray("contents");
+        for(var value:slots){
+            var slot=value.getAsJsonObject();
+            slot.remove("addedComponentCount");slot.remove("removedComponentCount");
+            slot.add("components",JsonNull.INSTANCE);slot.add("removeComponents",JsonNull.INSTANCE);
+        }
+        var compact=split.deepCopy();
+        compact.getAsJsonArray("allocations").get(0).getAsJsonObject().addProperty("sourceShulkerMetaJson",source.toString());
+        replay(extract,compact,compact,null,null);
+        // One bad stack must reject the entire source, even after a valid stack of the same item.
+        var target=slots.get(1).getAsJsonObject();
+        for(String field:List.of("components","removeComponents","addedComponentCount","removedComponentCount","itemCount","unknown")){
+            for(String raw:List.of("missing","null","0","[]","{}","[\"minecraft:custom_name\"]","\"64\"")){
+                if((raw.equals("missing")&&!target.has(field)) || (raw.equals("null")&&JsonNull.INSTANCE.equals(target.get(field))))continue;
+                var invalid=target.deepCopy();
+                if(raw.equals("missing"))invalid.remove(field);else invalid.add(field,JsonParser.parseString(raw));
+                slots.set(1,invalid);
+                var bad=extract.deepCopy();bad.addProperty("sourceShulkerMetaJson",source.toString());
+                refuseBoth(extract,quote(bad),"普通散料");
+            }
+        }
+        System.out.println("COMPACT_EXTRACT_OK 78 loose + 500 extracted, malformed evidence refused before both submissions");
     }
     private static void sparseMixedBox(Path fixtures)throws Exception{
         var captured=read(fixtures,"quote-cathedral-sparse-mixed.json");

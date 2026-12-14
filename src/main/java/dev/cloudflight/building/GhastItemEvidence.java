@@ -54,13 +54,24 @@ final class GhastItemEvidence {
                 if(value.isJsonNull())continue;
                 var inner=value.getAsJsonObject();String id=HubCloudApi.text(inner,"itemId","");if(id.isEmpty())return false;
                 if(!id.equals(requested))continue;
-                if(!INNER_FIELDS.containsAll(inner.keySet()) || HubCloudApi.number(inner,"itemCount",0)<=0
-                    || !zero(inner.get("addedComponentCount")) || !zero(inner.get("removedComponentCount"))
-                    || !inner.getAsJsonArray("components").isEmpty() || !inner.getAsJsonArray("removeComponents").isEmpty())return false;
+                if(!plainStack(inner))return false;
                 found=true;
             }
             return found;
         }catch(RuntimeException invalid){return false;}
+    }
+    private static boolean plainStack(JsonObject inner){
+        var count=inner.get("itemCount");
+        if(!INNER_FIELDS.containsAll(inner.keySet()) || count==null || !count.isJsonPrimitive()
+            || !count.getAsJsonPrimitive().isNumber() || HubCloudApi.number(inner,"itemCount",0)<=0)return false;
+        JsonElement added=inner.get("components"),removed=inner.get("removeComponents");
+        if(added==null || removed==null)return false;
+        // Compact warehouse records explicitly store both empty patches as null and omit both counters.
+        if(!inner.has("addedComponentCount") && !inner.has("removedComponentCount"))
+            return added.isJsonNull() && removed.isJsonNull();
+        return zero(inner.get("addedComponentCount")) && zero(inner.get("removedComponentCount"))
+            && added.isJsonArray() && added.getAsJsonArray().isEmpty()
+            && removed.isJsonArray() && removed.getAsJsonArray().isEmpty();
     }
     private static Map<String,JsonElement> compound(JsonObject row,String key){
         var value=row.get(key);
