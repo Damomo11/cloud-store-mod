@@ -160,7 +160,7 @@ final class BuildZoneTransit {
         if(delta.length()<=ahead.length()+MIN_PROGRESS || delta.normalize().dot(ahead.normalize())<.999)return;
         var next=from.add(delta.scale(Math.min(1,LEG/delta.length())));
         if(!session.flight.clearPath(mount,from,next))return;
-        session.recordLocal("zone_transit_continued",Map.of("zone",session.activeZone.toString(),"at",coords(from)));
+        session.recordLocal("zone_transit_continued",Map.of("zone",session.activeZone.toString(),"position",coords(from)));
         launch(mount,next);
     }
     private void launch(HappyGhast mount,Vec3 target){

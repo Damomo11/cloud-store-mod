@@ -88,6 +88,7 @@ public final class BuildProjectData {
         Map<String,Project> projects=new LinkedHashMap<>();
         Map<String,String> selected=new LinkedHashMap<>();
         Map<String,Boolean> directPlacement=new LinkedHashMap<>(),autoResume=new LinkedHashMap<>(),autoReturn=new LinkedHashMap<>();
+        Set<String> buildDebug=new LinkedHashSet<>();
         Map<String,BuildFeedback.Stop> interruptions=new LinkedHashMap<>();
         Map<String,JsonObject> metrics=new LinkedHashMap<>(),checks=new LinkedHashMap<>(),actions=new LinkedHashMap<>();
         Map<String,JsonObject> shared=new LinkedHashMap<>();
@@ -133,6 +134,9 @@ public final class BuildProjectData {
             for(var items:loaded.materials.values())if(items.size()>16384 || items.stream().anyMatch(id->id==null || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")))throw new IOException("建筑建材记录无效");
             if(loaded.autoResume==null)loaded.autoResume=new LinkedHashMap<>();
             if(loaded.autoReturn==null)loaded.autoReturn=new LinkedHashMap<>();
+            if(loaded.buildDebug==null)loaded.buildDebug=new LinkedHashSet<>();
+            if(loaded.buildDebug.size()>256 || loaded.buildDebug.stream().anyMatch(key->key==null||!key.matches("[a-f0-9]{24}/[a-f0-9-]{36}")))
+                throw new IOException("施工调试设置无效");
             if(loaded.autoReturn.size()>256 || loaded.autoReturn.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))
                 throw new IOException("自动回存设置无效");
             if(loaded.autoResume.size()>256 || loaded.autoResume.entrySet().stream().anyMatch(e->!e.getKey().matches("[a-f0-9]{24}/[a-f0-9-]{36}")||e.getValue()==null))throw new IOException("自动续建设置无效");
@@ -172,6 +176,14 @@ public final class BuildProjectData {
     }
     public String warning(){return warning;}
     public boolean autoReturn(String scope){return state.autoReturn.getOrDefault(scope,true);}
+    public boolean buildDebug(String scope){return state.buildDebug.contains(scope);}
+    public void buildDebug(String scope,boolean enabled)throws IOException{
+        if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("账户配置无效");
+        if(buildDebug(scope)==enabled)return;
+        if(enabled && state.buildDebug.size()>=256)throw new IllegalStateException("施工调试设置数量已达上限");
+        if(enabled)state.buildDebug.add(scope);else state.buildDebug.remove(scope);
+        try{save();}catch(IOException e){if(enabled)state.buildDebug.remove(scope);else state.buildDebug.add(scope);throw e;}
+    }
     public void autoReturn(String scope,boolean enabled)throws IOException{
         if(!scope.matches("[a-f0-9]{24}/[a-f0-9-]{36}"))throw new IllegalArgumentException("账户配置无效");
         if(!enabled&&!state.autoReturn.containsKey(scope)&&state.autoReturn.size()>=256)throw new IllegalStateException("自动回存设置数量已达上限");

@@ -34,6 +34,7 @@ public final class GhastBuildJournalTest {
     }
     public static void main(String[] args) throws Exception {
         Path root=Files.createTempDirectory("tsl-journal-test");
+        dev.cloudflight.building.BuildDebugLogTest.run(root);
         archivedPickup(root);
         var journal=new GhastBuildJournal(root);
         var workers=Executors.newFixedThreadPool(4);

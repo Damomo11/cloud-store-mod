@@ -19,9 +19,12 @@ final class BuildReconciler {
     BuildReconciler(GhastBuilder session){this.session=session;}
 
     void tick() {
+        var trace=session.debug;
+        if(trace!=null)trace.begin(session.phase());
         try {
             session.beginClickTick();
             decide();
+            if(trace!=null)trace.decided();
             if(session.emtBackend())session.executor.tickEmtCompanion();else session.executor.tick();
         }catch(Throwable failure) {
             boolean pending=session.stock.supply!=null && session.stock.supply.pending();
@@ -34,6 +37,8 @@ final class BuildReconciler {
             var level=GhastRecovery.level(failure,pending);
             session.faultEvent(level,"failure",Map.of("exception",failure.getClass().getName(),"reason",FlightClient.message(failure),"trace",Arrays.toString(failure.getStackTrace())));
             GhastBuilder.pause(FlightClient.message(failure),level==LOCAL_RECOVER);
+        }finally{
+            if(trace!=null)trace.end(session);
         }
     }
     private void decide() throws Exception {

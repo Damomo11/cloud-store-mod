@@ -123,9 +123,9 @@ public final class BuildCloudArchive {
         var events=new JsonArray();Path db=directory.resolve("index.sqlite");int bytes=0;
         if(Files.isRegularFile(db)){
             Class.forName("org.sqlite.JDBC");
-            try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var q=c.prepareStatement("SELECT data FROM events WHERE sequence>? ORDER BY sequence LIMIT 400")){
+            try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var q=c.prepareStatement("SELECT data,at FROM events WHERE sequence>? ORDER BY sequence LIMIT 400")){
                 q.setLong(1,cursor);try(var rows=q.executeQuery()){while(rows.next()){
-                    var row=BuildCloudEvents.event(JsonParser.parseString(rows.getString(1)).getAsJsonObject());int size=row.toString().getBytes(StandardCharsets.UTF_8).length;
+                    var row=BuildCloudEvents.event(BuildCloudEvents.journalRow(rows.getString(1),rows.getString(2)));int size=row.toString().getBytes(StandardCharsets.UTF_8).length;
                     if(!events.isEmpty()&&bytes+size>200_000)break;events.add(row);bytes+=size;
                 }}
             }

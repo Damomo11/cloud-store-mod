@@ -32,6 +32,11 @@ public final class BuildProjectDataTest {
     }
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("build-projects-test");Path file=root.resolve("projects.json");var data=new BuildProjectData(file);
+        check(!data.buildDebug(SCOPE),"debug must default to off");
+        data.buildDebug(SCOPE,true);
+        check(new BuildProjectData(file).buildDebug(SCOPE)&&!data.buildDebug(OTHER),"debug account isolation");
+        data.buildDebug(SCOPE,false);
+        check(!new BuildProjectData(file).buildDebug(SCOPE),"debug switch did not persist");
         var a=create(data,"宝塔",SCOPE);var b=create(data,"城堡",SCOPE);var other=create(data,"另一服务器",OTHER);
         data.startLayer(a.id(),-12);
         check(new BuildProjectData(file).startLayer(a.id())==-12 && new BuildProjectData(file).startLayer(b.id())==null,"start layer did not persist per project");

@@ -81,6 +81,7 @@ public final class GhastBuilder {
     private static volatile boolean running;
     static final Minecraft MC=Minecraft.getInstance();
     private GhastBuildJournal journal;
+    BuildDebugTrace debug;
     GhastProjectionPlan plan;
     GhastPrinter printer;
     boolean emtBackend(){return printer!=null && printer.usesEmt();}
@@ -736,6 +737,8 @@ public final class GhastBuilder {
         return plan.zoned()?Math.max(0,totalTargets-confirmed):cells.targets.values().stream().mapToLong(Map::size).sum();
     }
     private void activate(){
+        var project=BuildProjects.selected();
+        debug=project!=null && BuildProjects.data().buildDebug(project.scope())?new BuildDebugTrace(journal):null;
         lastMaterialTarget=null;lastPrintMaterial=null;
         resetZonePolicy();
         visibleBatch=mapArt()?null:WAITING_FOR_BATCH;

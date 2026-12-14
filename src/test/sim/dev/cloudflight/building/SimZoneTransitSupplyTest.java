@@ -58,6 +58,7 @@ final class SimZoneTransitSupplyTest {
     }
     private static void tightStart(int limit,String fixture)throws Throwable{
         var sim=setup("tight_transit_"+fixture,limit);
+        if(fixture.equals("corner"))sim.run.debug=new BuildDebugTrace(sim.journal);
         // Scaled happy ghast flush with quartz. Reproduce a wall, an inside corner, then a narrow open shaft.
         double half=ghast.getBbWidth()*.5;
         boolean wall=fixture.equals("wall"),capped=fixture.equals("capped");
@@ -80,6 +81,8 @@ final class SimZoneTransitSupplyTest {
         sim.execute();
         check(sim.count("zone_transit_escape")==1 && sim.count("zone_transit_blocked")==0 && collisions==0,
             "tight transfer failed to regain clearance: "+fixture+" collisions="+collisions);
+        if(fixture.equals("corner"))check(sim.run.debug!=null && sim.journal.debugMotion && sim.journal.debugFrames>20,"debug motion samples missing");
+        else check(sim.journal.debugFrames==0,"debug should not run by default");
         System.out.println("TIGHT_TRANSIT_OK fixture="+fixture);
     }
     private static void straightTransit(int limit)throws Throwable{

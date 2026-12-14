@@ -122,6 +122,7 @@ public final class BuildProjectHistory {
                 if(Files.isRegularFile(mapProgress))exportMapProgress(zip,mapProgress);
                 int index=0;for(var journal:journals){String prefix="runs/"+(++index)+"-"+journal.getFileName()+"/";
                     exportEvents(zip,journal,prefix+"events.jsonl");
+                    exportDebug(zip,journal,prefix);
                     if(Files.isRegularFile(journal.resolve("checkpoint.json")))exportCheckpoint(zip,journal,prefix+"checkpoint.json");
                     if(Files.isRegularFile(journal.resolve("inventory.json")))addJson(zip,journal.resolve("inventory.json"),prefix+"inventory.json",false);
                     // The JSON event stream is complete and can rebuild the query index; never copy an open SQLite/WAL pair.
@@ -163,11 +164,26 @@ public final class BuildProjectHistory {
             json.endArray().endObject();json.flush();zip.closeEntry();db.commit();
         }
     }
+    private static void exportDebug(ZipOutputStream zip,Path journal,String prefix)throws IOException{
+        try(var files=Files.list(journal)){
+            for(var part:files.filter(p->p.getFileName().toString().matches("debug-[0-9]{6,}\\.jsonl\\.gz"))
+                    .filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)).sorted().toList()){
+                if(Files.size(part)==0)continue;
+                String name=part.getFileName().toString();
+                zip.putNextEntry(new ZipEntry(prefix+name.substring(0,name.length()-3)));
+                try(var in=new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(part,LinkOption.NOFOLLOW_LINKS)),java.nio.charset.StandardCharsets.UTF_8))){
+                    String line;
+                    while((line=in.readLine())!=null)zip.write((GSON.toJson(redact(JsonParser.parseString(line)))+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }catch(EOFException truncated){/* A running client may still be appending the last member. */}
+                zip.closeEntry();
+            }
+        }
+    }
     private static void exportEvents(ZipOutputStream zip,Path journal,String name)throws Exception {
         Path db=journal.resolve("index.sqlite");if(!Files.isRegularFile(db)){if(Files.isRegularFile(journal.resolve("events.jsonl")))addJson(zip,journal.resolve("events.jsonl"),name,true);return;}
         Class.forName("org.sqlite.JDBC");zip.putNextEntry(new ZipEntry(name));
-        try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var s=c.createStatement();var rows=s.executeQuery("SELECT data FROM events ORDER BY sequence")){
-            while(rows.next())zip.write((GSON.toJson(redact(JsonParser.parseString(rows.getString(1))))+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var s=c.createStatement();var rows=s.executeQuery("SELECT data,at FROM events ORDER BY sequence")){
+            while(rows.next())zip.write((GSON.toJson(redact(dev.cloudflight.BuildCloudEvents.journalRow(rows.getString(1),rows.getString(2))))+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }zip.closeEntry();
     }
     private static void addJson(ZipOutputStream zip,Path source,String name,boolean lines)throws Exception {

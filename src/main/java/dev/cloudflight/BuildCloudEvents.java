@@ -10,6 +10,14 @@ public final class BuildCloudEvents {
     private static final Set<String> NUMBER=Set.of("count","placed","amount","itemTypes","elapsedMs","receiptToPickupMs","retry","layer","remaining","activeMillis","unobservedMillis","requestedItems","expectedTypes","requestedAt","firstItemAt","allItemsAt","botReceiptAt","received");
     private static final Pattern ITEM=Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
     private BuildCloudEvents(){}
+    /** Some older transit events put XYZ in the JSON timestamp. SQLite kept the real event time. */
+    public static JsonObject journalRow(String json,String time){
+        var row=JsonParser.parseString(json).getAsJsonObject();
+        if(row.has("at") && row.get("at").isJsonArray() && "zone_transit_continued".equals(HubCloudApi.text(row,"type",""))){
+            row.add("position",row.remove("at"));row.addProperty("at",time);
+        }
+        return row;
+    }
     public static JsonObject event(JsonObject row){
         var result=new JsonObject();result.add("sequence",row.get("sequence"));result.add("at",row.get("at"));result.add("type",row.get("type"));var detail=new JsonObject();
         for(var e:TEXT.entrySet())if(row.has(e.getKey())&&row.get(e.getKey()).isJsonPrimitive()){

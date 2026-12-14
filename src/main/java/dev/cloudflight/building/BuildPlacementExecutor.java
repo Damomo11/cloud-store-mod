@@ -108,6 +108,7 @@ final class BuildPlacementExecutor {
 
     void tick(){tick(false);}
     void tickEmtCompanion(){tick(true);}
+    private void skipped(BlockPos pos,String reason){if(run.debug!=null)run.debug.skipped(pos,reason);}
     private void tick(boolean companion){
         if(!mc.isSameThread())throw new IllegalStateException("施工交互必须在客户端主线程执行");
         if(!GhastBuilder.active() || !run.printer.enabled || !GhastBuilder.permits()){if(!companion)stopMining();return;}
@@ -140,12 +141,13 @@ final class BuildPlacementExecutor {
                 && mc.level.hasChunkAt(entry.getKey()) && run.onPass(entry.getKey()) && !run.freshIntent(entry.getKey()))
             .sorted(Comparator.comparingInt(entry->GhastBuildTools.cruiseAdjustment(entry.getValue(),mc.level.getBlockState(entry.getKey()))?0:
                 player.getMainHandItem().is(entry.getValue().getBlock().asItem())?1:2)).toList();
+        if(run.debug!=null)run.debug.candidates(candidates.size());
         int sent=0;
         for(var entry:candidates){
             var pos=entry.getKey();var wanted=entry.getValue();
-            if(!run.cells.current.containsKey(pos) || GhastPlacement.secondary(wanted))continue;
+            if(!run.cells.current.containsKey(pos) || GhastPlacement.secondary(wanted)){skipped(pos,"not_primary");continue;}
             var actual=mc.level.getBlockState(pos);
-            if(run.plan.matchesAt(pos,wanted,actual))continue;
+            if(run.plan.matchesAt(pos,wanted,actual)){skipped(pos,"matched");continue;}
             var manual=run.plan.manualPlacementReason(pos,wanted,actual);
             if(manual!=null){if(!companion)run.deferUnchanged(pos,manual);continue;}
             if(run.cells.learnSilentProtocol(pos,wanted,actual,run.ticks)){
@@ -153,21 +155,21 @@ final class BuildPlacementExecutor {
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
-            if(companion && !ownsAdjustment(wanted,actual))continue;
+            if(companion && !ownsAdjustment(wanted,actual)){skipped(pos,"handled_by_printer");continue;}
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
-            if(!run.placeable(pos,wanted))continue;
+            if(!run.placeable(pos,wanted)){skipped(pos,"not_placeable");continue;}
             if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){run.deferUnchanged(pos,"连续8次交互未取得进展");continue;}
             boolean adjust=kind==GhastBlockInteraction.Kind.USE || kind==GhastBlockInteraction.Kind.FLUID;
             if(adjust){
-                if(!parked && (run.mapArt() || !GhastBuildTools.cruiseAdjustment(wanted,actual)))continue;
+                if(!parked && (run.mapArt() || !GhastBuildTools.cruiseAdjustment(wanted,actual))){skipped(pos,"needs_stop");continue;}
                 var item=run.stock.interactionItem(wanted,actual);
                 if(item==null){run.deferUnchanged(pos,"没有安全的状态交互");continue;}
                 if(item==Items.AIR && !canUseEmptyHand() && GhastBuildTools.cruiseAdjustment(wanted,actual)){
                     if(!inventoryReady() || switchedTick==run.ticks || mc.player.isSecondaryUseActive())continue;
                     item=switchTool();if(item==Items.AIR)throw noSwitchHand();
                 }
-                int slot=candidateSlot(item);if(slot<0)continue;
+                int slot=candidateSlot(item);if(slot<0){skipped(pos,"no_adjustment_slot");continue;}
                 if(kind==GhastBlockInteraction.Kind.FLUID){
                     var click=GhastWaterlogging.click(player,eye,pos,actual,item);
                     if(click==null){run.deferUnchanged(pos,"水桶未瞄准可交互表面");continue;}
@@ -187,9 +189,9 @@ final class BuildPlacementExecutor {
                 }
                 return;
             }
-            if(!GhastBuilder.contains(pos))continue;
+            if(!GhastBuilder.contains(pos)){skipped(pos,"outside_batch");continue;}
             if(!actual.canBeReplaced()){
-                if(!GhastMiningGuard.safe(pos))continue;
+                if(!GhastMiningGuard.safe(pos)){skipped(pos,"protected");continue;}
                 var hit=GhastPlacement.visibleHit(mc.level,player,eye,pos,null,reach);if(hit==null)continue;
                 if(actual.getDestroySpeed(mc.level,pos)<0){run.deferUnchanged(pos,"错误方块不可破坏");continue;}
                 switch(prepareMiningTool(actual)){
@@ -200,9 +202,9 @@ final class BuildPlacementExecutor {
                 if(mc.gameMode.startDestroyBlock(pos,hit.getDirection())){run.cells.recordIntent(pos,run.ticks,null,false);breaking=pos;miningSince=run.ticks;}
                 return;
             }
-            var stack=run.stock.requiredItem(pos,wanted);if(stack.isEmpty())continue;
-            var item=stack.getItem();if(GhastBuilder.waitingForMaterialSwitch(actual,new Item[]{item}))continue;
-            int slot=candidateSlot(item);if(slot<0)continue;
+            var stack=run.stock.requiredItem(pos,wanted);if(stack.isEmpty()){skipped(pos,"missing_item");continue;}
+            var item=stack.getItem();if(GhastBuilder.waitingForMaterialSwitch(actual,new Item[]{item})){skipped(pos,"material_switch");continue;}
+            int slot=candidateSlot(item);if(slot<0){skipped(pos,"no_slot");continue;}
             if(run.mapArt() && !run.mapSession.canAttempt(pos,wanted,actual))continue;
             if(run.usesAirProtocol(pos,wanted)){
                 var hit=BuildProtocol.hit(pos,wanted);
@@ -210,6 +212,7 @@ final class BuildPlacementExecutor {
             }else if(item instanceof BlockItem block){
                 var click=GhastNativePlacement.click(player,eye,pos,wanted,block,player.getInventory().getItem(slot));
                 if(click==null){
+                    skipped(pos,"no_click");
                     boolean interactive=GhastPlacement.onlyInteractiveSupports(player,pos);
                     String reason=interactive?"仅有会触发交互的支撑面，不发送右键":"当前工位没有可见且能生成目标状态的支撑面与朝向";
                     run.recordLocal("native_click_unavailable",Map.of("target",pos.toShortString(),"wanted",wanted.toString(),"eye",eye.toString(),"reason",reason));

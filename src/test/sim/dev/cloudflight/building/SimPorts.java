@@ -43,6 +43,13 @@ record GhastEquipment(UUID mount,boolean driver,boolean onBack,boolean harness,b
 }
 
 final class GhastBuildJournal {
+    int debugFrames;
+    boolean debugMotion;
+    String debugFrame(Map<String,Object> row){
+        debugFrames++;
+        if(row.containsKey("waypoint")&&row.containsKey("velocity")&&row.containsKey("decisionUs")&&row.containsKey("keys"))debugMotion=true;
+        return "";
+    }
     Path snapshot;
     final Map<String,Integer> events=new HashMap<>();
     final List<Map<String,?>> zones=new ArrayList<>();

@@ -41,6 +41,13 @@ final class BuildSettings {
         resume.active=connected;resume.tooltip("应用于当前 MC 账号在此服务器的所有建筑。重连后核对原乐魂和原单再续建；主动暂停会取消本轮续建。");
         if(observer!=null)settings.bindingButton(observer,"出窍观察 · ",x+16+resumeWidth,y+28,w-28-resumeWidth)
             .tooltip("点击后按新键。施工时按该键出窍，再按一次回到本体。");
+        boolean debug=connected&&BuildProjects.data().buildDebug(BuildProjects.scope());
+        var debugButton=shell.button("建造 Debug · "+(debug?"开":"关"),x+w-126,y+51,114,19,debug?HubButton.Variant.PRIMARY:HubButton.Variant.SECONDARY,()->attempt(()->{
+            try{BuildProjects.data().buildDebug(BuildProjects.scope(),!debug);shell.rebuildPreservingFocus();}
+            catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}
+        }));
+        debugButton.active=connected;
+        debugButton.tooltip("当前账号与服务器，下次开工或续建生效。逐刻记录耗时、坐标、操控与放置判断，仅保存在本地。按原始数据每 32 MiB 压缩分卷，保留所有分卷，可导出。剩余空间不足 1 GiB 时停止调试记录。");
         shell.button("好友二维码",x+12,y+74,100,20,HubButton.Variant.SECONDARY,()->shell.openModal(new BotQrModal(client)));
         var copy=shell.button("复制机器人 QQ",x+116,y+74,Math.min(122,w-140),20,HubButton.Variant.SECONDARY,()->shell.setClipboard(HubCloudApi.text(client.bot(),"qq","")));
         copy.active=!HubCloudApi.text(client.bot(),"qq","").isEmpty();
@@ -75,7 +82,7 @@ final class BuildSettings {
         HubTheme.card(g,font,x,y,w,h,null,null);
         String name=Minecraft.getInstance().player==null?"未进入服务器":Minecraft.getInstance().player.getGameProfile().name();
         HubTheme.text(g,font,"MC 账号 · "+name,x+12,y+10,w-144,HubTheme.TEXT);
-        HubTheme.text(g,font,"机器人 QQ · "+HubCloudApi.text(client.bot(),"qq","读取中"),x+12,y+57,w-24,HubTheme.TEXT);
+        HubTheme.text(g,font,"机器人 QQ · "+HubCloudApi.text(client.bot(),"qq","读取中"),x+12,y+57,w-144,HubTheme.TEXT);
         String code=client.code();
         String binding=code.isEmpty()?"绑定 QQ · "+HubCloudApi.text(prefs,"qq","").replaceFirst("^$","未绑定")+" · 支持多个建筑":"请用 QQ "+client.candidate()+" 私聊机器人确认绑定";
         HubTheme.text(g,font,binding,x+12,y+102,w-24,HubTheme.MUTED);

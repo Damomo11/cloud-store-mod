@@ -18,6 +18,7 @@ public final class GhastBuildJournal {
     private BufferedWriter stream;
     private Connection database;
     private long sequence;
+    private BuildDebugLog debug;
     private List<Map<String,Object>> lastInventory;
     private volatile String failure="";
     private volatile String mapFailure="";
@@ -42,15 +43,24 @@ public final class GhastBuildJournal {
                 database.setAutoCommit(false);
             } catch(Exception e) { failure=e.toString(); }
         }).get(10,TimeUnit.SECONDS);
-        if(!failure.isEmpty()){close();throw new IllegalStateException("施工记录无法创建 "+failure);}
+        if(!failure.isEmpty()){String cause=failure;close();throw new IllegalStateException("施工记录无法创建 "+cause);}
     }
     public Path directory() { return directory; }
+    synchronized String debugFrame(Map<String,Object> frame){
+        if(closed)return "";
+        if(debug==null)debug=new BuildDebugLog(directory,writer,32L<<20);
+        frame.put("throughEvent",sequence);
+        debug.submit(frame);
+        if("paused".equals(frame.get("phase")))writer.execute(debug::flush);
+        return debug.error();
+    }
     public String failure() { return failure.isEmpty()?mapFailure:failure; }
     public synchronized void event(String type,Map<String,?> data) {
         if(closed)return;
         long seq=++sequence;
         String at=Instant.now().toString();
-        var record=new LinkedHashMap<String,Object>();record.put("sequence",seq);record.put("at",at);record.put("type",type);record.putAll(data);
+        var record=new LinkedHashMap<String,Object>();record.put("sequence",seq);record.put("at",at);record.put("type",type);
+        data.forEach((key,value)->record.put(record.containsKey(key)?"detail_"+key:key,value));
         String json=gson.toJson(record);
         writer.execute(() -> {
             try {
@@ -189,7 +199,7 @@ public final class GhastBuildJournal {
     }
     public synchronized void close(){
         if(closed)return;closed=true;
-        try{writer.submit(()->{try{database.commit();stream.close();database.close();}catch(Exception e){failure=e.toString();}}).get(10,TimeUnit.SECONDS);}
+        try{writer.submit(()->{try{database.commit();stream.close();database.close();}catch(Exception e){failure=e.toString();}finally{if(debug!=null)debug.flush();}}).get(10,TimeUnit.SECONDS);}
         catch(Exception e){failure=e.toString();}finally{writer.shutdown();}
     }
     public void checkpoint(Map<String,?> state,List<Map<String,Object>> inventory) {
@@ -220,7 +230,7 @@ public final class GhastBuildJournal {
     }
     public void flush() {
         if(closed)return;
-        try { writer.submit(() -> {try{database.commit();stream.flush();}catch(Exception e){failure=e.toString();}}).get(5,TimeUnit.SECONDS); }
+        try { writer.submit(() -> {try{database.commit();stream.flush();}catch(Exception e){failure=e.toString();}finally{if(debug!=null)debug.flush();}}).get(5,TimeUnit.SECONDS); }
         catch(Exception e){failure=e.toString();}
     }
 }
