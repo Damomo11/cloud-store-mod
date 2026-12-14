@@ -13,6 +13,7 @@ import static dev.cloudflight.building.SimClient.*;
 
 final class SimLayerOptimizationTest {
     static void run(int limit)throws Throwable{
+        SimObstaclePassTest.run(limit);
         supportBeforeWork(limit);
         flyToStand(limit,false);flyToStand(limit,true);
         for(int delay=0;delay<=3;delay++)descend(limit,delay);

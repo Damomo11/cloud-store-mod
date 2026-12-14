@@ -166,6 +166,9 @@ public final class GhastHorizontalRoute {
         public int candidates(){return candidates;}
         public int visible(){return visible;}
         public int stands(){return stands.size();}
+        List<Vec3> nearestStands(Vec3 position,Predicate<Vec3> clear){
+            return stands.stream().sorted(Comparator.comparingDouble(position::distanceToSqr)).filter(clear).limit(6).toList();
+        }
         public int ticks(){return ticks;}
         public List<Vec3> result(){return result;}
     }

@@ -16,6 +16,7 @@ final class SimZoneTransitSupplyTest {
     private static final BlockState STONE=Blocks.STONE.defaultBlockState();
 
     static void run(int limit)throws Throwable{
+        straightTransit(limit);
         supplyAndTransit(limit);
         blocked(limit,true);
         blocked(limit,false);
@@ -50,6 +51,19 @@ final class SimZoneTransitSupplyTest {
                 for(int chunkX=(int)Math.floor(swept.minX)>>4;chunkX<=(int)Math.floor(swept.maxX)>>4;chunkX++)
                     check(World.hasChunk(chunkX,chunkZ),"leg was planned into an unloaded chunk: "+data);
         }
+    }
+    private static void straightTransit(int limit)throws Throwable{
+        var sim=setup("straight_transit",limit);
+        foot(new BlockPos(220,LOW,29));sim.add(Items.STONE,1);
+        var moving=new ArrayList<Double>();
+        sim.journal.observe=(event,data)->{
+            if(event.equals("zone_transit_leg"))safeLeg(data);
+            if(event.equals("zone_transit_continued"))moving.add(ghast.getDeltaMovement().length());
+        };
+        sim.execute();
+        check(collisions==0 && moving.size()>=3 && moving.stream().allMatch(speed->speed>.05),
+            "straight, loaded route must not park between segments: "+moving);
+        System.out.println("STRAIGHT_TRANSIT_OK moving joins="+moving.size());
     }
     private static void supplyAndTransit(int limit)throws Throwable{
         var sim=setup("zone_cross_supply",limit);

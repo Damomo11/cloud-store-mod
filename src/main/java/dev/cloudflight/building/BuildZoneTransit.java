@@ -52,6 +52,7 @@ final class BuildZoneTransit {
         if(leg!=null){
             if(!session.flight.transitChunksLoaded(mount,leg)){discardLeg();waitForChunks(zone);return;}
             try{
+                extendStraightLeg(mount,from);
                 if(session.flight.glide(mount,.4,true)){
                     leg=null;recoveries=0;session.chunkWait="";
                 }
@@ -128,6 +129,17 @@ final class BuildZoneTransit {
     private void waitForChunks(ZoneId zone){
         session.waitForChunk("zone_transit","等待分区 "+zone+" 区块加载超时");
         session.status="悬停等待分区区块加载 · "+zone;
+    }
+    // Move the braking point forward only inside a freshly verified straight corridor.
+    private void extendStraightLeg(HappyGhast mount,Vec3 from){
+        var ahead=leg.subtract(from);
+        if(!detour.isEmpty() || Math.abs(ahead.y)>.15 || ahead.length()>7 || ahead.length()<1)return;
+        var delta=new Vec3(entry.x-from.x,0,entry.z-from.z);
+        if(delta.length()<=ahead.length()+MIN_PROGRESS || delta.normalize().dot(ahead.normalize())<.999)return;
+        var next=from.add(delta.scale(Math.min(1,LEG/delta.length())));
+        if(!session.flight.clearPath(mount,from,next))return;
+        session.recordLocal("zone_transit_continued",Map.of("zone",session.activeZone.toString(),"at",coords(from)));
+        launch(mount,next);
     }
     private void launch(HappyGhast mount,Vec3 target){
         leg=target;session.chunkWait="";session.status="分段转场 · "+session.activeZone;

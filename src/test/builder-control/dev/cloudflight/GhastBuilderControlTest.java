@@ -447,7 +447,25 @@ public final class GhastBuilderControlTest {
                 case FLY->call(whole,"prepareRepairRoute");
                 case CRUISE->{
                     var flight=(GhastFlight)get(whole,"flight");check(!flight.points.isEmpty(),"individual normal work had no checked route");move(flight.points.getLast());
-                    var target=(BlockPos)get(whole,"retryTarget");check(target.getY()==240,"same-layer work silently changed its Y");
+                    var target=(BlockPos)get(whole,"retryTarget");
+                    if(target==null){
+                        check(flight.passStart!=null && (boolean)get(whole,"finishingLayer"),"missing target outside a grouped pass");
+                        var start=flight.passStart;var end=flight.points.getLast();
+                        int samples=Math.max(1,(int)Math.ceil(start.distanceTo(end)*2));
+                        long carried=GhastInventory.have.getOrDefault(Items.STONE,0L);
+                        for(int sample=0;sample<=samples;sample++){
+                            move(start.lerp(end,(double)sample/samples));var eye=client.player.getEyePosition();
+                            for(var pos:List.copyOf(current(whole).keySet())){
+                                if(carried==0)break;
+                                if(blocks.containsKey(pos)||eye.distanceTo(Vec3.atCenterOf(pos))>client.player.blockInteractionRange()-.4)continue;
+                                check(pos.getY()==240 && GhastPlacement.rangeOnly(true,false,client.level.getBlockState(pos)),"invalid grouped receipt");
+                                acknowledged(whole,pos);carried--;placed++;
+                            }
+                        }
+                        GhastInventory.have=Map.of(Items.STONE,carried);flight.arrived=true;call(whole,"cruise",gear);flight.arrived=false;
+                        break;
+                    }
+                    check(target.getY()==240,"same-layer work silently changed its Y");
                     var eye=client.player.getEyePosition();var aim=Vec3.atCenterOf(target);
                     check(eye.distanceTo(aim)<=client.player.blockInteractionRange()-.4&&GhastPlacement.rangeOnly(true,false,client.level.getBlockState(target)),"simulated receipt violated the original fast-printer range contract");
                     acknowledged(whole,target);placed++;

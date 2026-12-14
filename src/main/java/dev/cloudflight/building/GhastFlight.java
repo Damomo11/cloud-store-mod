@@ -87,6 +87,7 @@ public final class GhastFlight {
     public boolean clearPath(HappyGhast mount,Vec3 from,Vec3 to){
         return clearPath(mount,from,to,.25);
     }
+    boolean clearLanding(HappyGhast mount,Vec3 point){return sweep(mount,point,point,.5);}
     /** Clearance around the corner and the first few blocks of its outgoing leg, including the rider. */
     double turnRoom(HappyGhast mount,Vec3 bend,Vec3 onward,double limit){
         if(limit<=0)return 0;
