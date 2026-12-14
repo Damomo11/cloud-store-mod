@@ -81,7 +81,8 @@ public final class GhastDeferredWork {
     }
     public void resolved(BlockPos pos){
         if(retryZone!=null && pos.getY()==retryLayer && retryZone.contains(pos))return;
-        var removed=entries.remove(pos);if(removed!=null){count(removed,-1);changed.add(pos);}
+        // Chunk scans reuse a mutable cursor. Record the immutable key before the cursor advances.
+        var removed=entries.remove(pos);if(removed!=null){count(removed,-1);changed.add(removed.pos());}
     }
     void holdRetryZone(int height,BuildZoneGrid.ZoneId zone){retryLayer=height;retryZone=zone;}
     int finishRetryZone(Predicate<BlockPos> confirmed){

@@ -44,7 +44,25 @@ public final class MapArtPipelineTest {
             }finally{journal.close();}
         }
     }
+    static void mutableScanCheckpoint(Path base)throws Exception{
+        var work=new GhastDeferredWork();
+        for(int x=0;x<600;x++)work.unverified(new BlockPos(x,80,0),"stone","已核对区域收到不同方块状态，保留待复核");
+        for(int x=0;x<142;x++)work.defer(new BlockPos(x,80,1),"lantern","missing support",false);
+        var journal=new GhastBuildJournal(base);
+        try{
+            var previous=journal.ledger(work);
+            for(var cursor:BlockPos.betweenClosed(0,80,0,599,80,0))work.resolved(cursor);
+            var header=journal.ledger(work);
+            journal.checkpoint(Map.of("deferredWork",header,"layer",80),List.of());
+            journal.flush();check(journal.failure().isEmpty(),"mutable scan checkpoint "+journal.failure());
+            var restored=GhastBuildJournal.readLedger(journal.directory(),GhastBuildJournal.readCheckpoint(journal.directory(),null).getAsJsonObject("deferredWork"));
+            check(restored.size()==142 && restored.failures()==0,"resolved chunk cells survived the checkpoint");
+            for(int x=0;x<142;x++)check(restored.excluded(new BlockPos(x,80,1)),"lost waiting cell "+x);
+            check(GhastBuildJournal.readLedger(journal.directory(),previous).size()==742,"previous scan revision changed");
+        }finally{journal.close();}
+    }
     static void largeCheckpoint(Path base)throws Exception{
+        mutableScanCheckpoint(base.resolve("mutable-scan"));
         var work=new GhastDeferredWork();
         for(int i=0;i<100001;i++)work.defer(new BlockPos(i,62,0),"stone","missing support",false);
         var journal=new GhastBuildJournal(base);
