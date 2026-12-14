@@ -485,7 +485,7 @@ class Archive:
             db.execute("""INSERT INTO shared_buildings VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET
               revision=excluded.revision,data=excluded.data,writer=excluded.writer,writer_name=excluded.writer_name,
               lease_until=excluded.lease_until,updated_at=excluded.updated_at,deleted=excluded.deleted""",
-                       (owner, pid, project["serverScope"], geometry, revision, canonical(project), user["uuid"], user["username"], now + 60 if active and not deleted else 0, updated, int(deleted)))
+                       (owner, pid, project["serverScope"], geometry, revision, canonical(project), user["uuid"], user["username"], now + 180 if active and not deleted else 0, updated, int(deleted)))
             db.execute("INSERT OR IGNORE INTO shared_members VALUES(?,?,?,?)", (owner, pid, user["uuid"], local))
             row = db.execute("SELECT * FROM shared_buildings WHERE owner=? AND id=?", (owner, pid)).fetchone()
             result = self.shared_view(db, row)

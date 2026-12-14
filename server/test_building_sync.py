@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import uuid
 
 import build_records as service
@@ -96,9 +97,29 @@ class BuildingSyncTests(unittest.TestCase):
         result = self.archive.shared_save(self.a, body)
         self.assertIs(type(result["leaseUntil"]), int)
         ttl = result["leaseUntil"] - dt.datetime.fromisoformat(result["updatedAt"]).timestamp()
-        self.assertGreater(ttl, 59)
-        self.assertLessEqual(ttl, 60)
+        self.assertGreater(ttl, 179)
+        self.assertLessEqual(ttl, 180)
         self.assertIs(type(self.archive.shared_list(self.b, self.server)["projects"][0]["leaseUntil"]), int)
+
+    def test_delayed_renewal_preserves_exclusive_building_until_expiry(self):
+        body = self.body()
+        body["active"] = True
+        with patch.object(service.time, "time", return_value=1000):
+            self.archive.shared_save(self.a, body)
+        body["revision"] = 1
+        with patch.object(service.time, "time", return_value=1075):
+            self.assertTrue(self.archive.shared_list(self.a, self.server)["projects"][0]["active"])
+            with self.assertRaises(service.SyncConflict):
+                self.archive.shared_save(self.b, body)
+            renewed = self.archive.shared_save(self.a, body)
+            self.assertEqual(renewed["leaseUntil"], 1255)
+        body["revision"] = 2
+        with patch.object(service.time, "time", return_value=1200):
+            with self.assertRaises(service.SyncConflict):
+                self.archive.shared_save(self.b, body)
+        with patch.object(service.time, "time", return_value=1256):
+            acquired = self.archive.shared_save(self.b, body)
+            self.assertEqual(acquired["writer"], self.b["uuid"])
 
     def test_handoff_and_compare_revision_prevent_old_progress_overwrite(self):
         body = self.body()
