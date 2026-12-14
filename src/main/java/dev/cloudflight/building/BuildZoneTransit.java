@@ -15,7 +15,7 @@ final class BuildZoneTransit {
     private final Deque<Vec3> detour=new ArrayDeque<>();
     private Vec3 entry, leg;
     private Escape escape;
-    private int seatSince, restSince, recoveries, searchAgain;
+    private int seatSince, restSince, recoveries, searchAgain, tightExits;
 
     BuildZoneTransit(GhastBuilder session){this.session=session;}
 
@@ -34,7 +34,7 @@ final class BuildZoneTransit {
         var zone=session.activeZone;var from=session.mount().position();
         entry=new Vec3(Math.clamp(from.x,zone.minX()+24.5,zone.maxX()-23.5),0,
             Math.clamp(from.z,zone.minZ()+24.5,zone.maxZ()-23.5));
-        discardLeg();seatSince=restSince=-1;recoveries=searchAgain=0;
+        discardLeg();seatSince=restSince=-1;recoveries=searchAgain=tightExits=0;
         session.printer.pause();session.flight.release();
         session.transition("zone_transit","准备分段转场 · "+zone);
     }
@@ -99,10 +99,32 @@ final class BuildZoneTransit {
         }
         if(!escape.done())return;
         if(escape.unloaded){escape=null;searchAgain=session.ticks+5;waitForChunks(zone);return;}
+        // Every swept edge includes the start. A wall inside the padding can reject even a step away.
+        if(escape.expanded==1 && tightExits<3 && leaveTightStart(mount,from,ceiling))return;
         var pos=escape.obstacle;
         session.faultEvent(BuildFaultLevel.FATAL_PAUSE,"zone_transit_blocked",Map.of("zone",zone.toString(),"layer",session.layer,
             "x",pos.getX(),"y",pos.getY(),"z",pos.getZ(),"searchNodes",escape.expanded));
         throw new IllegalStateException("区间通道在 ("+pos.toShortString()+") 被已建方块阻挡 · 目标分区 "+zone+"。请清理净空后继续施工");
+    }
+
+    private boolean leaveTightStart(HappyGhast mount,Vec3 from,double ceiling){
+        if(session.flight.transitClearance(mount,from) || !session.flight.pathLoaded())return false;
+        Vec3 exit=null;
+        for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){
+            if(x==0 && z==0)continue;
+            var candidate=from.add(x,0,z);
+            if((exit==null || distance(candidate)<distance(exit)) && session.flight.clearEntry(mount,candidate))
+                exit=candidate;
+        }
+        if(exit==null){
+            var up=from.add(0,1.5,0);
+            if(up.y>ceiling || !session.flight.clearTransitLift(mount,up))return false;
+            exit=up;
+        }
+        escape=null;
+        session.recordLocal("zone_transit_escape",Map.of("from",coords(from),"to",coords(exit),"attempt",++tightExits));
+        launch(mount,exit);
+        return true;
     }
 
     boolean recover(Throwable failure){

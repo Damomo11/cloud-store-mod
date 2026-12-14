@@ -16,6 +16,10 @@ final class SimZoneTransitSupplyTest {
     private static final BlockState STONE=Blocks.STONE.defaultBlockState();
 
     static void run(int limit)throws Throwable{
+        tightStart(limit,"wall");
+        tightStart(limit,"corner");
+        tightStart(limit,"shaft");
+        tightStart(limit,"capped");
         straightTransit(limit);
         supplyAndTransit(limit);
         blocked(limit,true);
@@ -51,6 +55,32 @@ final class SimZoneTransitSupplyTest {
                 for(int chunkX=(int)Math.floor(swept.minX)>>4;chunkX<=(int)Math.floor(swept.maxX)>>4;chunkX++)
                     check(World.hasChunk(chunkX,chunkZ),"leg was planned into an unloaded chunk: "+data);
         }
+    }
+    private static void tightStart(int limit,String fixture)throws Throwable{
+        var sim=setup("tight_transit_"+fixture,limit);
+        // Scaled happy ghast flush with quartz. Reproduce a wall, an inside corner, then a narrow open shaft.
+        double half=ghast.getBbWidth()*.5;
+        boolean wall=fixture.equals("wall"),capped=fixture.equals("capped");
+        float yaw=wall?-81.7f:13.22f;
+        rider.setYRot(yaw);ghast.setYRot(yaw);
+        position(new Vec3(30-half,LOW+(wall?1.296:1.267),wall?28.44:29.12));
+        blocks.put(new BlockPos(30,LOW+1,29),STONE);
+        if(!wall)for(int x=28;x<=30;x++)blocks.put(new BlockPos(x,LOW+1,30),STONE);
+        if(capped || fixture.equals("shaft"))for(int x=27;x<=30;x++)for(int z=27;z<=30;z++)
+            if(x==27||x==30||z==27||z==30)blocks.put(new BlockPos(x,LOW+1,z),STONE);
+        foot(new BlockPos(-100,LOW,29));sim.add(Items.STONE,1);
+        sim.journal.observe=(event,data)->{if(event.equals("zone_transit_leg"))safeLeg(data);};
+        if(capped){
+            blocks.put(new BlockPos(29,LOW+5,29),STONE);
+            sim.start();while(time<limit && GhastBuilder.active())sim.tick();
+            check(sim.count("zone_transit_blocked")==1 && sim.count("zone_transit_leg")==0 && collisions==0,
+                "a ceiling over the rider must prevent a vertical escape");
+            return;
+        }
+        sim.execute();
+        check(sim.count("zone_transit_escape")==1 && sim.count("zone_transit_blocked")==0 && collisions==0,
+            "tight transfer failed to regain clearance: "+fixture+" collisions="+collisions);
+        System.out.println("TIGHT_TRANSIT_OK fixture="+fixture);
     }
     private static void straightTransit(int limit)throws Throwable{
         var sim=setup("straight_transit",limit);

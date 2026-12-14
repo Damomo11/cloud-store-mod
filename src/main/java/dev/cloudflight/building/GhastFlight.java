@@ -126,6 +126,10 @@ public final class GhastFlight {
         return sweep(mount,from,to,bodyMargin,riderMargin,true);
     }
     boolean transitChunksLoaded(HappyGhast mount,Vec3 to){return sweep(mount,mount.position(),to,.25,.25,false);}
+    boolean transitClearance(HappyGhast mount,Vec3 at){return sweep(mount,at,at,.25);}
+    boolean clearTransitLift(HappyGhast mount,Vec3 to){
+        return sweep(mount,mount.position(),to,0) && transitClearance(mount,to);
+    }
     BlockPos pathObstacle(HappyGhast mount){
         if(pathBlockage==null)return BlockPos.containing(mount.position());
         for(var shape:mc.level.getBlockCollisions(mountBlockage?mount:mc.player,pathBlockage)){
@@ -289,7 +293,12 @@ public final class GhastFlight {
             if(transit)throw new GhastRecovery.Transient(GhastRecovery.Cause.CHUNK_UNLOADED,"分区转场前方区块尚未加载");
             return false;
         }
-        if(!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext)) {
+        // A short straight lift may start flush against a wall. Recheck the entire physical
+        // column and a padded landing on each upward step, never relax lateral clearance.
+        boolean blocked=!mc.level.noCollision(mount,next) || !mc.level.noCollision(mc.player,riderNext);
+        if(blocked && transit && step.y>0 && step.horizontalDistance()<1e-6 && delta.y<=1.5
+                && delta.horizontalDistance()<1e-6 && clearTransitLift(mount,goal))blocked=false;
+        if(blocked) {
             if(routeStart!=null && velocity.lengthSqr()>1e-6){
                 // The steering vector can point back at a wall while braking away from it.
                 var coastEnd=pos.add(velocity.scale(COAST_TICKS));
