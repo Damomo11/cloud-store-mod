@@ -108,6 +108,12 @@ class Handler(BaseHTTPRequestHandler):
             sid = 'fixture' + str(len(cls.sessions))
             cls.sessions[sid] = None
         if self.path == '/api/me':
+            if cls.mode == 'site-down':
+                self.reply({'ok': False, 'error': 'offline'}, status=503)
+                return
+            if cls.mode == 'bad-profile':
+                self.reply({'ok': True}, sid)
+                return
             if cls.mode == 'slow-me':
                 time.sleep(1)
             if cls.mode == 'expired':
@@ -121,10 +127,11 @@ class Handler(BaseHTTPRequestHandler):
             if cls.mode == 'wrong-user':
                 user = 'AnotherPlayer'
                 cls.mode = 'normal'
-            data = {'ok': True, 'loggedIn': user is not None, 'owners': [{'ownerUuid': 'fixture-owner', 'label': 'Fixture'}],
+            data = {'ok': True, 'loggedIn': user is not None, 'owners': [{'ownerUuid': 'fixture-owner', 'label': 'Fixture', 'type': 'personal'},
+                                                                      {'ownerUuid': 'vault:demo', 'label': '仓库:Demo', 'type': 'custom'}],
                     'defaultOwnerUuid': 'fixture-owner', 'botName': 'FixtureBot'}
             if user:
-                data['user'] = {'username': user, 'isAdmin': False}
+                data['user'] = {'username': user, 'uuid': 'fixture-owner', 'isAdmin': False}
             self.reply(data, sid)
         elif self.path == '/api/login/challenge' and self.command == 'POST':
             if cls.mode == 'failure':
@@ -148,11 +155,43 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == '/api/inventory/details' and cls.mode == 'compact':
             self.reply({'ok': True, 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone', 'metaJson': '{"components":[]}', 'detailsVersion': 'v1', 'shulkerContents': []}]}, sid)
         elif self.path.startswith('/api/inventory?'):
+            if cls.mode == 'inventory-down':
+                self.send_error(502)
+                return
+            if cls.mode == 'forbidden':
+                self.send_error(403)
+                return
+            if cls.mode == 'delta':
+                self.reply({'ok': True, 'format': 2, 'ownerUuid': 'fixture-owner', 'delta': True, 'baseRevision': 'good',
+                            'revision': 'next', 'removed': [], 'stats': {'totalAmount': 9, 'reservedAmount': 1},
+                            'items': [{'itemKey': 'minecraft:stone|a1b2c345', 'itemId': 'minecraft:stone', 'loose': 8, 'boxed': 4}]}, sid)
+                return
+            if cls.mode in ('stock', 'empty', 'missing', 'wrong-owner', 'partial', 'bad-count', 'bad-delta', 'bad-unchanged'):
+                owner = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)['owner'][0]
+                data = {'ok': True, 'format': 2, 'ownerUuid': owner, 'revision': 'good',
+                        'items': [{'itemKey': 'minecraft:stone|a1b2c345', 'itemId': 'minecraft:stone', 'loose': 14, 'boxed': 90}],
+                        'stats': {'totalAmount': 16, 'reservedAmount': 2}}
+                if cls.mode == 'empty':
+                    data.update(revision='zero', items=[], stats={'totalAmount': 0, 'reservedAmount': 0})
+                if cls.mode == 'missing':
+                    del data['items']
+                if cls.mode == 'wrong-owner':
+                    data['ownerUuid'] = 'other'
+                if cls.mode == 'partial':
+                    data['items'] = []
+                if cls.mode == 'bad-count':
+                    data['items'].append({'itemKey': 'bad', 'itemId': 'minecraft:dirt', 'boxed': -1})
+                if cls.mode == 'bad-delta':
+                    data.update(delta=True, baseRevision='different', revision='new', removed=[], items=[])
+                if cls.mode == 'bad-unchanged':
+                    data = {'ok': True, 'ownerUuid': owner, 'unchanged': True, 'revision': 'different'}
+                self.reply(data, sid)
+                return
             if cls.mode == 'compact':
                 if 'since=r1' in self.path:
-                    self.reply({'ok': True, 'unchanged': True, 'revision': 'r1'}, sid, compressed=True)
+                    self.reply({'ok': True, 'ownerUuid': 'fixture-owner', 'unchanged': True, 'revision': 'r1'}, sid, compressed=True)
                 else:
-                    self.reply({'ok': True, 'format': 2, 'revision': 'r1', 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone', 'displayName': 'Stone', 'loose': 32, 'boxed': 128, 'detailsVersion': 'v1', 'detailsPending': True}]}, sid, compressed=True)
+                    self.reply({'ok': True, 'ownerUuid': 'fixture-owner', 'format': 2, 'revision': 'r1', 'items': [{'itemKey': 'fixture-item', 'itemId': 'minecraft:stone', 'displayName': 'Stone', 'loose': 32, 'boxed': 128, 'detailsVersion': 'v1', 'detailsPending': True}]}, sid, compressed=True)
                 return
             if cls.mode == 'slow-inventory':
                 time.sleep(2)
@@ -166,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({'ok': False, 'error': 'invalid order'}, sid, 400)
             elif cls.mode == 'insufficient':
                 self.reply({'ok': False, 'error': '库存不足'}, sid, 409)
+            elif cls.mode == 'lost-receipt':
+                self.send_error(504)
             else:
                 self.reply({'ok': True, 'message': 'fixture order accepted'}, sid)
         else:

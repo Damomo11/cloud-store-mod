@@ -23,6 +23,7 @@ public final class Minecraft {
     public static final class Name { public String getString() { return "FixturePlayer"; } }
     public static final class Connection {
         public final List<String> commands = new ArrayList<>();
+        public Object getPlayerInfo(String name) { return null; }
         public void sendCommand(String command) { commands.add(command); }
     }
 }

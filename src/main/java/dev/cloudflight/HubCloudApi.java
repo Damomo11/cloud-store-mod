@@ -63,7 +63,19 @@ public final class HubCloudApi {
     JsonObject request(String route, JsonObject body) throws IOException, InterruptedException {
         if (!route.startsWith("/api/")) throw new IllegalArgumentException("无效的云仓接口");
         URI target = URI.create(base.toString().replaceAll("/+$", "") + route);
-        try { return exchange(target, body, true); }
+        try {
+            JsonObject response = exchange(target, body, true);
+            if (route.equals("/api/me") && !new JsonPrimitive(false).equals(response.get("loggedIn"))) {
+                if (!flag(response,"loggedIn") || !response.has("user") || !response.get("user").isJsonObject()
+                        || text(response.getAsJsonObject("user"),"username","").isBlank()
+                        || !response.has("owners") || !response.get("owners").isJsonArray())
+                    throw new IOException("云仓账户响应不完整");
+                for (var row : response.getAsJsonArray("owners"))
+                    if (!row.isJsonObject() || text(row.getAsJsonObject(),"ownerUuid","").isBlank())
+                        throw new IOException("云仓仓库列表不完整");
+            }
+            return response;
+        }
         catch (Rejected error) {
             // A server can be upgraded independently of the universal client.
             if (route.equals("/api/inventory/query") && error.status == 404)
@@ -117,11 +129,15 @@ public final class HubCloudApi {
             try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
             catch (RuntimeException error) {
                 String message = "云仓返回了无法识别的响应（HTTP " + response.statusCode() + "）";
+                if (response.statusCode() / 100 == 4) throw new Rejected(message);
                 if (response.statusCode() >= 502 && response.statusCode() <= 504) throw new Unreachable(message, error);
                 throw new IOException(message);
             }
-            if (response.statusCode() / 100 != 2 || !json.has("ok") || !json.get("ok").getAsBoolean())
-                throw new Rejected(text(json, "error", text(json, "message", "请求失败（HTTP " + response.statusCode() + "）")));
+            if (response.statusCode() / 100 != 2 || !flag(json, "ok")) {
+                var error = new Rejected(text(json, "error", text(json, "message", "请求失败（HTTP " + response.statusCode() + "）")));
+                error.status = response.statusCode();
+                throw error;
+            }
             return warehouse?ownTask(json):json;
         }
     }

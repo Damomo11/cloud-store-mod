@@ -163,6 +163,7 @@ public final class WarehouseLoginTest {
         awaitReady(warehouse);
         check(MC.connection.commands.size() == 1, "Joining without a session automatically sends one login challenge");
         check(!warehouse.preferences().sessionCookie.isEmpty(), "Only a verified session is saved");
+        refreshFailures(warehouse, directory);
         compactQueries(warehouse);
         cacheSwitching(warehouse);
         check(!new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Session survives a settings reload");
@@ -232,7 +233,7 @@ public final class WarehouseLoginTest {
         set(warehouse, "nextLoginAttempt", 0L); awaitReady(warehouse);
         check(MC.connection.commands.size() == 1, "HTTP 401 recovery verifies identity with a new challenge");
         mode("expired"); warehouse.watch(true); set(warehouse, "nextPoll", 0L); warehouse.tick();
-        await(warehouse, () -> !current.busy());
+        await(warehouse, () -> !current.busy() && !current.refreshingInventory());
         check(!warehouse.loggedIn() && (boolean)get(warehouse, "autoLoginPending"), "A logged-out me response during polling schedules login");
         set(warehouse, "nextLoginAttempt", 0L); awaitReady(warehouse);
         check(warehouse.loggedIn(), "Polling can recover a revoked session");
@@ -288,6 +289,87 @@ public final class WarehouseLoginTest {
     }
     private static String requestsUnchecked() {
         try { return requests(); } catch (Exception error) { throw new RuntimeException(error); }
+    }
+    private static void refreshFailures(HubWarehouse w, Path directory) throws Exception {
+        mode("stock"); w.refresh(); awaitReady(w);
+        var path = HubWarehouse.class.getDeclaredMethod("snapshotPath", String.class); path.setAccessible(true);
+        Path snapshot = (Path)path.invoke(w, w.owner());
+        var worker = (java.util.concurrent.ExecutorService)get(w, "worker");
+        worker.submit(() -> {}).get();
+        String good = Files.readString(snapshot);
+        long timestamp = (long)get(w, "stockAt");
+        String key = w.items().getFirst().key();
+        w.cart(w.items().getFirst(), 37);
+        int commands = MC.connection.commands.size(), orders = orderBodies().size();
+        var original = (HubCloudApi)get(w, "api");
+        var quick = new HubCloudApi(endpoint, java.time.Duration.ofMillis(600));
+        quick.session(original.session()); set(w, "api", quick);
+        mode("slow-inventory"); w.refresh();
+        await(w, () -> !w.busy() && !w.refreshingInventory());
+        check(w.botPickup() && w.status().contains("超时") && Files.readString(snapshot).equals(good)
+                && w.items().getFirst().amount() == 104, "Timeout replaced stock or blocked the bot");
+        set(w, "api", original);
+        for (String failure : new String[]{"missing", "wrong-owner", "partial", "bad-count", "bad-delta",
+                                           "bad-unchanged", "inventory-down", "bad-profile", "site-down"}) {
+            mode(failure); w.refresh();
+            await(w, () -> !w.busy() && !w.refreshingInventory());
+            worker.submit(() -> {}).get();
+            check(w.loggedIn() && !w.liveStock() && w.items().size() == 1 && w.items().getFirst().amount() == 104
+                    && w.cart().get(key) == 37L && timestamp == (long)get(w, "stockAt")
+                    && Files.readString(snapshot).equals(good), "Bad refresh changed inventory, cart or time: " + failure);
+        }
+        check(MC.connection.commands.size() == commands && orderBodies().size() == orders, "Refresh submitted an order");
+        check(w.botPickup() && w.canPickUp(), "Manual withdrawal is unavailable while the website is down");
+        w.withdrawFor("Pickup_02");
+        check(MC.connection.commands.size() == commands + 1 && MC.connection.commands.getLast().equals(
+                "msg FixtureBot !个人 取 *a1b2c3*37*-@Pickup_02") && w.cart().isEmpty() && orderBodies().size() == orders,
+                "Website failure did not route a single confirmed delegate order through the bot");
+        var offline = make(directory); reconnect(offline);
+        await(offline, () -> !offline.busy() && offline.canBrowse());
+        check(!offline.loggedIn() && offline.items().getFirst().amount() == 104, "Offline cache must not grant a web session");
+        offline.cart(offline.items().getFirst(), 5); offline.withdraw("", false);
+        check(MC.connection.commands.equals(java.util.List.of("msg FixtureBot !个人 取 *a1b2c3*5*")),
+                "Reconnecting during an outage should still allow one in-game withdrawal");
+        try { offline.deposit(); throw new AssertionError("Offline preview granted web access"); }
+        catch (IllegalStateException expected) { checks++; }
+        offline.cart(new HubWarehouse.Item("zero:minecraft:dirt", "minecraft:dirt", "Dirt", "", 0, 0, null), 4);
+        offline.cart(offline.items().getFirst(), 2); offline.withdraw("", false);
+        check(MC.connection.commands.getLast().equals("msg FixtureBot !个人 取 *minecraft:dirt*4*-*a1b2c3*2*"),
+                "An item absent from stale stock must use its own ID, not a source box key");
+        for (int i=0; i<15; i++) offline.setCartAmount("item:minecraft:test_"+i, 64);
+        try { offline.withdraw("", false); throw new AssertionError("Overlong chat order was submitted"); }
+        catch (IllegalStateException expected) {
+            check(MC.connection.commands.size() == 2 && offline.cart().size() == 15, "Truncated or lost a long order");
+        }
+        mode("stock"); reconnect(w); awaitReady(w);
+        mode("forbidden"); w.refresh(); await(w, () -> !w.refreshingInventory());
+        check(!w.botPickup() && !w.liveStock() && w.items().getFirst().amount() == 104,
+                "Access denial was mistaken for website downtime");
+        mode("delta"); w.refresh(); awaitReady(w);
+        check(w.items().getFirst().amount() == 12 && !w.botPickup(), "Valid delta failed to restore web inventory");
+        mode("stock");
+        w.selectOwner("vault:demo"); awaitReady(w);
+        w.setCartAmount(key, 12); mode("inventory-down"); w.refresh();
+        await(w, () -> !w.busy() && !w.refreshingInventory());
+        w.withdraw("", false);
+        check(MC.connection.commands.equals(java.util.List.of("msg FixtureBot !demo 取 *a1b2c3*12*")),
+                "Custom warehouse was silently replaced by the default");
+        w.selectOwner("fixture-owner"); mode("stock"); w.refresh(); awaitReady(w);
+        w.setCartAmount(key, 7); mode("lost-receipt"); w.withdraw("", false);
+        await(w, () -> !w.busy() && !w.refreshingInventory());
+        check(MC.connection.commands.size() == 1 && w.cart().get(key) == 7L && orderBodies().size() == orders + 1 && w.status().contains("勿重复下单"),
+                "Uncertain HTTP submission was retried or lost its cart");
+        mode("empty"); w.refresh(); awaitReady(w);
+        check(w.items().isEmpty() && w.cart().get(key) == 7L, "Valid empty stock should replace inventory but preserve cart");
+        mode("site-down"); w.refresh(); await(w, () -> !w.refreshingInventory());
+        check(w.items().isEmpty() && w.canPickUp(), "Verified empty inventory should remain empty on later failures");
+        mode("stock"); w.refresh(); awaitReady(w);
+        mode("slow-me"); w.refresh();
+        check(w.canPickUp(), "A slow profile refresh blocks a confirmed withdrawal");
+        w.withdraw("", false); await(w, () -> !w.busy());
+        check(w.cart().isEmpty() && orderBodies().size() == orders + 2 && MC.connection.commands.size() == 1,
+                "A slow profile refresh lost or duplicated the foreground order");
+        w.clearCart(); w.watch(false);
     }
     private static void compactQueries(HubWarehouse warehouse)throws Exception {
         mode("compact");warehouse.refresh();awaitReady(warehouse);

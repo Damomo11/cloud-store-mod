@@ -70,7 +70,7 @@ public final class WarehouseView implements HubView {
 
     private final List<HubButton> mutationButtons = new ArrayList<>();
     private HubButton inspectorCraftBtn;
-    private HubButton loginButton;
+    private HubButton loginButton, cartButton, withdrawButton;
     private EditBox delegateInput;
     private HubButton delegateButton;
     private final PlayerIdSuggestions delegateSuggestions = new PlayerIdSuggestions();
@@ -88,7 +88,7 @@ public final class WarehouseView implements HubView {
         this.shell = shell;
         this.mutationButtons.clear();
         this.inspectorCraftBtn = null;
-        this.loginButton = null;
+        this.loginButton = this.cartButton = this.withdrawButton = null;
         this.delegateInput = null;
         this.delegateButton = null;
         this.delegateTooltip = "";
@@ -378,9 +378,8 @@ public final class WarehouseView implements HubView {
             int delegateX = goX - DELEGATE_BUTTON_WIDTH - 4;
             initDelegateInput(x + 5, barY + 3, gridWidth - 10, 18);
             initDelegateButton(delegateX, buttonY, 18);
-            HubButton goBtn = shell.button("开始取货", goX, buttonY, goW, 18, HubButton.Variant.PRIMARY,
+            withdrawButton = shell.button(withdrawLabel(false), goX, buttonY, goW, 18, HubButton.Variant.PRIMARY,
                 () -> runCloud(() -> cloud.withdraw("", false)));
-            mutationButtons.add(goBtn);
             shell.button("查看清单", delegateX - viewW - 4, buttonY, viewW, 18, HubButton.Variant.GHOST, () -> {
                 state.warehouseTab = HubSessionState.WarehouseSubTab.CART;
                 shell.rebuildPreservingFocus();
@@ -478,7 +477,7 @@ public final class WarehouseView implements HubView {
         boolean zeroStock = selected.amount() <= 0 || selected.virtual();
         int remW = iw < 190 ? 54 : 64;
 
-        if (zeroStock) {
+        if (zeroStock && !cloud.botPickup()) {
             if (!isDefaultOwner) {
                 HubButton mkDef = shell.button("设为默认仓（合成必需）", ix, actY, iw, actH, HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault));
                 mutationButtons.add(mkDef);
@@ -490,14 +489,15 @@ public final class WarehouseView implements HubView {
                 mutationButtons.add(craftBtn);
             }
         } else {
-            String cartAction = cloud.cart().containsKey(selected.key()) ? "更新取货清单" : "加入取货清单";
-            HubButton addCart = shell.button(cartAction, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
+            String cartAction = zeroStock ? "按物品 ID 加入清单" : cloud.cart().containsKey(selected.key()) ? "更新取货清单" : "加入取货清单";
+            cartButton = shell.button(cartAction, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
                 long req = requireValidQuantity(stackSize, false);
                 if (req < 0) return;
-                runCloud(() -> cloud.cart(selected, req));
-                shell.showMessage("已加入清单：" + selected.name() + " ×" + req, false);
+                runCloud(() -> {
+                    cloud.cart(selected, req);
+                    shell.showMessage("已加入清单：" + selected.name() + " ×" + req, false);
+                });
             });
-            mutationButtons.add(addCart);
 
             long shortage = total > selected.amount() ? (total - selected.amount()) : 0L;
             String craftLabel = shortage > 0 ? ("合成缺口 (" + HubTheme.compactCount(shortage) + ")") : (iw < 190 ? "云端合成" : "云端合成此物品");
@@ -544,17 +544,15 @@ public final class WarehouseView implements HubView {
         initDelegateButton(ix, by, 21);
         int mainX = ix + DELEGATE_BUTTON_WIDTH + 4;
         int mainW = iw - DELEGATE_BUTTON_WIDTH - 4 - (cloud.cart().isEmpty() ? 0 : 52);
-        HubButton startWithdraw = shell.button(
-            cloud.cart().isEmpty() ? "开始取货" : ("开始取货 (" + cloud.cart().size() + ")"),
+        withdrawButton = shell.button(
+            withdrawLabel(false) + (cloud.cart().isEmpty() ? "" : " (" + cloud.cart().size() + ")"),
             mainX, by, mainW, 21,
             HubButton.Variant.PRIMARY,
             () -> runCloud(() -> cloud.withdraw("", false))
         );
-        startWithdraw.tooltip(cloud.cart().isEmpty()
+        withdrawButton.tooltip(cloud.cart().isEmpty()
             ? "先在上方将物品加入清单，再点击直接提交取货"
             : "立即向云仓机器人提交当前清单的取货请求");
-        startWithdraw.active = !cloud.busy() && !cloud.cart().isEmpty();
-        mutationButtons.add(startWithdraw);
 
         if (!cloud.cart().isEmpty()) {
             HubButton wdDep = shell.button("取后存", mainX + mainW + 4, by, 48, 21, HubButton.Variant.SECONDARY,
@@ -615,14 +613,18 @@ public final class WarehouseView implements HubView {
         return true;
     }
 
+    private String withdrawLabel(boolean tight) {
+        return cloud.botPickup() ? (tight ? "私聊取" : "私聊取货") : (tight ? "取货" : "开始取货");
+    }
+
     private void initDelegateButton(int x, int y, int h) {
         delegateButton = shell.button("代取", x, y, DELEGATE_BUTTON_WIDTH, h, HubButton.Variant.SECONDARY,
             () -> runCloud(() -> cloud.withdrawFor(delegateInput.getValue())));
-        delegateButton.tooltip("按当前清单取货并传送到所填的玩家 ID");
+        delegateButton.tooltip(cloud.botPickup() ? "私聊机器人取货并传送到所填的玩家 ID" : "按当前清单取货并传送到所填的玩家 ID");
     }
 
     private void updateDelegateButton() {
-        if (delegateButton != null) delegateButton.active = cloud.loggedIn() && !cloud.busy() && !cloud.cart().isEmpty()
+        if (delegateButton != null) delegateButton.active = cloud.canPickUp() && !cloud.cart().isEmpty()
             && HubWarehouse.validPlayerId(delegateInput.getValue());
     }
 
@@ -839,11 +841,10 @@ public final class WarehouseView implements HubView {
         int delegateX = ax + (part + 4) * 2;
         initDelegateButton(delegateX, ay, 20);
         int goX = delegateX + DELEGATE_BUTTON_WIDTH + 4;
-        HubButton wdBtn = shell.button((tight ? "取货" : "开始取货") + " (" + cloud.cart().size() + ")", goX, ay, ax + aw - goX, 20, HubButton.Variant.PRIMARY,
+        withdrawButton = shell.button(withdrawLabel(tight) + " (" + cloud.cart().size() + ")", goX, ay, ax + aw - goX, 20, HubButton.Variant.PRIMARY,
             () -> runCloud(() -> cloud.withdraw("", false)));
         mutationButtons.add(previewBtn);
         mutationButtons.add(wdDepBtn);
-        mutationButtons.add(wdBtn);
     }
 
     private void initCartPreviewPanel(int rightX, int y, int rightW, int h) {
@@ -984,12 +985,11 @@ public final class WarehouseView implements HubView {
     }
 
     private void updateMutationButtons() {
-        for (HubButton b : mutationButtons) {
-            if (b.getMessage().getString().startsWith("开始取货") && cloud.cart().isEmpty()) {
-                b.active = false;
-            } else {
-                b.active = !cloud.busy() && (b == loginButton || cloud.loggedIn());
-            }
+        for (HubButton b : mutationButtons) b.active = !cloud.busy() && (b == loginButton || cloud.loggedIn());
+        if (cartButton != null) cartButton.active = cloud.canPickUp();
+        if (withdrawButton != null) {
+            withdrawButton.active = cloud.canPickUp() && !cloud.cart().isEmpty();
+            if (cloud.botPickup()) withdrawButton.tooltip("网站刷新失败，按缓存清单私聊机器人，实际库存和权限由机器人核对");
         }
         updateDelegateButton();
     }
@@ -1113,7 +1113,7 @@ public final class WarehouseView implements HubView {
             HubTheme.text(g, font, selected.name(), ix + 23, y + 4, iw - 86, HubTheme.TEXT);
             String stockLine = selected.amount() > 0
                 ? ("可取 " + HubTheme.compactCount(selected.amount()) + "（散" + HubTheme.compactCount(selected.loose()) + " 盒" + HubTheme.compactCount(selected.boxed()) + "）")
-                : "库存 0 · 可直接云端合成";
+                : cloud.botPickup() ? "库存待机器人核对" : "库存 0 · 可直接云端合成";
             HubTheme.text(g, font, stockLine, ix + 23, y + 14, iw - 86, selected.amount() > 0 ? HubTheme.ACCENT : HubTheme.WARN);
         } else {
             HubTheme.icon(g, stack, ix, y + 6, 24);
@@ -1126,8 +1126,8 @@ public final class WarehouseView implements HubView {
                 HubTheme.text(g, font, "可取 " + String.format(Locale.ROOT, "%,d", selected.amount()) + " 件", ix + 6, y + 37, iw - 12, HubTheme.ACCENT);
                 HubTheme.text(g, font, "散装 " + selected.loose() + " · 盒内 " + selected.boxed(), ix + 6, y + 48, iw - 12, HubTheme.MUTED);
             } else {
-                HubTheme.text(g, font, "当前库存 0 · 可直接云端合成", ix + 6, y + 37, iw - 12, HubTheme.WARN);
-                HubTheme.text(g, font, "原料取自默认仓库散装库存", ix + 6, y + 48, iw - 12, HubTheme.MUTED);
+                HubTheme.text(g, font, cloud.botPickup() ? "库存待机器人核对" : "当前库存 0 · 可直接云端合成", ix + 6, y + 37, iw - 12, HubTheme.WARN);
+                HubTheme.text(g, font, cloud.botPickup() ? "按物品 ID 取货，不指定物品属性" : "原料取自默认仓库散装库存", ix + 6, y + 48, iw - 12, HubTheme.MUTED);
             }
         }
 
