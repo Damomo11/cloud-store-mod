@@ -230,10 +230,16 @@ public final class GhastSupply {
         if(stage.equals("replay")||stage.equals("requote"))stage="uncertain";
         explicitlyQueued=false;executionStarted=0;
         error="";retryUntil=0;retryReason=retryLabel="";queryRetries=0;next=0;deliveryWindow.reset();
-        if((statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)||failedWithdrawalForReview()&&fatal.equals(deliveryMessage)){
+        // An observed order cannot replay. A failure notice permits another
+        // status lookup on resume, never settlement without the server receipt.
+        boolean queryFailedOrder=trackedRequest&&observedOrder&&transfer==null&&!hasServerReceipt
+            &&deliveryKind==HubDeliveryReply.Kind.FAILED&&HubDeliveryReply.kind(deliveryMessage)==HubDeliveryReply.Kind.FAILED
+            &&(fatal.equals(deliveryMessage)||statusNeedsReview&&fatal.equals(pendingReviewMessage()));
+        if(queryFailedOrder||(statusNeedsReview&&deliveryKind!=HubDeliveryReply.Kind.FAILED)||reviewableFailure(fatal)||failedWithdrawalForReview()&&fatal.equals(deliveryMessage)){
             fatal="";statusNeedsReview=false;stage=trackedRequest&&!hasServerReceipt?"uncertain":"receive";
         }
     }
+    private String pendingReviewMessage(){return "云仓仍在核对交付和回库记录，已保留原取货单，未补发 · "+requestId;}
     private boolean failedWithdrawalForReview(){
         return originalOnly&&!trackedRequest&&deliveryKind==HubDeliveryReply.Kind.FAILED
             &&HubDeliveryReply.kind(deliveryMessage)==HubDeliveryReply.Kind.FAILED;
@@ -488,6 +494,7 @@ public final class GhastSupply {
                         stage="receive";next=now+(state.equals("queued")?1500:500);
                     }else{stage="uncertain";next=now+3000;}
                 }
+                case "needs_review" -> {statusNeedsReview=true;throw new IllegalStateException(pendingReviewMessage());}
                 case "no_delivery","delivered" -> {
                     if(explicitlyQueued){explicitlyQueued=false;executionStarted=now;}
                     hasServerReceipt=false;serverDelivered.clear();
@@ -495,6 +502,9 @@ public final class GhastSupply {
                     var delivered=receipt!=null && receipt.isJsonObject()?receipt.getAsJsonObject().get("delivered"):null;
                     if(delivered==null || !delivered.isJsonArray()){
                         statusNeedsReview=true;throw new IllegalStateException("原单回执损坏：receipt.delivered 缺失或不是数组，已保留原单 · "+requestId);
+                    }
+                    if(state.equals("no_delivery")&&!delivered.getAsJsonArray().isEmpty()){
+                        statusNeedsReview=true;throw new IllegalStateException("原单标记未交付，但回执含交付明细，已保留原单 · "+requestId);
                     }
                     var verified=new LinkedHashMap<Item,Long>();
                     for(var value:delivered.getAsJsonArray()){

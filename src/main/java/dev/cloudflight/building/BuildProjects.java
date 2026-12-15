@@ -357,14 +357,21 @@ public final class BuildProjects {
     private static com.google.gson.JsonObject readCheckpoint(Path journal)throws Exception {
         return GhastBuildJournal.readCheckpoint(checkedJournal(journal),null);
     }
-    static BuildZoneCheckpoint materialZoning(BuildProjectData.Project project)throws Exception {
+    record MaterialZoning(BuildZoneCheckpoint checkpoint,BuildMaterialResume edit) {}
+    static MaterialZoning materialZoning(BuildProjectData.Project project)throws Exception {
         if(project.journal().isEmpty())return null;
-        var saved=readCheckpoint(Path.of(project.journal()));
-        if(saved==null || !saved.has("zoning") || !project.sameMaterials(saved))return null;
+        var directory=checkedJournal(Path.of(project.journal()));
+        var inline=new GhastDeferredWork[1];
+        var saved=GhastBuildJournal.readCheckpoint(directory,inline);
+        if(saved==null || !saved.has("zoning"))return null;
         if(saved.has("projectId")&&!project.id().equals(HubCloudApi.text(saved,"projectId",""))
                 || !project.fingerprint().equals(HubCloudApi.text(saved,"projection","")))
             throw BuildZoneCheckpoint.invalid("工程或投影绑定不一致");
-        return BuildZoneCheckpoint.read(saved);
+        var checkpoint=BuildZoneCheckpoint.read(saved);
+        if(project.sameMaterials(saved) || checkpoint.indexPending())return new MaterialZoning(checkpoint,null);
+        var ledger=inline[0]!=null?inline[0]:saved.has("deferredWork")
+            ?GhastBuildJournal.readLedger(directory,saved.getAsJsonObject("deferredWork")):new GhastDeferredWork();
+        return new MaterialZoning(checkpoint,new BuildMaterialResume(project,saved,checkpoint,ledger));
     }
     static BuildZoneCheckpoint.LegacyResume legacyZoneResume(BuildProjectData.Project project,GhastProjectionPlan plan,BuildZoneCheckpoint current){
         if(project==null || !plan.zoned() || project.phase().equals("complete") || data().startLayer(project.id())!=null
@@ -645,7 +652,7 @@ public final class BuildProjects {
         if(Set.of("recovery_required","failed","completion_unverified").contains(outcome)&&action.has("message"))return (outcome.equals("completion_unverified")?"原任务已返回完成回执，需查询核对 · ":"机器人合成异常 · ")+action.get("message").getAsString()+(outcome.equals("recovery_required")?"；先处理机器人恢复，再核对原单":"");
         if(materialWork!=null&&materialWork.projectId().equals(id))return materialWork.status();
         if(materialPending(id))return "上次合成结果待核对，请先查询；不会自动重发";
-        if(data().check(id).has("unverifiedZones")&&!GhastBuilder.active())return "刷新将按施工起层重新核对现场，未加载区域按投影估算";
+        if(data().check(id).has("unverifiedZones")&&!GhastBuilder.active())return "刷新将按施工进度核对剩余材料，未加载区域按投影估算";
         if(zonePolicy(id).scopedMaterials())return reusableCheck(id)?"使用当前范围缓存 · 刷新库存无需重扫":"请按当前备料范围刷新库存";
         return reusableCheck(id)?"使用现场缓存 · 刷新库存不会重扫建筑":"首次扫描后保存现场需求，后续可主动重扫";
     }

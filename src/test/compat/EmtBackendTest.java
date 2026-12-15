@@ -170,8 +170,9 @@ public final class EmtBackendTest {
         var sim=new BuildSimEngine("emt_empty_hand",1,1000);var run=sim.run;var closed=Blocks.OAK_TRAPDOOR.defaultBlockState();
         blueprint.put(POS,closed.cycle(BlockStateProperties.OPEN));blocks.put(POS,closed);
         for(int slot=0;slot<36;slot++)sim.inventory.stock(slot,new ItemStack(Items.STONE));sim.park(64);
+        check(run.motion.stationaryPlacement(POS) && !run.executor.reserveSwitchSlot(),"full inventory trapdoor must keep the parked guide");
         run.executor.tickEmtCompanion();check(GhastBuilder.contains(POS) && run.cells.placeAttempts.isEmpty(),"companion stole EMT guide with full inventory");
-        sim.inventory.stock(3,ItemStack.EMPTY);check(!GhastBuilder.contains(POS),"both backends claimed empty hand");run.executor.tickEmtCompanion();run.executor.tickEmtCompanion();
+        sim.inventory.stock(3,ItemStack.EMPTY);check(!GhastBuilder.contains(POS) && !run.motion.stationaryPlacement(POS),"both backends claimed empty hand");run.executor.tickEmtCompanion();run.executor.tickEmtCompanion();
         check(run.cells.placeAttempts.getOrDefault(POS,0)==1 && run.cells.adjustmentBefore.get(POS)==closed && sim.count("place_intent")==1,"empty hand did not record exactly one send");run.printer.close();
     }
     private static void leverWithFullHotbar()throws Exception{

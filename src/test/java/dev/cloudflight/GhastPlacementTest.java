@@ -8,6 +8,7 @@ import me.aleksilassila.litematica.printer.guide.*;
 import me.aleksilassila.litematica.printer.printer.SchematicBlockContext;
 import me.aleksilassila.litematica.printer.printer.action.Action;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.*;
@@ -46,8 +47,12 @@ public final class GhastPlacementTest {
     private static void field(Object owner,Class<?> type,String name,Object value)throws Exception{
         var f=type.getDeclaredField(name);f.setAccessible(true);f.set(owner,value);
     }
+    private static final class TestChunkCache extends ClientChunkCache {
+        private TestChunkCache(ClientLevel level){super(level,0);}
+        @Override public boolean hasChunk(int x,int z){return chunksLoaded;}
+    }
     private static ClientLevel world()throws Exception{
-        // Skip ClientLevel construction and provide only the block/fluid reads used by vanilla placement.
+        // Use the same simulated availability for placement and the construction chunk cache.
         // Generated overrides avoid depending on a version-specific ClientLevel constructor signature.
         var writer=new ClassWriter(0);String owner="dev/cloudflight/GhastPlacementTestWorld";
         writer.visit(Opcodes.V21,Opcodes.ACC_PUBLIC|Opcodes.ACC_SUPER,owner,null,"net/minecraft/client/multiplayer/ClientLevel",null);
@@ -69,7 +74,9 @@ public final class GhastPlacementTest {
         clear.visitCode();clear.visitInsn(Opcodes.ICONST_1);clear.visitInsn(Opcodes.IRETURN);clear.visitMaxs(1,4);clear.visitEnd();
         var environment=writer.visitMethod(Opcodes.ACC_PUBLIC,"environmentAttributes","()Lnet/minecraft/world/attribute/EnvironmentAttributeSystem;",null,null);
         environment.visitCode();environment.visitMethodInsn(Opcodes.INVOKESTATIC,"dev/cloudflight/GhastPlacementTest","environmentAttributes","()Lnet/minecraft/world/attribute/EnvironmentAttributeSystem;",false);environment.visitInsn(Opcodes.ARETURN);environment.visitMaxs(1,1);environment.visitEnd();
-        writer.visitEnd();return (ClientLevel)memory().allocateInstance(MethodHandles.lookup().defineClass(writer.toByteArray()));
+        writer.visitEnd();var level=(ClientLevel)memory().allocateInstance(MethodHandles.lookup().defineClass(writer.toByteArray()));
+        field(level,ClientLevel.class,"chunkSource",memory().allocateInstance(TestChunkCache.class));
+        return level;
     }
     private static final class Placement extends BlockPlaceContext {
         Placement(ClientLevel world,LocalPlayer player,Direction support){this(world,player,support,Vec3.ZERO);}

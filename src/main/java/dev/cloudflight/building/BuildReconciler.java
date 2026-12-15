@@ -262,7 +262,9 @@ final class BuildReconciler {
             }
             if(!session.cells.missingSince.isEmpty() && !session.stock.hasLayerMaterial(have)){session.status="核对本批背包与切换中的快捷栏";return;}
         }
-        for(var e:session.cells.deferred.entries())if(session.cells.deferred.excluded(e.pos()) && MC.level.hasChunkAt(e.pos())){
+        var deferred=session.cells.deferred;
+        var relevant=session.plan.zoned()?deferred.entriesIn(session.retryingLayer?session.layer-1:session.layer,session.activeZone):deferred.entries();
+        for(var e:relevant)if(deferred.excluded(e.pos()) && session.plan.loaded(e.pos())){
             var row=session.cells.targets.get(e.pos().getY());
             if(!session.cells.pendingEvidence.contains(e.pos()) && row!=null && row.containsKey(e.pos())
                 && (!session.cells.deferred.failed(e.pos()) || session.cells.echoed.containsKey(e.pos()) && session.plan.matchesAt(e.pos(),row.get(e.pos()),session.cells.echoed.get(e.pos())))
@@ -355,7 +357,17 @@ final class BuildReconciler {
     }
     private void startZones(){
         var saved=session.savedZoning;
-        var legacy=session.explicitRepair||session.reconciling||GhastBuilder.pendingOrder()?null
+        var edit=session.plan.materialEdit;
+        if(edit!=null){
+            var result=edit.finish(session.plan);
+            session.cells.replacements.removeIf(pos->!edit.unchanged(session.plan,pos));
+            session.cells.materialShortages.removeIf(pos->!edit.unchanged(session.plan,pos));
+            saved=session.savedZoning=result.checkpoint();
+            session.cells.deferred=result.deferred();
+            session.plan.materialEdit=null;
+            session.recordLocal("material_progress_restored",Map.of("layer",saved.layer(),"verified",saved.verified(),"retained",session.cells.deferred.size()));
+        }
+        var legacy=edit!=null||session.explicitRepair||session.reconciling||GhastBuilder.pendingOrder()?null
             :BuildProjects.legacyZoneResume(BuildProjects.running(),session.plan,saved);
         if(legacy!=null){
             saved=legacy.checkpoint();session.cells.deferred=legacy.deferred();
@@ -502,7 +514,7 @@ final class BuildReconciler {
         }
         if(session.retryingLayer)session.cells.deferred.holdRetryZone(height,session.activeZone);
         loadScannedTargets();session.seedNativeRepairs();
-        session.cells.deferred.entries().forEach(entry->{
+        session.cells.deferred.entriesIn(height,session.activeZone).forEach(entry->{
             var pos=entry.pos();
             if(session.plan.zoneObserved(pos) && !session.cells.targets.getOrDefault(height,Map.of()).containsKey(pos))session.cells.deferred.resolved(pos);
         });

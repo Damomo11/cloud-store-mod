@@ -177,22 +177,27 @@ public final class GhastBuildJournal {
     }
     static GhastDeferredWork readLedger(Path directory,JsonObject header)throws Exception{
         if(!header.has("ledgerRevision"))return GhastDeferredWork.read(header);
-        var metadata=header.deepCopy();metadata.add("entries",new JsonArray());var result=GhastDeferredWork.read(metadata);
-        visitLedger(directory,header,result::restore);return result;
+        var result=new GhastDeferredWork();result.restoreHeader(header);
+        visitLedger(directory,header,result::restoreEntry);return result;
     }
-    @FunctionalInterface interface LedgerVisitor {void accept(JsonObject row)throws Exception;}
+    @FunctionalInterface interface LedgerVisitor {void accept(GhastDeferredWork.Entry row)throws Exception;}
     static void visitLedger(Path directory,JsonObject header,LedgerVisitor visitor)throws Exception{
         Path file=directory.resolve("index.sqlite");if(!Files.isRegularFile(file))throw new IllegalStateException("施工遗留索引缺失");
         int count=0;
+        long revision=header.get("ledgerRevision").getAsLong();
+        // The first checkpoint is a complete snapshot. There are no older deltas to merge.
+        String sql=revision==1
+            ?"SELECT x,y,z,wanted,reason,state FROM deferred WHERE revision=? AND state IS NOT NULL ORDER BY rowid"
+            :"SELECT d.x,d.y,d.z,d.wanted,d.reason,d.state FROM deferred d JOIN (SELECT x,y,z,max(revision) AS revision FROM deferred WHERE revision<=? GROUP BY x,y,z) latest USING(x,y,z,revision) WHERE d.state IS NOT NULL";
         try(var db=DriverManager.getConnection("jdbc:sqlite:"+file.toUri()+"?mode=ro");
-            var p=db.prepareStatement("SELECT d.x,d.y,d.z,d.wanted,d.reason,d.state FROM deferred d JOIN (SELECT x,y,z,max(revision) AS revision FROM deferred WHERE revision<=? GROUP BY x,y,z) latest USING(x,y,z,revision) WHERE d.state IS NOT NULL")){
-            long revision=header.get("ledgerRevision").getAsLong();
+            var p=db.prepareStatement(sql)){
             try(var s=db.createStatement();var latest=s.executeQuery("SELECT max(revision) FROM deferred")){
                 if(revision<1 || !latest.next() || latest.getLong(1)<revision)throw new IllegalStateException("施工遗留索引版本不完整");
             }
             p.setLong(1,revision);
-            try(var r=p.executeQuery()){while(r.next()){var row=new JsonObject();
-                row.addProperty("x",r.getInt(1));row.addProperty("y",r.getInt(2));row.addProperty("z",r.getInt(3));row.addProperty("wanted",r.getString(4));row.addProperty("reason",r.getString(5));row.addProperty("state",r.getString(6));visitor.accept(row);count++;
+            try(var r=p.executeQuery()){while(r.next()){
+                var pos=new BlockPos(r.getInt(1),r.getInt(2),r.getInt(3));
+                visitor.accept(new GhastDeferredWork.Entry(pos,r.getString(4),r.getString(5),r.getString(6)));count++;
             }}
         }
         if(count!=header.get("count").getAsInt())throw new IllegalStateException("施工遗留索引数量不一致");

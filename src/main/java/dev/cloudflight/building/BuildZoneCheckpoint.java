@@ -86,10 +86,11 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
         if(indexPending && (layer!=start(plan)||pass!=ZonePass.WORK||active!=null||!order.isEmpty()||!completed.isEmpty()
                 ||!seams.isEmpty()||!retryDone.isEmpty()||verified!=0||unverified!=0))throw invalid("未建索引却包含已施工进度");
     }
-    void checkOrder(GhastProjectionPlan plan){
+    void checkOrder(GhastProjectionPlan plan){checkOrder(plan,plan.counts);}
+    private void checkOrder(GhastProjectionPlan plan,BuildZoneIndex.Counts counts){
         checkBounds(plan);
         if(indexPending)return;
-        var indexed=plan.zonesAt(layer);var ordered=new HashSet<>(order);
+        var indexed=counts.zonesAt(layer);var ordered=new HashSet<>(order);
         if(!indexed.containsAll(completed)||!indexed.containsAll(seams)||!ordered.containsAll(retryDone)
                 || active!=null&&!ordered.contains(active))throw invalid("区号不属于该轮投影");
         var pending=new HashSet<>(ordered);
@@ -104,26 +105,29 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
                 pending.removeAll(completed);
             }
             case RETRY -> {
-                if(layer<=start(plan)||ordered.isEmpty()||!completed.equals(indexed)||!plan.zonesAt(layer-1).containsAll(ordered))throw invalid("补放区与上层进度不一致");
+                if(layer<=start(plan)||ordered.isEmpty()||!completed.equals(indexed)||!counts.zonesAt(layer-1).containsAll(ordered))throw invalid("补放区与上层进度不一致");
                 pending.removeAll(retryDone);
             }
             default -> throw invalid("未知施工轮次");
         }
         if(active!=null&&!pending.contains(active))throw invalid("活动区已经完结");
-        if(plan.unverifiedFrom(layer,completed)!=unverified)throw invalid("待核对区数不一致");
+        if(counts.unverifiedFrom(layer,completed)!=unverified)throw invalid("待核对区数不一致");
     }
     long validate(GhastProjectionPlan plan,GhastDeferredWork ledger,long total){
-        checkOrder(plan);
-        var indexed=plan.zonesAt(layer);
+        return validate(plan,ledger,total,plan.counts);
+    }
+    long validate(GhastProjectionPlan plan,GhastDeferredWork ledger,long total,BuildZoneIndex.Counts counts){
+        checkOrder(plan,counts);
+        var indexed=counts.zonesAt(layer);
         int expectedFrontier=pass==ZonePass.RETRY?layer:layer==start(plan)?Integer.MIN_VALUE:layer-1;
         if(ledger.completedThrough()!=expectedFrontier && !(layer==plan.maxY() && completed.equals(indexed) && ledger.completedThrough()==layer))
             throw invalid("遗留账本楼层不一致");
-        long expected=total-plan.targetsFrom(layer);
-        for(var zone:completed)expected+=plan.zoneTargets(layer,zone);
+        long expected=total-counts.targetsFrom(layer);
+        for(var zone:completed)expected+=counts.zoneTargets(layer,zone);
         var retryZones=new HashSet<>(retryDone);if(pass==ZonePass.RETRY&&active!=null)retryZones.add(active);
         for(var entry:ledger.entries()){
             int height=entry.pos().getY();var zone=ZoneId.of(entry.pos());
-            if(height<start(plan)||height>layer||plan.zoneTargets(height,zone)==0)throw invalid("遗留格不属于已施工范围");
+            if(height<start(plan)||height>layer||counts.zoneTargets(height,zone)==0)throw invalid("遗留格不属于已施工范围");
             if(height<layer||completed.contains(zone)){
                 if(entry.state().equals("route_pending"))throw invalid("已完结层区仍有原层待施工格");
                 expected--;
@@ -134,7 +138,7 @@ record BuildZoneCheckpoint(int layer,ZonePass pass,ZoneId active,Set<ZoneId> com
             }
         }
         if(pass==ZonePass.RETRY&&!retryZones.equals(new HashSet<>(order)))throw invalid("补放区顺序与遗留账本不一致");
-        long remaining=plan.unverifiedFrom(layer,completed);
+        long remaining=counts.unverifiedFrom(layer,completed);
         if(verified<0||verified!=expected)throw invalid("已确认格数与投影账本不一致");
         return remaining;
     }

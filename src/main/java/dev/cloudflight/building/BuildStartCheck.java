@@ -21,6 +21,7 @@ public final class BuildStartCheck {
     private long cloudStarted;
     private GhastProjectionPlan plan;
     private BuildZoneCheckpoint zoning;
+    private BuildMaterialResume materialEdit;
     private Integer startLayer;
     private AutoCloseable projection;
     private boolean done,requested,needsCraft,missingMaterials,cancelled,meRead,materialsComplete;
@@ -66,13 +67,15 @@ public final class BuildStartCheck {
                     if(policy.scopedMaterials())readMaterialCheckpoint();
                     plan=new GhastProjectionPlan(project,null,zoning!=null||policy.buildByLayers()||policy.materialByLayers(),startLayer);
                     if(plan.zoned()&&!policy.scopedMaterials()&&!project.phase().equals("complete"))readMaterialCheckpoint();
+                    if(materialEdit!=null)materialEdit.begin(plan);
                     if(!plan.zoned())plan.materialLedger=BuildProjects.materialLedger(project);
                     rows.add(new Row("通过","投影绑定","按工程位置临时核算，结束后恢复原投影状态"));
                 }
             }
             if(!sceneReady){
                 if(!plan.done()){plan.tick();status=plan.progress();if(!plan.done())return;}
-                var legacy=BuildProjects.legacyZoneResume(project,plan,zoning);
+                if(materialEdit!=null)zoning=materialEdit.finish(plan).checkpoint();
+                var legacy=materialEdit==null?BuildProjects.legacyZoneResume(project,plan,zoning):null;
                 if(legacy!=null){zoning=legacy.checkpoint();materialScope.addProperty("legacyResumeLayer",zoning.layer());}
                 if(zoning!=null)try{
                     zoning.checkOrder(plan);
@@ -130,7 +133,10 @@ public final class BuildStartCheck {
     }
     private static boolean nonempty(JsonElement value){return value!=null&&!value.isJsonNull()&&(value.isJsonArray()? !value.getAsJsonArray().isEmpty():value.isJsonObject()?!value.getAsJsonObject().isEmpty():true);}
     private void readMaterialCheckpoint(){
-        try{zoning=BuildProjects.materialZoning(project);}catch(Exception error){invalidMaterialCheckpoint(error);}
+        try{
+            var saved=BuildProjects.materialZoning(project);
+            if(saved!=null){zoning=saved.checkpoint();materialEdit=saved.edit();}
+        }catch(Exception error){invalidMaterialCheckpoint(error);}
     }
     private void invalidMaterialCheckpoint(Exception error){rows.add(new Row("提示","备料范围","未采用分区断点，按起始层预览；施工存档未改动 · "+FlightClient.message(error)));}
     private void supportWarning(long count){if(count>0)rows.add(new Row("提示","原图支撑",count+" 格在原图中也缺少支撑，可能需要现场基础或前置支撑；仍保留为待完成，不会忽略验收"));}

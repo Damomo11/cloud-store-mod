@@ -22,8 +22,38 @@ final class SimZoneResumeTest {
     private static final BlockPos FIRST_RETRY=new BlockPos(33,LOW,29),SECOND_RETRY=new BlockPos(35,LOW,29);
 
     static void run(int limit)throws Throwable {
+        retainedCounts();partialView(limit);
         activeWork(limit);pendingOrder(limit);startLayer(limit,false,false);startLayer(limit,false,true);startLayer(limit,true,true);migrateLegacy(limit);
         System.out.println("ZONE_RESUME_OK: work, zone_transit, seam, deferred_retry, unresolved original, legacy and explicit start; closed ledgers");
+    }
+    private static void retainedCounts(){
+        var ledger=new GhastDeferredWork();
+        var a=new BlockPos(-1,LOW,-64);var b=new BlockPos(-64,LOW,-1);var zone=ZoneId.of(a);
+        ledger.defer(a,"stone","waiting",false);ledger.defer(a,"stone","failed",true);
+        ledger.keepOnLayer(b,"stone");ledger.unverified(a.above(),"stone","unverified");
+        ledger.defer(a.east(),"stone","other zone",true);
+        check(ledger.retainedIn(LOW,zone)==2 && ledger.retainedIn(LOW+1,zone)==1,"replaced or pending entry counted incorrectly");
+        var restored=GhastDeferredWork.read(ledger.snapshot());
+        restored.resolved(a);restored.resolved(a);restored.resolved(b);
+        check(restored.retainedIn(LOW,zone)==0 && restored.retainedIn(LOW+1,zone)==1
+            && restored.retainedIn(LOW,ZoneId.of(a.east()))==1,"restored counts drifted across a zone boundary");
+    }
+    private static void partialView(int limit)throws Exception {
+        var sim=fixture(limit,"zone_partial_view");
+        var far=stone(157,LOW,29);var high=stone(29,LOW+1,29);blocks.put(high,blueprint.get(high));
+        // ClientLevel on 26.3 reports even absent chunks as present.
+        World.assumeLoaded=true;
+        try{
+            sim.start();var plan=sim.run.plan;while(!plan.done())plan.tick();
+            check(mc.level.hasChunkAt(far)&&!mc.level.getChunkSource().hasChunk(9,1),"invalid partial-view fixture");
+            check(plan.preflightUnverifiedZones()==1 && plan.materialStart()==LOW,"unseen lower zone skipped at auto start");
+            check(!plan.chunksReady(ZoneId.of(far)) && plan.chunksReady(NEAR),"zone readiness ignored client cache");
+            viewRadius=-1;
+            var whole=new GhastProjectionPlan();while(!whole.done())whole.tick();
+            check(whole.materialStart()==LOW+1,"fully observed floor failed to advance");
+            viewRadius=4;whole.materialScope(null,false);
+            check(whole.materialStart()==LOW,"cache eviction during indexing skipped a lower floor");
+        }finally{World.assumeLoaded=false;}
     }
     private static BuildSimEngine fixture(int limit,String name)throws Exception {
         var sim=new BuildSimEngine(name,1,limit);

@@ -49,10 +49,15 @@ final class BuildPlacementExecutor {
         }
         return Items.AIR;
     }
+    boolean canAdjustMoving(BlockState wanted,BlockState actual){
+        // Leave a full-inventory trapdoor to the original parked guide if no safe hand exists.
+        return GhastBuildTools.cruiseAdjustment(wanted,actual) && (!(wanted.getBlock() instanceof TrapDoorBlock)
+            || GhastInventory.emptySlots()>0 || switchTool()!=Items.AIR);
+    }
     boolean reserveSwitchSlot(){
         if(GhastInventory.emptySlots()>1 || switchTool()!=Items.AIR)return false;
         for(var entry:run.cells.current.entrySet()){
-            if(!GhastBuildTools.cruiseAdjustment(entry.getValue(),mc.level.getBlockState(entry.getKey())))continue;
+            if(!canAdjustMoving(entry.getValue(),mc.level.getBlockState(entry.getKey())))continue;
             if(GhastInventory.emptySlots()==0)throw noSwitchHand();
             return true;
         }
@@ -63,7 +68,7 @@ final class BuildPlacementExecutor {
     }
     boolean ownsAdjustment(BlockState wanted,BlockState actual){
         if(run.mapArt())return false;
-        if(GhastBuildTools.cruiseAdjustment(wanted,actual))return true;
+        if(canAdjustMoving(wanted,actual))return true;
         var item=GhastBuildTools.adjustmentItem(wanted,actual);
         var block=wanted.getBlock();
         return item!=null && (item==Items.WATER_BUCKET || item==Items.BUCKET || item==Items.AIR && canUseEmptyHand()
@@ -155,6 +160,11 @@ final class BuildPlacementExecutor {
                 run.faultEvent(BuildFaultLevel.LOCAL_RECOVER,"printer_protocol_silent_cell",Map.of("position",pos.toShortString(),"wanted",wanted.toString(),"attempts",BuildCellLedger.MAX_SILENT_V3));
             }
             var kind=GhastBlockInteraction.difference(wanted,actual);
+            // A neighbouring block can itself become a safe alternative face once it is placed.
+            if(actual.canBeReplaced() && GhastPlacement.interactiveLanternSupport(player,pos,wanted)
+                    && run.placeable(pos,wanted) && !run.canClickFrom(pos,wanted,eye)){
+                run.deferPlacement(pos,"灯笼支撑面会触发交互，当前没有安全侧面，留待补放");continue;
+            }
             if(companion && !ownsAdjustment(wanted,actual)){skipped(pos,"handled_by_printer");continue;}
             if(kind==GhastBlockInteraction.Kind.MATCH)continue;
             if(kind==GhastBlockInteraction.Kind.CONTEXT){run.deferUnchanged(pos,"需要外部环境或生成条件");continue;}
@@ -162,10 +172,18 @@ final class BuildPlacementExecutor {
             if(run.cells.placeAttempts.getOrDefault(pos,0)>=8){run.deferUnchanged(pos,"连续8次交互未取得进展");continue;}
             boolean adjust=kind==GhastBlockInteraction.Kind.USE || kind==GhastBlockInteraction.Kind.FLUID;
             if(adjust){
-                if(!parked && (run.mapArt() || !GhastBuildTools.cruiseAdjustment(wanted,actual))){skipped(pos,"needs_stop");continue;}
+                boolean movingClick=!run.mapArt() && canAdjustMoving(wanted,actual);
+                if(!parked && !movingClick){skipped(pos,"needs_stop");continue;}
+                if(!parked && wanted.getBlock() instanceof TrapDoorBlock){
+                    var mount=run.mount();
+                    if(!run.motion.placementClears(pos,wanted,mount.position())
+                            || !run.motion.placementClears(pos,wanted,mount.position().add(mount.getDeltaMovement()))){
+                        skipped(pos,"trapdoor_clearance");continue;
+                    }
+                }
                 var item=run.stock.interactionItem(wanted,actual);
                 if(item==null){run.deferUnchanged(pos,"没有安全的状态交互");continue;}
-                if(item==Items.AIR && !canUseEmptyHand() && GhastBuildTools.cruiseAdjustment(wanted,actual)){
+                if(item==Items.AIR && !canUseEmptyHand() && movingClick){
                     if(!inventoryReady() || switchedTick==run.ticks || mc.player.isSecondaryUseActive())continue;
                     item=switchTool();if(item==Items.AIR)throw noSwitchHand();
                 }

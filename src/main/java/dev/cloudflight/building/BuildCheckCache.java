@@ -9,7 +9,7 @@ public final class BuildCheckCache {
     static final List<String> MATERIAL_SCOPE_FIELDS=List.of("materialScope","materialZoneCount","materialScopeSummary","materialScopeZones","materialScopeTargets","materialScopeFallback","materialStartZone","legacyResumeLayer","zoneObserved");
     private BuildCheckCache(){}
     public static String sceneKey(BuildProjectData.Project p){
-        String key=(p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();
+        String key=(p.type()==BuildProjectData.Type.MAP_ART?"map|":p.journal().isEmpty()?"":"deferred-v2|")+p.journal()+"|"+p.confirmed()+"|"+p.remaining();
         if(!p.placement().has("materialRules"))return key;
         var rules=new TreeMap<>(p.materialRules().asMap());
         return key+"|"+UUID.nameUUIDFromBytes(rules.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -24,7 +24,8 @@ public final class BuildCheckCache {
     public static boolean stock(JsonObject check,String scope,String owner){return stock(check,scope,owner,BuildProjectData.ZonePolicy.DEFAULT);}
     public static boolean stock(JsonObject check,String scope,String owner,BuildProjectData.ZonePolicy policy){return matchesMaterialScope(check,policy)&&flag(check,"materialsComplete")&&fresh(check)&&scope.equals(HubCloudApi.text(check,"scope",""))&&owner.equals(HubCloudApi.text(check,"owner",""));}
     public static boolean matchesMaterialScope(JsonObject check,BuildProjectData.ZonePolicy policy){
-        if(check.has("unverifiedZones")&&!flag(check,"zoneObserved"))return false;
+        if(check.has("unverifiedZones")&&(!flag(check,"zoneObserved")
+                ||HubCloudApi.text(check,"sceneKey","").startsWith("deferred|")))return false;
         String mode=HubCloudApi.text(check,"materialScope","all");
         boolean fallback=flag(check,"materialScopeFallback");
         return !flag(check,"materialRangeInvalid") && (!policy.scopedMaterials()||check.has("materialZoneCount")) && materialZoneCount(check)==policy.materialZoneCount()

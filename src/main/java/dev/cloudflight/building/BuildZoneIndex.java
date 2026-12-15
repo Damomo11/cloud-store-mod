@@ -1,5 +1,6 @@
 package dev.cloudflight.building;
 
+import dev.cloudflight.building.BuildZoneGrid.ZoneId;
 import fi.dy.masa.litematica.schematic.container.LitematicaBlockStateContainer;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.litematica.util.PositionUtils;
@@ -16,9 +17,23 @@ import net.minecraft.world.phys.AABB;
 final class BuildZoneIndex {
     interface Cell { void accept(BlockPos position,BuildZoneGrid.ZoneId zone,BlockState state); }
 
+    static final class Counts {
+        final NavigableMap<Integer,Map<ZoneId,Integer>> zonesByLayer=new TreeMap<>();
+        boolean add(int height,ZoneId zone){
+            return zonesByLayer.computeIfAbsent(height,key->new LinkedHashMap<>()).merge(zone,1,Integer::sum)==1;
+        }
+        Set<ZoneId> zonesAt(int height){return zonesByLayer.getOrDefault(height,Map.of()).keySet();}
+        int zoneTargets(int height,ZoneId zone){return zonesByLayer.getOrDefault(height,Map.of()).getOrDefault(zone,0);}
+        long targetsFrom(int start){return zonesByLayer.tailMap(start,true).values().stream().flatMap(row->row.values().stream()).mapToLong(Integer::longValue).sum();}
+        long unverifiedFrom(int height,Set<ZoneId> completed){
+            return zonesByLayer.tailMap(height,true).values().stream().mapToLong(Map::size).sum()-completed.size();
+        }
+    }
+
     private record Region(AABB box,LitematicaBlockStateContainer blocks,BlockPos east,BlockPos south,boolean hasTargets,
                           Mirror mirror,Mirror subMirror,Rotation rotation,BuildMaterialRules rules) {
-        BlockState state(BlockPos pos){
+        BlockState state(BlockPos pos){return rules.apply(source(pos));}
+        BlockState source(BlockPos pos){
             int blockX=pos.getX(),blockZ=pos.getZ();
             int dx=blockX-(int)box.minX,dz=blockZ-(int)box.minZ;
             int rx=(int)box.maxX-1-blockX,rz=(int)box.maxZ-1-blockZ;
@@ -26,7 +41,7 @@ final class BuildZoneIndex {
             if(!target(state))return state;
             if(mirror!=Mirror.NONE)state=state.mirror(mirror);
             if(subMirror!=Mirror.NONE)state=state.mirror(subMirror);
-            return rules.apply(rotation==Rotation.NONE?state:state.rotate(rotation));
+            return rotation==Rotation.NONE?state:state.rotate(rotation);
         }
         private static int axis(BlockPos direction,int dx,int dz,int rx,int rz){
             return switch(direction.getX()) {case 1 -> dx;case -1 -> rx;default -> direction.getZ()==1?dz:rz;};
@@ -73,7 +88,8 @@ final class BuildZoneIndex {
         chunks=placement.getTouchedChunks().iterator();
     }
 
-    boolean tick(Cell accept){
+    boolean tick(Cell accept){return tick(accept,null);}
+    boolean tick(Cell accept,BuildMaterialResume edit){
         long until=System.nanoTime()+2_500_000L;
         do{
             for(int count=0;count<256;count++){
@@ -87,19 +103,24 @@ final class BuildZoneIndex {
                     if(regionIndex<chunkRegions.size())cells=chunkRegions.get(regionIndex++).cells(chunk);
                 }
                 var pos=cells.next();visited++;
-                var state=chunkRegions.get(regionIndex-1).state(pos);
-                if(target(state) && !overwritten(chunkRegions,regionIndex,pos))accept.accept(pos,zone,state);
+                var region=chunkRegions.get(regionIndex-1);
+                var raw=region.source(pos);
+                if(!target(raw) || overwritten(chunkRegions,regionIndex,pos))continue;
+                var state=region.rules.apply(raw);
+                if(edit!=null)edit.observe(pos,zone,raw,state);
+                if(target(state))accept.accept(pos,zone,state);
             }
         }while(System.nanoTime()<until);
         return false;
     }
     // Read the original region outside the printer's current projection window.
-    BlockState stateAt(BlockPos pos){
+    BlockState stateAt(BlockPos pos){return stateAt(pos,false);}
+    BlockState stateAt(BlockPos pos,boolean source){
         var candidates=regionsAt(new ChunkPos(pos.getX()>>4,pos.getZ()>>4));
         for(int i=candidates.size()-1;i>=0;i--){
             var region=candidates.get(i);
             if(!region.box().contains(pos.getX(),pos.getY(),pos.getZ()))continue;
-            var state=region.state(pos);
+            var state=source?region.source(pos):region.state(pos);
             if(state!=null&&!state.is(Blocks.STRUCTURE_VOID))return state;
         }
         return Blocks.AIR.defaultBlockState();

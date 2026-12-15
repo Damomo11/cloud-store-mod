@@ -49,6 +49,36 @@ public final class GhastSupplyDeliveryTest {
         try{live.tick();throw new AssertionError("new live failure was silently retried without original-order review");}catch(IllegalStateException expected){check(live.pending()&&cloud.requests==0&&cloud.posts==0,"live failure was resubmitted");}
         System.out.println("FAILED_ORDER_REVIEW_OK terminal failure categories, zero/partial pickup, fresh active/idle proof, stable receipt, no reissue, unrelated fatal, live failure and sender/recipient protection");
     }
+    static void trackedSnapshotFailure()throws Exception{
+        var cloud=FlightClient.instance().cloud;
+        var saved=start().checkpoint();String id=UUID.randomUUID().toString();
+        String failure="操作失败：没有收到当前容器完整的服务端快照。";
+        saved.addProperty("requestId",id);saved.addProperty("observedOrder",true);saved.addProperty("trackedRequest",true);
+        saved.addProperty("deliveryKind","FAILED");saved.addProperty("deliveryMessage",failure);saved.addProperty("fatal",failure);
+        int mutations=cloud.mutations;cloud.delivered=0;cloud.statusReceipt=null;
+        for(String status:List.of("needs_review","not_found","no_delivery")){
+            cloud.trackedStatus=status;cloud.delivered=status.equals("no_delivery")?8:0;
+            var original=GhastSupply.recover(saved);original.tick();
+            var held=original.checkpoint();
+            check(original.pending()&&!original.ready()&&held.get("statusNeedsReview").getAsBoolean()
+                &&id.equals(cloud.lastBody.get("requestId").getAsString())&&cloud.mutations==mutations,
+                "ambiguous tracked failure was not held against the original id: "+status);
+            if(status.equals("needs_review"))saved=held;
+        }
+        cloud.trackedStatus="no_delivery";cloud.delivered=0;
+        var resolved=GhastSupply.recover(saved);int writes=GhastBuilder.persisted;
+        GhastBuilder.allowNewIntent=true;
+        try{resolved.tick();}finally{GhastBuilder.allowNewIntent=false;}
+        check(resolved.pending()&&!resolved.ready()&&GhastBuilder.persisted==writes+1&&cloud.mutations==mutations
+            &&resolved.checkpoint().getAsJsonObject("serverDelivered").isEmpty(),"missing empty receipt or skipped idle check");
+        set(resolved,"next",0L);resolved.tick();
+        var window=get(resolved,"deliveryWindow");long stable=System.currentTimeMillis()-6000;
+        set(window,"idleAt",stable);set(window,"changeAt",stable);set(resolved,"next",0L);resolved.tick();
+        check(resolved.ready()&&!resolved.pending()&&cloud.mutations==mutations&&(long)get(resolved,"receivedCount")==0,
+            "a confirmed empty receipt could not close without resubmission");
+        cloud.trackedStatus="";
+        System.out.println("TRACKED_SNAPSHOT_REVIEW_OK original id, no resubmission, conflict held, verified empty receipt");
+    }
     static void capturedCraftWindowOrder(java.nio.file.Path fixtures)throws Exception{
         for(long amount:new long[]{0,16}){
             start();var cloud=FlightClient.instance().cloud;
@@ -292,7 +322,7 @@ public final class GhastSupplyDeliveryTest {
         try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
-        failedReviewedOrder();capturedCushionOrder(java.nio.file.Path.of(args[0]));capturedCraftWindowOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
+        failedReviewedOrder();trackedSnapshotFailure();capturedCushionOrder(java.nio.file.Path.of(args[0]));capturedCraftWindowOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
         captured.addProperty("fatal","机器人任务已结束，但实物仍未收齐，原单已保留，未补发 · 已收 566/629 · ");

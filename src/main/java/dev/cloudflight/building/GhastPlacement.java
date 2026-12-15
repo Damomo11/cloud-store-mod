@@ -74,6 +74,11 @@ public final class GhastPlacement {
             || state.getMenuProvider(level,pos)!=null;
     }
     static boolean bypassesSupport(LocalPlayer player){return !player.isPassenger() && player.isSecondaryUseActive();}
+    static boolean interactiveLanternSupport(LocalPlayer player,BlockPos pos,BlockState wanted){
+        if(!(wanted.getBlock() instanceof LanternBlock) || !player.isPassenger())return false;
+        var base=pos.relative(support(wanted));
+        return player.level().hasChunkAt(base) && interactiveSupport(player,base);
+    }
     static boolean onlyInteractiveSupports(LocalPlayer player,BlockPos pos){
         if(bypassesSupport(player))return false;
         var world=player.level();boolean found=false;

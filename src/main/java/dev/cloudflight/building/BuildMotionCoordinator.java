@@ -291,11 +291,12 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         var neighbor=session.nearby(eye,null,reach).filter(e->session.cells.missed.contains(e.getKey()) && !session.cells.localTried.contains(e.getKey())
             && !session.freshIntent(e.getKey()) && session.stock.inspectWork(e,have)==GhastBuilder.Work.READY
             && eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))<reach*reach
+            && !preserveClick(e.getKey(),MC.level.getBlockState(e.getKey()))
             && placementClears(e.getKey(),e.getValue(),session.mount().position())
             && session.canClickFrom(e.getKey(),e.getValue(),eye))
             .min(Comparator.comparingDouble(e->eye.distanceToSqr(Vec3.atCenterOf(e.getKey()))));
         if(neighbor.isEmpty())return false;
-        session.liveTarget=retryTarget=neighbor.get().getKey();session.priorityTarget=null;session.lastProgress=session.ticks;return true;
+        session.liveTarget=retryTarget=neighbor.get().getKey();session.priorityTarget=null;return true;
     }
     boolean planMissed(boolean duringLeg){
         if(session.retryingLayer||session.finishingLayer||session.liveTarget!=null||workRoute==null||session.cells.missed.isEmpty())return false;
@@ -313,7 +314,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             // A newly mined block with a future pass keeps its original turn.
             if(workRoute.owner(p)>=stop || preserveClick(p,MC.level.getBlockState(p)))continue;
             // A placement echo can turn a passed cell into a one-click adjustment before this tick's printer runs.
-            if(duringLeg && session.onPass(p) && GhastBuildTools.cruiseAdjustment(wanted,MC.level.getBlockState(p))
+            if(duringLeg && session.onPass(p) && session.executor.canAdjustMoving(wanted,MC.level.getBlockState(p))
                     && session.canClickFrom(p,wanted,MC.player.getEyePosition()))continue;
             var center=LayerWorkRoute.point(p);
             if(next!=null){
@@ -740,7 +741,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     private boolean stationaryPlacement(BlockPos pos,BlockState actual){
         var wanted=session.targetAt(pos);
         if(!session.mapArt() && wanted!=null && actual.is(wanted.getBlock())){
-            if(GhastBuildTools.cruiseAdjustment(wanted,actual))return false;
+            if(session.executor.canAdjustMoving(wanted,actual))return false;
             // Loose layers and vines are replaceable, but topping them up still needs a precise click.
             if(GhastBuildTools.adjustmentItem(wanted,actual)!=null)return true;
         }
@@ -758,13 +759,14 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             if(other==null || GhastPlacement.support(other)==null || !session.onPass(p)
                     || session.freshIntent(p) || session.cells.placeAttempts.containsKey(p)
                     || !session.placeable(p,other) || session.usesAirProtocol(p,other)
-                    || !MC.level.getBlockState(p).canBeReplaced())continue;
+                    || !MC.level.getBlockState(p).canBeReplaced()
+                    || GhastPlacement.interactiveLanternSupport(MC.player,p,other) && !session.canClickFrom(p,other,MC.player.getEyePosition()))continue;
             if(session.stock.hasWorkMaterial(Map.entry(p,other),GhastInventory.counts(false)))return true;
         }
         return false;
     }
     boolean allowsPlacementMotion(BlockPos pos,BlockState actual){
-        if(preserveClick(pos,actual))return false;
+        if(session.trapdoorCooling(session.targetAt(pos),actual) || preserveClick(pos,actual))return false;
         return !stationaryPlacement(pos,actual) || !(continuous && session.phase().equals("cruise")
             || session.phase().equals("print") && session.mount().getDeltaMovement().lengthSqr()>.0004);
     }
@@ -891,7 +893,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         for(var e:moving){
             var p=e.getKey();
             // An in-place toggle is serviced by the companion this tick, outside the material queue.
-            if(GhastBuildTools.cruiseAdjustment(e.getValue(),MC.level.getBlockState(p)) || preserveClick(p,MC.level.getBlockState(p)))continue;
+            if(session.executor.canAdjustMoving(e.getValue(),MC.level.getBlockState(p)) || preserveClick(p,MC.level.getBlockState(p)))continue;
             double radius=LayerSweep.radius(reach,eye.y-p.getY()-.5,0);
             double distance=LayerSweep.untilExit(from,end,onward,LayerWorkRoute.point(p),radius);
             if(Double.isFinite(distance)){

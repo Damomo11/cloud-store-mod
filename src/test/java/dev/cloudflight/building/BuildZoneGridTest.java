@@ -8,8 +8,25 @@ import net.minecraft.server.Bootstrap;
 
 public final class BuildZoneGridTest {
     private static void check(boolean condition,String reason){if(!condition)throw new AssertionError(reason);}
-    public static void main(String[] args){
-        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
+    private static void editedLedger()throws Exception {
+        var journal=new GhastBuildJournal(java.nio.file.Files.createTempDirectory("zoned-rule-edit-"));
+        try{
+            var before=new GhastDeferredWork();before.completed(88);
+            for(int x=0;x<600;x++)before.defer(new BlockPos(x,80,1),"target","failed",true);
+            before.defer(new BlockPos(601,88,1),"retry","later",false);
+            var original=journal.ledger(before);
+            var after=before.forMaterials(89,80,pos->pos.getX()>=160);
+            var adjusted=journal.ledger(after);
+            journal.flush();check(journal.failure().isEmpty(),journal.failure());
+            var old=GhastBuildJournal.readLedger(journal.directory(),original);
+            var saved=GhastBuildJournal.readLedger(journal.directory(),adjusted);
+            check(old.size()==601 && saved.size()==441 && saved.completedThrough()==88,"adjustment damaged ledger revision");
+            check(!saved.recorded(new BlockPos(159,80,1)) && saved.recorded(new BlockPos(160,80,1)),"omitted entry resurrected");
+            check(!saved.failed(new BlockPos(601,88,1)) && saved.recorded(new BlockPos(601,88,1)),"unrelated retry lost");
+        }finally{journal.close();}
+    }
+    public static void main(String[] args)throws Exception{
+        SharedConstants.tryDetectVersion();Bootstrap.bootStrap();editedLedger();
         var box=BuildZoneGrid.box(new BlockPos(-64,10,64),new BlockPos(-1,14,127));
         check(!new BuildZoneGrid(List.of(box),chunk->true).zoned(),"fully loaded single aligned zone should use the fast path");
         check(new BuildZoneGrid(List.of(box),chunk->chunk.x()!=-2).zoned(),"unloaded source chunk must be visited");

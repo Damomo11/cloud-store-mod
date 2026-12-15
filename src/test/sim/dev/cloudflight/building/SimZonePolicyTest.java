@@ -27,6 +27,7 @@ final class SimZonePolicyTest {
             layerSeamAndRetry(limit);
             materialScopes(limit);
             materialEdits(limit);
+            resumeAfterEdit(limit,true);resumeAfterEdit(limit,false);
         }finally{BuildProjects.project=null;BuildProjects.store=null;}
         System.out.println("ZONE_POLICY_OK single/fixed/unlimited runs, durable pauses, cross-layer material windows and bounded conserved receipts");
     }
@@ -58,6 +59,7 @@ final class SimZonePolicyTest {
         sim.newSession();
         BuildProjects.store=new BuildProjectData(sim.journal.snapshot.resolveSibling("projects.json"));
         sim.run.resetZonePolicy();
+        sim.run.startLayer=BuildProjects.store.startLayer(BuildProjects.project.id());
         check(sim.run.sessionCompletedZones==0,"continued run inherited an old quota count");
         sim.run.restoreCheckpoint(checkpoint,sim.journal.snapshot.getParent(),null,false);sim.run.beginCheckpointWork();
     }
@@ -144,6 +146,67 @@ final class SimZonePolicyTest {
         }
         complete(sim);
         check(sim.delivered==4&&sim.debited==4,"layer resume duplicated supply");
+    }
+    private static void resumeAfterEdit(int limit,boolean omit)throws Throwable {
+        var sim=fixture(limit);
+        var near=new BuildZoneGrid.ZoneId(0,0);var far=new BuildZoneGrid.ZoneId(1,0);
+        target(30,LOW,29,Blocks.STONE);
+        target(92,LOW,29,Blocks.DIAMOND_ORE);
+        target(95,LOW,29,Blocks.DIAMOND_ORE);
+        target(30,LOW+1,29,Blocks.COBBLESTONE);
+        target(91,LOW+1,29,Blocks.STONE);
+        target(94,LOW+1,29,Blocks.DIAMOND_ORE);
+        target(155,LOW+1,29,Blocks.DIAMOND_ORE);
+        target(92,LOW+2,29,Blocks.OAK_PLANKS);
+        blocks.put(new BlockPos(30,LOW+1,29),Blocks.COBBLESTONE.defaultBlockState());
+        blocks.put(new BlockPos(92,LOW,29),Blocks.DIAMOND_ORE.defaultBlockState());
+        start(sim,ZonePolicy.DEFAULT);
+        var plan=sim.run.plan;while(!plan.done())plan.tick();
+        var id=BuildProjects.project.id();
+        BuildProjects.store.startLayer(id,LOW);
+        var ledger=new GhastDeferredWork();ledger.completed(LOW);
+        ledger.defer(new BlockPos(95,LOW,29),"diamond","failed",true);
+        var saved=new BuildZoneCheckpoint(LOW+1,GhastProjectionPlan.ZonePass.WORK,far,Set.of(near),Set.of(),
+            BuildZoneGrid.orderForLayer(near,plan.zonesAt(LOW+1)),Set.of(),3,plan.unverifiedFrom(LOW+1,Set.of(near)),LOW,false);
+        saved.validate(plan,ledger,plan.targetsFrom(LOW));
+        var checkpoint=new JsonObject();checkpoint.addProperty("projectId",id);checkpoint.addProperty("projection",plan.fingerprint());
+        checkpoint.addProperty("layer",saved.layer());checkpoint.add("zoning",new Gson().toJsonTree(saved.fields()));
+        checkpoint.add("deferredWork",ledger.snapshot());
+        var rules=omit?BuildMaterialRules.change(new JsonObject(),"minecraft:diamond_ore",BuildMaterialRules.OMIT)
+            :BuildMaterialRules.change(new JsonObject(),"minecraft:oak_planks","minecraft:birch_planks");
+        BuildProjects.store.materialRules(id,rules);BuildProjects.project=BuildProjects.store.get(id);
+        var pending=checkpoint.deepCopy();pending.addProperty("unresolvedOrder",true);
+        try{new GhastBuilder().restoreCheckpoint(pending,sim.journal.snapshot.getParent(),null,false);throw new AssertionError("changed pending order accepted");}
+        catch(IllegalStateException expected){check(expected.getMessage().contains("原单"),"wrong pending order error");}
+        restart(sim,checkpoint);
+        GhastBuilder.checkpoint();
+        var during=saved(sim);
+        check(!BuildProjects.project.sameMaterials(during) && BuildZoneCheckpoint.read(during).equals(saved),
+            "pause during reindex saved old progress with new material rules");
+        restart(sim,during);
+        waitFor(sim,()->sim.run.zonePass!=null,"material edit restore");
+        var next=sim.run.zoning();
+        check(next.layer()==LOW+1 && far.equals(next.active()) && next.completed().equals(Set.of(near)),
+            "material edit lost layer, active zone or completed work: "+next);
+        check(next.verified()==(omit?2:3) && sim.run.cells.deferred.size()==(omit?0:1),"omitted target still credited or deferred");
+        check(next.order().size()==(omit?2:3) && next.unverified()==(omit?2:3),"zone accounting after edit "+next);
+        next.validate(sim.run.plan,sim.run.cells.deferred,sim.run.totalTargets);
+        var demand=sim.run.plan.previewDemand();
+        check(demand.getOrDefault(Items.STONE,0L)==1 && !demand.containsKey(Items.COBBLESTONE)
+            && demand.getOrDefault(Items.DIAMOND_ORE,0L)==(omit?0:2)
+            && demand.getOrDefault(omit?Items.OAK_PLANKS:Items.BIRCH_PLANKS,0L)==1,"completed work in material bill "+demand);
+        GhastBuilder.checkpoint();
+        var updated=saved(sim);
+        check(BuildProjects.project.sameMaterials(updated),"new checkpoint lost material rules");
+        restart(sim,updated);waitFor(sim,()->sim.run.zonePass!=null,"second material resume");
+        check(sim.run.zoning().equals(next) && sim.run.plan.previewDemand().equals(demand),"second resume lost progress");
+        if(omit){
+            BuildProjects.store.materialRules(id,new JsonObject());BuildProjects.project=BuildProjects.store.get(id);
+            restart(sim,updated);waitFor(sim,()->sim.run.zonePass!=null,"reintroducing omitted targets");
+            check(sim.run.layer==LOW && sim.run.zoning().completed().equals(Set.of(near))
+                && !sim.run.zoning().completed().contains(far),"restored targets silently skipped");
+        }
+        GhastBuilder.pause("测试结束");
     }
     private static void materialEdits(int limit)throws Throwable {
         var rules=BuildMaterialRules.change(new JsonObject(),"minecraft:diamond_ore",BuildMaterialRules.OMIT);

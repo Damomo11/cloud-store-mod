@@ -8,11 +8,16 @@ import net.minecraft.world.level.block.state.BlockState;
 /** Additional supplies for the printer's ordinary block interactions. */
 public final class GhastBuildTools {
     private GhastBuildTools() {}
-    /** A click on the installed block, with no change of collision, material or aim. */
+    static boolean openTrapdoor(BlockState wanted){
+        return wanted!=null && wanted.getBlock() instanceof TrapDoorBlock && !wanted.is(Blocks.IRON_TRAPDOOR)
+            && wanted.getValue(TrapDoorBlock.OPEN) && !wanted.getValue(TrapDoorBlock.POWERED);
+    }
+    /** A single in-place interaction. The executor also checks trapdoor clearance before clicking. */
     static boolean cruiseAdjustment(BlockState wanted,BlockState actual){
         if(wanted==null || wanted==actual || !actual.is(wanted.getBlock()))return false;
         var block=wanted.getBlock();
-        return (block instanceof LeverBlock || block instanceof RepeaterBlock || block instanceof ComparatorBlock
+        return (block instanceof TrapDoorBlock && toggleOnly(wanted,actual)
+                || block instanceof LeverBlock || block instanceof RepeaterBlock || block instanceof ComparatorBlock
                 || block instanceof NoteBlock || block instanceof DaylightDetectorBlock || block instanceof CopperGolemStatueBlock
                 || wanted.is(Blocks.REDSTONE_WIRE)) && GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.USE;
     }

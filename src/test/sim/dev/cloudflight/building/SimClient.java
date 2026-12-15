@@ -102,7 +102,13 @@ public final class SimClient {
         }
         writer.visitEnd();return type.cast(allocate(MethodHandles.lookup().defineClass(writer.toByteArray())));
     }
+    public static final class ClientChunks {
+        public static boolean hasChunk(int x,int z){return World.hasChunk(x,z);}
+    }
     public static final class World {
+        static boolean assumeLoaded;
+        private static ClientChunkCache cache;
+        public static ClientChunkCache getChunkSource(){return cache;}
         private static final net.minecraft.world.scores.Scoreboard scoreboard=new net.minecraft.world.scores.Scoreboard();
         public static net.minecraft.world.scores.Scoreboard getScoreboard(){return scoreboard;}
         public static net.minecraft.world.flag.FeatureFlagSet enabledFeatures(){return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;}
@@ -116,7 +122,7 @@ public final class SimClient {
         }
         public static BlockState getBlockState(BlockPos pos){
             if(readingServer)return BuildSimEngine.active.serverState(pos);
-            return viewRadius>=0 && !hasChunkAt(pos)?Blocks.AIR.defaultBlockState():blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());
+            return viewRadius>=0 && !hasChunk(pos.getX()>>4,pos.getZ()>>4)?Blocks.AIR.defaultBlockState():blocks.getOrDefault(pos,Blocks.AIR.defaultBlockState());
         }
         public static BlockEntity getBlockEntity(BlockPos pos){return blockEntities.get(pos);}
         public static FluidState getFluidState(BlockPos pos){return getBlockState(pos).getFluidState();}
@@ -125,7 +131,7 @@ public final class SimClient {
             return (viewRadius<0 || Math.abs(chunkX-(rider.getBlockX()>>4))<=viewRadius && Math.abs(chunkZ-(rider.getBlockZ()>>4))<=viewRadius)
                 && !unloaded.contains(GhastProjectionPlan.chunkKey(chunkX,chunkZ));
         }
-        public static boolean hasChunkAt(BlockPos pos){return hasChunk(pos.getX()>>4,pos.getZ()>>4);}
+        public static boolean hasChunkAt(BlockPos pos){return assumeLoaded||hasChunk(pos.getX()>>4,pos.getZ()>>4);}
         public static int getMinY(){return -64;}
         public static int getHeight(){return 384;}
         public static LevelLightEngine getLightEngine(){return daylight;}
@@ -253,6 +259,7 @@ public final class SimClient {
         var unsafe=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");unsafe.setAccessible(true);memory=(sun.misc.Unsafe)unsafe.get(null);
         mc=device(Minecraft.class,Client.class);field(Minecraft.class,"instance").set(null,mc);set(mc,"gameThread",Thread.currentThread());
         mc.level=device(ClientLevel.class,World.class);border=new WorldBorder();
+        World.cache=device(ClientChunkCache.class,ClientChunks.class);
         daylight=new LevelLightEngine(new LightChunkGetter(){
             public BlockGetter getLevel(){return mc.level;}
             public LightChunk getChunkForLighting(int chunkX,int chunkZ){return null;}

@@ -109,10 +109,11 @@ public final class GhastBuilder {
         if(savedZoning!=null){
             if(plan!=null && !plan.fingerprint().equals(next.fingerprint()))throw BuildZoneCheckpoint.invalid("投影位置或变换已改变");
             savedZoning.checkBounds(next);
+            if(plan!=null && plan.materialEdit!=null)plan.materialEdit.begin(next);
         }else if(startLayer!=null && (!next.zoned()||startLayer<next.minY()||startLayer>next.maxY()))
             throw new IllegalArgumentException("起始层必须在投影的 Y"+next.minY()+"–"+next.maxY()+" 内");
         cells.pendingEvidence.forEach(next::requireEcho);
-        for(var entry:cells.deferred.entries())if(!next.zoned() && cells.deferred.failed(entry.pos())){
+        if(!next.zoned())for(var entry:cells.deferred.entries())if(cells.deferred.failed(entry.pos())){
             var pos=entry.pos();var wanted=cells.targets.getOrDefault(pos.getY(),Map.of()).get(pos);
             if(wanted==null || !hasMatchingEcho(pos,wanted))next.requireEcho(pos);
         }
@@ -241,7 +242,19 @@ public final class GhastBuilder {
         return first==second || first.getBlockPos().equals(second.getBlockPos()) && first.getDirection()==second.getDirection()
             && first.isInside()==second.isInside() && first.getLocation().equals(second.getLocation());
     }
+    private int lastOpenTrapdoorTick=-1;
+    private long lastOpenTrapdoorTime;
+    // Catch-up ticks can be dispatched back to back. Only a sent placement starts the gap.
+    boolean trapdoorCooling(BlockState wanted,BlockState actual){
+        if(lastOpenTrapdoorTick<0 || wanted==null || !(wanted.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock)
+                || !actual.canBeReplaced())return false;
+        long elapsed=BuildTime.now()-lastOpenTrapdoorTime;
+        return ticks==lastOpenTrapdoorTick || elapsed>=0 && elapsed<50;
+    }
     void recordClick(BlockPos pos,BlockState adjustment,boolean protocol,Item item,BlockHitResult hit,int slot){
+        if(adjustment==null && GhastBuildTools.openTrapdoor(targetAt(pos))){
+            lastOpenTrapdoorTick=ticks;lastOpenTrapdoorTime=BuildTime.now();
+        }
         if(stock.returns!=null)stock.returns.used(item,BuildTime.now());
         int attempt=cells.recordIntent(pos,ticks,adjustment,protocol);
         if(mapSession.sampleIntent(attempt)){
@@ -385,10 +398,10 @@ public final class GhastBuilder {
     void restoreCheckpoint(JsonObject saved,Path directory,GhastDeferredWork inline,boolean repair)throws Exception {
         boolean pending=saved!=null && dev.cloudflight.HubCloudApi.flag(saved,"unresolvedOrder");
         var current=BuildProjects.running();if(current==null)current=BuildProjects.selected();
-        if(saved!=null && current!=null && !current.sameMaterials(saved)){
-            if(pending)throw new IllegalStateException("原单材料规则发生变化，请先恢复原规则核对取货");
-            // Old layer counts and retry positions describe other targets. Recount from the site.
-            saved=null;
+        boolean edited=saved!=null && current!=null && !current.sameMaterials(saved);
+        if(edited){
+            if(pending || current.unresolvedOrder())throw new IllegalStateException("原单材料规则发生变化，请先恢复原规则核对取货");
+            if(repair || !saved.has("zoning") || current.type()!=BuildProjectData.Type.BUILDING)saved=null;
         }
         if(saved!=null && (!repair || pending))savedZoning=BuildZoneCheckpoint.read(saved);
         rescan();
@@ -408,6 +421,8 @@ public final class GhastBuilder {
         }
         if((!plan.zoned() && (!repair || pending) || savedZoning!=null) && saved.has("deferredWork"))
             cells.deferred=inline!=null?inline:GhastBuildJournal.readLedger(directory,saved.getAsJsonObject("deferredWork"));
+        if(edited && savedZoning!=null && !savedZoning.indexPending())
+            new BuildMaterialResume(current,saved,savedZoning,cells.deferred).begin(plan);
         if(saved.has("replacementCells"))for(var value:saved.getAsJsonArray("replacementCells"))cells.replacements.add(BlockPos.of(value.getAsLong()));
         if(saved.has("materialShortages"))for(var value:saved.getAsJsonArray("materialShortages"))cells.materialShortages.add(BlockPos.of(value.getAsLong()));
         if(savedZoning!=null){layer=savedZoning.layer();confirmed=verifiedBlocks=savedZoning.verified();}
@@ -840,7 +855,7 @@ public final class GhastBuilder {
             && (pos.getY()<layer || pos.getY()==layer&&completedZones.contains(zone));
     }
     void reviewChecked(BlockPos pos,BuildZoneGrid.ZoneId zone,BlockState wanted){
-        if(previouslyChecked(pos,zone)&&MC.level.hasChunkAt(pos))
+        if(previouslyChecked(pos,zone)&&plan.loaded(pos))
             checkedEcho(pos,wanted,MC.level.getBlockState(pos));
     }
     private void checkedEcho(BlockPos pos,BlockState wanted,BlockState actual){
@@ -853,7 +868,7 @@ public final class GhastBuilder {
         }
     }
     public static void chunkSnapshot(int x,int z){
-        var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
+        var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.getChunkSource().hasChunk(x,z))return;
         run.motion.sceneChanged(x,z);
         if(run.mapSession.chunk(x,z))return;
         if(run.plan.zoned()&&run.plan.done()&&run.zonePass!=null&&run.savedZoning==null)
@@ -896,6 +911,11 @@ public final class GhastBuilder {
             record("printer_protocol_rejected",Map.of("position",p.toShortString(),"wanted",expected.toString(),
                 "actual",state.toString(),"attempt",run.cells.placeAttempts.get(p)));
         if(receipt.expected()){
+            // A matching server update can precede the release of the local trapdoor prediction.
+            // Keep duplicate clicks suppressed until prune sees both states agree or the receipt window expires.
+            if(matches && receipt.timed() && expected.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
+                    && run.cells.current.containsKey(p) && GhastBuildTools.toggleOnly(expected,MC.level.getBlockState(p)))
+                run.cells.intentTick.put(p.immutable(),run.ticks);
             if(receipt.advanced())run.lastProgress=run.ticks;
             if(receipt.repeatedFailure()){
                 run.deferUnchanged(p,"两次原生放置得到相同错误状态 · "+GhastBlockInteraction.outstanding(expected,state));return;
@@ -952,7 +972,9 @@ public final class GhastBuilder {
     public static void checkpoint() {
         var run=instance;if(run==null || run.journal==null)return;
         var state=new LinkedHashMap<String,Object>();
-        if(!run.plan.rules.empty())state.put("materialRules",run.plan.rules.snapshot());
+        // A pause during indexing must keep the old frontier and its original rules together.
+        var savedRules=run.plan.materialEdit==null?run.plan.rules:run.plan.materialEdit.previous;
+        if(!savedRules.empty())state.put("materialRules",savedRules.snapshot());
         if(run.stock.returns!=null)state.put("buildReturns",run.stock.returns.save());
         state.put("machine",run.machine.snapshot());state.put("phase",run.phase());state.put("status",run.status);state.put("projection",run.plan.fingerprint());state.put("mount",run.mountId.toString());
         var project=BuildProjects.running();if(project!=null){state.put("projectId",project.id());state.put("projectName",project.name());}

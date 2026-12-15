@@ -45,6 +45,8 @@ public final class GhastProjectionPlan {
     void requireEcho(BlockPos pos){if(!zoned())requiredEchoes.computeIfAbsent(chunkKey(pos.getX()>>4,pos.getZ()>>4),key->new HashSet<>()).add(pos);}
     Set<BlockPos> requiredEchoes(int chunkX,int chunkZ){return requiredEchoes.getOrDefault(chunkKey(chunkX,chunkZ),Set.of());}
     static long chunkKey(int x,int z){return ((long)x<<32)^(z&0xffffffffL);}
+    // ClientLevel.hasChunk can report true even when the client cache has no block data.
+    boolean loaded(BlockPos pos){return world.getChunkSource().hasChunk(pos.getX()>>4,pos.getZ()>>4);}
     List<BlockPos> chunkTargets(int x,int z){return sourceChunks.getOrDefault(chunkKey(x,z),List.of());}
     private static boolean includes(AABB box,BlockPos pos){return box.contains(pos.getX(),pos.getY(),pos.getZ());}
     boolean contains(BlockPos pos){
@@ -61,7 +63,7 @@ public final class GhastProjectionPlan {
     void reconcileReceipts(Map<BlockPos,BlockState> receipts,Set<BlockPos> pendingEvidence){
         for(var receipt:receipts.entrySet()){
             var pos=receipt.getKey();var wanted=wantedAt(pos);if(wanted==null)continue;
-            var actual=world.hasChunkAt(pos)?world.getBlockState(pos):null;
+            var actual=loaded(pos)?world.getBlockState(pos):null;
             if(actual!=null && matchesAt(pos,wanted,receipt.getValue()) && matchesAt(pos,wanted,actual)){
                 pendingEvidence.remove(pos);var row=targets.get(pos.getY());
                 if(row!=null && row.remove(pos)!=null && row.isEmpty())targets.remove(pos.getY());
@@ -81,7 +83,8 @@ public final class GhastProjectionPlan {
     private final BuildZoneGrid grid;
     private final int firstWorkY;
     private BuildZoneIndex zoneIndex;
-    private NavigableMap<Integer,Map<ZoneId,Integer>> zonesByLayer;
+    final BuildZoneIndex.Counts counts=new BuildZoneIndex.Counts();
+    BuildMaterialResume materialEdit;
     private Map<Item,Long> offlineDemand;
     private static final class ZoneEstimate {
         final Map<BlockState,long[]> missing=new HashMap<>();
@@ -133,10 +136,9 @@ public final class GhastProjectionPlan {
         if (boxes.isEmpty()) throw new IllegalStateException("所选投影没有已启用的子区域");
         others = otherBounds();
         BuildZoneGrid.requireDisjoint(boxes,others);
-        grid=new BuildZoneGrid(boxes,chunk->world.hasChunkAt(new BlockPos(chunk.x()<<4,0,chunk.z()<<4)),forceZoning||startLayer!=null);
+        grid=new BuildZoneGrid(boxes,chunk->world.getChunkSource().hasChunk(chunk.x(),chunk.z()),forceZoning||startLayer!=null);
         targetWorld=new GhastTargetWorld(mc,placement,rules);projected=targetWorld.world();
         if(zoned()){
-            zonesByLayer=new TreeMap<>();
             zoneIndex=new BuildZoneIndex(placement,worldBoxes,rules);
         }
         transform = signature();
@@ -246,18 +248,16 @@ public final class GhastProjectionPlan {
         if (wanted.isAir()) return;
         targetCells++;
         sourceChunks.computeIfAbsent(chunkKey(p.getX()>>4,p.getZ()>>4),k->new ArrayList<>()).add(p.immutable());
-        if (!world.hasChunkAt(p)) { unknown++; return; }
+        if (!loaded(p)) { unknown++; return; }
         inspectLoaded(p,wanted);
     }
     public boolean zoned(){return grid!=null && grid.zoned();}
     int minY(){return (int)grid.bounds().minY;}
     int maxY(){return (int)grid.bounds().maxY-1;}
-    Set<ZoneId> zonesAt(int height){return zonesByLayer.getOrDefault(height,Map.of()).keySet();}
-    int zoneTargets(int height,ZoneId zone){return zonesByLayer.getOrDefault(height,Map.of()).getOrDefault(zone,0);}
-    long targetsFrom(int start){return zonesByLayer.tailMap(start,true).values().stream().flatMap(row->row.values().stream()).mapToLong(Integer::longValue).sum();}
-    long unverifiedFrom(int height,Set<ZoneId> completed){
-        return zonesByLayer.tailMap(height,true).values().stream().mapToLong(Map::size).sum()-completed.size();
-    }
+    Set<ZoneId> zonesAt(int height){return counts.zonesAt(height);}
+    int zoneTargets(int height,ZoneId zone){return counts.zoneTargets(height,zone);}
+    long targetsFrom(int start){return counts.targetsFrom(start);}
+    long unverifiedFrom(int height,Set<ZoneId> completed){return counts.unverifiedFrom(height,completed);}
     void restoreUnverified(long remaining){unverifiedZones=remaining;}
     public long unverifiedZones(){return unverifiedZones;}
     long preflightUnverifiedZones(){return unseenZones;}
@@ -278,6 +278,7 @@ public final class GhastProjectionPlan {
         return result;
     }
     int materialStart(){return materialStart;}
+    BlockState sourceState(BlockPos pos){return zoneIndex.stateAt(pos,true);}
     BlockState indexedState(BlockPos pos){return zoneIndex.stateAt(pos);}
     void reviewChunk(int x,int z,int top,BuildZoneIndex.Cell visitor){
         if(top>=scopeStart())zoneIndex.visitChunk(x,z,scopeStart(),top,visitor);
@@ -300,7 +301,7 @@ public final class GhastProjectionPlan {
         var results=new ArrayList<LayerZone>();
         int first=saved==null||saved.indexPending()?start:saved.layer();
         int layers=0;
-        for(var entry:zonesByLayer.tailMap(first,true).entrySet()){
+        for(var entry:counts.zonesByLayer.tailMap(first,true).entrySet()){
             int height=entry.getKey();
             Collection<ZoneId> indexed=entry.getValue().keySet();
             Collection<ZoneId> order;
@@ -362,10 +363,10 @@ public final class GhastProjectionPlan {
     private void indexZones(){
         boolean indexed=zoneIndex.tick((position,zone,state)->{
             int y=position.getY();
-            if(zonesByLayer.computeIfAbsent(y,key->new LinkedHashMap<>()).merge(zone,1,Integer::sum)==1)unverifiedZones++;
+            if(counts.add(y,zone))unverifiedZones++;
             targetCells++;
             var estimate=estimates.computeIfAbsent(new LayerZone(y,zone),k->new ZoneEstimate());
-            if(!world.hasChunkAt(position))estimate.unseen++;
+            if(!loaded(position))estimate.unseen++;
             else{
                 var actual=world.getBlockState(position);
                 boolean matched=matchesAt(position,state,actual);
@@ -373,7 +374,7 @@ public final class GhastProjectionPlan {
                 if(matched){estimate.matched++;return;}
             }
             estimate.missing.computeIfAbsent(state,k->new long[1])[0]++;
-        });
+        },materialEdit);
         visited=zoneIndex.visited;
         if(!indexed)return;
         checkOtherBounds(otherBounds());
@@ -386,7 +387,8 @@ public final class GhastProjectionPlan {
         boolean resume=saved!=null&&!saved.indexPending();
         materialStart=resume?saved.layer():start;
         if(!resume && !repair && firstWorkY==Integer.MIN_VALUE && highestPlaced>start
-                && estimates.values().stream().noneMatch(e->e.unseen>0))materialStart=highestPlaced;
+                && estimates.values().stream().noneMatch(e->e.unseen>0)
+                && placement.getTouchedChunks().stream().allMatch(c->world.getChunkSource().hasChunk(c.x(),c.z())))materialStart=highestPlaced;
         long remaining=targetsFrom(start)-(resume?saved.verified():0);
         unseenCells=unseenZones=0;
         var palette=new IdentityHashMap<BlockState,long[]>();
@@ -408,7 +410,7 @@ public final class GhastProjectionPlan {
             var key=entry.getKey();if(key.layer()>=height)continue;
             int count=zoneTargets(key.layer(),key.zone());
             if(entry.getValue().matched!=count)zoneIndex.visitLayer(key.layer(),key.zone(),false,(p,z,wanted)->{
-                if(!world.hasChunkAt(p)||!matchesAt(p,wanted,world.getBlockState(p)))
+                if(!matchesAt(p,wanted,world.getBlockState(p)))
                     deferred.defer(p,wanted.toString(),"重新核对发现已越过楼层的缺块，保留遗留记录",true);
             });
             verified+=count-deferred.retainedIn(key.layer(),key.zone());
@@ -419,7 +421,7 @@ public final class GhastProjectionPlan {
     void addZoneDemand(Map<Item,Long> demand,int height,ZoneId zone,ZonePass pass){
         var palette=new IdentityHashMap<BlockState,long[]>();
         zoneIndex.visitLayer(height,zone,pass==ZonePass.SEAM,(p,z,state)->{
-            if(!world.hasChunkAt(p)||!matchesAt(p,state,world.getBlockState(p)))
+            if(!loaded(p)||!matchesAt(p,state,world.getBlockState(p)))
                 palette.computeIfAbsent(state,key->new long[1])[0]++;
         });
         palette.forEach((state,count)->addOfflineDemand(demand,state,count[0]));
@@ -439,10 +441,9 @@ public final class GhastProjectionPlan {
             +(unseenCells==0?" · 已加载全范围":" · 待核对 "+unseenZones+" 层区，按 "+unseenCells+" 格估算");
     }
     boolean chunksReady(ZoneId zone){
-        var pos=new BlockPos.MutableBlockPos();
         for(int chunkZ=zone.minChunkZ()-1;chunkZ<=zone.maxChunkZ()+1;chunkZ++)
             for(int chunkX=zone.minChunkX()-1;chunkX<=zone.maxChunkX()+1;chunkX++)
-                if(!world.hasChunkAt(pos.set(chunkX<<4,0,chunkZ<<4)))return false;
+                if(!world.getChunkSource().hasChunk(chunkX,chunkZ))return false;
         return true;
     }
     void clearZone(){

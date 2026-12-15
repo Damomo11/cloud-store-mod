@@ -79,6 +79,9 @@ public final class MapArtPipelineTest {
             check(old.size()==100001 && old.excluded(first),"previous revision cannot be restored");
             var latest=GhastBuildJournal.readLedger(journal.directory(),b);
             check(latest.size()==100001&&!latest.excluded(first)&&latest.excluded(new BlockPos(-1,62,0)),"delta delete/add lost");
+            var zone=BuildZoneGrid.ZoneId.of(first);
+            check(old.retainedIn(62,zone)==64 && latest.retainedIn(62,zone)==63
+                && latest.retainedIn(62,new BuildZoneGrid.ZoneId(-1,0))==1,"zone counts lost across SQLite revisions");
             check(Files.size(journal.directory().resolve("checkpoint.json"))<1024,"large backlog in checkpoint");
             var zipPath=BuildProjectHistory.export(base.resolve("portable.zip"),new JsonObject(),List.of(journal.directory()),base.resolveSibling("events.jsonl"));
             try(var zip=new java.util.zip.ZipFile(zipPath.toFile())){

@@ -144,7 +144,7 @@ public final class BuildProjectHistory {
             if(!field.getKey().equals("deferredWork")){GSON.toJson(redact(field.getValue()),json);continue;}
             json.beginObject();
             for(var h:ledger.entrySet())if(!Set.of("ledgerRevision","count").contains(h.getKey())){json.name(h.getKey());GSON.toJson(h.getValue(),json);}
-            json.name("entries").beginArray();GhastBuildJournal.visitLedger(journal,ledger,row->GSON.toJson(row,json));json.endArray().endObject();
+            json.name("entries").beginArray();GhastBuildJournal.visitLedger(journal,ledger,row->GSON.toJson(row.json(),json));json.endArray().endObject();
         }
         json.endObject();json.flush();zip.closeEntry();
     }
