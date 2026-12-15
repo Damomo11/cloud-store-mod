@@ -14,7 +14,7 @@ import net.minecraft.client.Minecraft;
 /** QQ is verified by the server. A lease belongs to one building, never to all accounts on a QQ. */
 public final class HubProjectSync {
     private record Local(BuildProjectData.Project project,JsonObject snapshot,JsonObject link,boolean active){}
-    private record Ack(Local local,JsonObject row,String stamp){}
+    private record Ack(Local local,JsonObject row,String stamp,long syncStarted){}
     private record Start(String id,String scope,Runnable ready){}
     private record Failure(String id,String message,boolean conflict){}
     private final FlightClient app;
@@ -148,7 +148,7 @@ public final class HubProjectSync {
                     if(latest!=null)body.addProperty("revision",HubCloudApi.number(latest,"revision",0));
                     try{
                         var result=api.buildRecords("shared-buildings",body);String actual=result.getAsJsonObject("project").get("id").getAsString();remote.put(actual,result);
-                        acknowledgements.add(new Ack(entry,result,BuildSharedProjects.stamp(snapshot)));if(acquiring){started=entry.project().id();break;}
+                        acknowledgements.add(new Ack(entry,result,BuildSharedProjects.stamp(snapshot),now));if(acquiring){started=entry.project().id();break;}
                     }catch(Exception failure){boolean conflict=failure instanceof HubCloudApi.Rejected rejected&&rejected.status==409;failures.add(new Failure(entry.project().id(),FlightClient.message(failure),conflict));}
                 }
                 if(intent!=null&&started.isEmpty()&&failures.stream().noneMatch(f->f.id().equals(intent.id())))failures.add(new Failure(intent.id(),"建筑已变化或删除，请同步后重新选择",false));
@@ -157,7 +157,8 @@ public final class HubProjectSync {
             }catch(Exception error){String reason=FlightClient.message(error);Minecraft.getInstance().execute(()->{try{if(token!=generation)return;status="建筑同步待重试 · "+reason;next=System.currentTimeMillis()+5000;if(intent!=null&&start==intent){start=null;GhastBuilder.report("建筑尚未开工 · "+reason);}}finally{busy.set(false);}});}
         });
     }
-    private static boolean leasesDue(JsonObject link){return HubCloudApi.number(link,"leaseUntil",0)*1000-System.currentTimeMillis()<45000;}
+    // Renew halfway through the 180 s lease so paginated reads and a retry can finish before expiry.
+    private static boolean leasesDue(JsonObject link){return HubCloudApi.number(link,"leaseUntil",0)*1000-System.currentTimeMillis()<90000;}
     private void apply(int token,String selected,String account,HubWarehouse.RecordsSession session,Map<String,JsonObject> rows,List<Ack> acknowledgements,List<String> deleted,List<Failure> failures,Start intent,String ready){
         if(token!=generation||!selected.equals(scope)||!account.equals(qqOwner()))return;
         try{
@@ -170,6 +171,11 @@ public final class HubProjectSync {
                 var p=BuildProjects.data().get(ack.local().project().id());if(p==null)continue;
                 var link=BuildSharedProjects.link(ack.row(),account,ack.stamp());if(HubCloudApi.flag(ack.local().link(),"pendingLocal"))link.addProperty("pendingLocal",true);BuildProjects.data().shared(p.id(),link);ackIds.add(ack.row().getAsJsonObject("project").get("id").getAsString());
                 if(HubCloudApi.flag(ack.row(),"active"))leases.put(p.id(),HubCloudApi.number(ack.row(),"leaseUntil",0)*1000);else leases.remove(p.id());
+                if(ack.local().active() && localActive(p.id()) && leases.containsKey(p.id())){
+                    long checked=System.currentTimeMillis(),prior=HubCloudApi.number(ack.local().link(),"leaseUntil",0)*1000;
+                    GhastBuilder.record("build_lease_confirmed",Map.of("syncMs",checked-ack.syncStarted(),
+                        "previousRemainingMs",prior-ack.syncStarted(),"remainingMs",leases.get(p.id())-checked));
+                }
                 if(intent!=null&&p.id().equals(ready)){
                     BuildSharedProjects.receive(BuildProjects.data(),root,selected,account,ack.row(),p.unresolvedOrder());
                     BuildProjects.log(p,"shared_building_acquired","已确认当前账号的施工权限",Map.of("revision",HubCloudApi.number(ack.row(),"revision",0)));

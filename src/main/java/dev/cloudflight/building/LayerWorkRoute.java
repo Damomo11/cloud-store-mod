@@ -192,7 +192,7 @@ final class LayerWorkRoute {
         double r=high?upperRadius:radius;
         var batch=new ArrayList<BlockPos>();
         var deadlines=new HashMap<BlockPos,Double>();
-        if(r>0)for(var p:along(sweeping?a:end,end,r)){
+        if(r>0)for(var p:sweeping?along(a,end,r):near(end.x(),end.z(),r)){
             if(!targets.contains(p)||owners.containsKey(p))continue;
             var window=LayerSweep.window(sweeping?a:end,end,point(p),r);
             if(window==null || parked.contains(p) && point(p).distance(end)>r+1e-7)continue;

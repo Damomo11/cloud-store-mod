@@ -10,9 +10,34 @@ public final class GhastHorizontalRoute {
     private record Node(Cell cell,double cost,double score){}
     public enum Outcome {SEARCHING,FOUND,NO_VIEW,NO_CLEAR_STAND,START_BLOCKED,NO_PATH,NODE_LIMIT,TIME_LIMIT,SCENE_CHANGED}
     public static final class Search {
-        private final Vec3 from,target;private Vec3 preferred;private final AABB bounds;private final double reach;
+        private final Vec3 from,target;private Vec3 preferred,shared;private final AABB bounds;private final double reach;
         private final PriorityQueue<Node> open=new PriorityQueue<>(Comparator.comparingDouble(Node::score));
-        private final Map<Cell,Double> costs=new HashMap<>();private final Map<Cell,Cell> previous=new HashMap<>();
+        private Map<Cell,Double> costs=new HashMap<>();private Map<Cell,Cell> previous=new HashMap<>();
+        private Search originSearch;
+        private boolean reused,invalidated;
+        // Only the origin component can be shared. Stand visibility, reach and final paths
+        // must be established afresh for each individual block.
+        void resumeFrom(Search prior){
+            if(prior!=null && prior.seeded && !prior.changed && !prior.invalidated && from.equals(prior.from) && bounds.equals(prior.bounds)
+                    && (prior.outcome==Outcome.NO_PATH || prior.outcome==Outcome.NODE_LIMIT || prior.outcome==Outcome.TIME_LIMIT))
+                originSearch=prior;
+        }
+        boolean reused(){return reused;}
+        void invalidate(){
+            originSearch=null;invalidated=true;
+            if(reused)outcome=Outcome.SCENE_CHANGED;
+        }
+        private void resumeFrontier(){
+            var source=originSearch;originSearch=null;reused=seeded=true;
+            costs=source.costs;previous=source.previous;
+            for(var goal:goals.keySet()){
+                var cost=costs.get(goal);if(cost==null)continue;
+                double total=cost+point(goal).distanceTo(goals.get(goal));
+                if(total<bestDistance){bestGoal=goal;bestDistance=total;}
+            }
+            for(var node:source.open)if(node.cost<=costs.get(node.cell))
+                open.add(new Node(node.cell,node.cost,node.cost+heuristic(node.cell)));
+        }
         private final Map<Cell,Vec3> goals=new LinkedHashMap<>();private final List<Vec3> stands=new ArrayList<>();
         private final int minX,maxX,minZ,maxZ;
         private final PriorityQueue<Vec3> probes;private final Set<Vec3> queued=new HashSet<>();
@@ -30,6 +55,7 @@ public final class GhastHorizontalRoute {
             probes=new PriorityQueue<>(Comparator.comparingDouble(from::distanceToSqr));
         }
         void prefer(Vec3 stand){preferred=stand;}
+        void shared(Vec3 stand){shared=stand;}
         // World-aligned half-block cells include the centres of two-block-wide passages.
         private Vec3 point(Cell c){return new Vec3(c.x*.5,from.y,c.z*.5);}
         private boolean within(Vec3 p){return p.x>=bounds.minX&&p.x<=bounds.maxX&&p.z>=bounds.minZ&&p.z<=bounds.maxZ;}
@@ -79,6 +105,7 @@ public final class GhastHorizontalRoute {
             while(index<path.size()-1){
                 int next=index+1;
                 while(next+1<path.size()&&path.get(index).distanceTo(path.get(next+1))<=16&&clear.test(path.get(index),path.get(next+1)))next++;
+                if(reused && index>0 && !clear.test(path.get(index),path.get(next))){outcome=Outcome.SCENE_CHANGED;return;}
                 compact.add(path.get(next));index=next;
             }
             result=compact.isEmpty()?List.of(from):List.copyOf(compact);outcome=Outcome.FOUND;
@@ -90,6 +117,7 @@ public final class GhastHorizontalRoute {
             if(!started){
                 started=true;
                 if(probe(from,clear,view))return;
+                if(shared!=null && within(shared) && probe(shared,clear,view))return;
                 if(preferred!=null)enqueue(preferred);
                 enqueue(new Vec3(target.x,from.y,target.z));
                 if(minX<=maxX&&minZ<=maxZ)gridProbe(Math.clamp(Math.round(from.x*2),minX,maxX),Math.clamp(Math.round(from.z*2),minZ,maxZ));
@@ -113,7 +141,14 @@ public final class GhastHorizontalRoute {
                     if(System.nanoTime()>=until)return;
                 }
                 if(goals.isEmpty()){outcome=Outcome.NO_PATH;return;}
-                if(!adjacentChecked){
+                if(originSearch!=null){
+                    resumeFrontier();
+                    if(open.isEmpty()){
+                        if(bestGoal==null)outcome=Outcome.NO_PATH;else finish(bestGoal,clear,view);
+                        return;
+                    }
+                }
+                if(!seeded && !adjacentChecked){
                     adjacentChecked=true;
                     var near=adjacent(from);
                     if(near.size()==1){
@@ -147,7 +182,7 @@ public final class GhastHorizontalRoute {
                     if(distance<bestDistance){bestGoal=node.cell;bestDistance=distance;}
                     if(pos.equals(stand)){finish(bestGoal,clear,view);return;}
                 }
-                if(++visited>8192){outcome=Outcome.NODE_LIMIT;return;}
+                if(++visited>8192){open.add(node);outcome=Outcome.NODE_LIMIT;return;}
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
                     if(dx==0&&dz==0)continue;var cell=new Cell(node.cell.x+dx,node.cell.z+dz);var next=point(cell);
                     if(!within(next))continue;

@@ -36,6 +36,7 @@ public final class BuildSimEngine {
     final List<Placement> zonePlacements=new ArrayList<>();
     final SimInventory inventory;
     int quotes;
+    Consumer<JsonObject> preview=reply->{};
     final Set<BlockPos> inFlight=new HashSet<>();
     private record Withdrawal(String target,JsonArray lines,JsonObject status){}
     final Map<String,Withdrawal> orders=new LinkedHashMap<>();
@@ -141,7 +142,7 @@ public final class BuildSimEngine {
                 }
                 reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
                 reply.add("shortages",new JsonArray());reply.add("shortage",new JsonArray());
-                reply.addProperty("withdrawRequestVersion",1);
+                reply.addProperty("withdrawRequestVersion",1);preview.accept(reply);
             }
             case "/api/action/withdraw" -> {
                 check(!run.stock.inventory.merging(),"order during inventory dispute");
@@ -282,7 +283,7 @@ public final class BuildSimEngine {
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
-            if(scenario.equals("zone_layer")||scenario.equals("zone_cross_supply")||scenario.equals("zone_wall_retry")){
+            if(scenario.equals("zone_layer")||scenario.equals("zone_cross_supply")||scenario.equals("zone_short_batch")||scenario.equals("zone_wall_retry")){
                 check(run.activeZone!=null && run.activeZone.contains(pos),"placed outside the active zone: "+pos);
                 zonePlacements.add(new Placement((int)time,pos,held.getItem()));
             }

@@ -167,6 +167,12 @@ final class BuildCellLedger {
     void beginStrip(Map<BlockPos,BlockState> segment){
         current=new LinkedHashMap<>(segment);nextBatch.clear();echoed.clear();clearBatchExecution();resetBatch();
     }
+    Map<BlockPos,BlockState> selectQueued(Collection<BlockPos> ready){
+        var selected=new ConcurrentHashMap<BlockPos,BlockState>();
+        for(var pos:ready)selected.put(pos,nextBatch.remove(pos));
+        current.forEach((pos,state)->{nextBatch.put(pos,state);clearExecution(pos);});
+        current=selected;resetBatch();return selected;
+    }
     Map<BlockPos,BlockState> fund(List<BlockPos> ordered,int first,int end){
         var selected=new ConcurrentHashMap<BlockPos,BlockState>();
         for(int index=0;index<ordered.size();index++){

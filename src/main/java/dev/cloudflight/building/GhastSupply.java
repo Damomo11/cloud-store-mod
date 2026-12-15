@@ -21,6 +21,7 @@ public final class GhastSupply {
     private Map<Item,Long> before;
     private Map<Item,Long> receiptBefore;
     private JsonObject stock;
+    private String loggedOrder="",loggedState="";
     private boolean waiting,ready,preflight=true,delivery,submitted;
     private String stage="stock",error="",fatal="";
     private String receiptBot="",requestId="";
@@ -31,6 +32,7 @@ public final class GhastSupply {
     private boolean explicitlyQueued;
     private long executionStarted;
     private Map<Item,Long> requiredNow;
+    Set<Item> unavailableBatch;
     private final Map<Item,Long> serverDelivered=new LinkedHashMap<>();
     private boolean hasServerReceipt;
     void essential(Map<Item,Long> required){requiredNow=Map.copyOf(required);}
@@ -461,6 +463,11 @@ public final class GhastSupply {
             var result=r.getAsJsonObject("withdrawal");
             if(result==null||!requestId.equals(HubCloudApi.text(result,"requestId","")))throw new IllegalStateException("原取货单编号无法核实");
             String state=HubCloudApi.text(result,"status","");
+            if(!requestId.equals(loggedOrder) || !state.equals(loggedState)){
+                loggedOrder=requestId;loggedState=state;
+                GhastBuilder.record("withdraw_status",Map.of("requestId",requestId,"state",state,
+                    "elapsedMs",Math.max(0,BuildTime.now()-started),"physicalComplete",inventoryComplete));
+            }
             switch(state){
                 case "not_started","not_found" -> {
                     if(returnOnly()&&!observedOrder&&transfer.sent.isEmpty()&&taskIdle(r)){
@@ -503,6 +510,13 @@ public final class GhastSupply {
                     hasServerReceipt=true;deliveryKind=state.equals("no_delivery")?HubDeliveryReply.Kind.UNAVAILABLE:HubDeliveryReply.Kind.PARTIAL;
                     deliveryMessage="仓库原单回执 "+requestId;stage="receive";next=now+1000;
                     GhastBuilder.persistIntent();
+                    // A tracked receipt also carries this account's task snapshot. Only accept an
+                    // explicit idle result together with a fresh, stable physical inventory delta.
+                    if(state.equals("delivered") && transfer==null && !originalOnly && r.has("ownActive")
+                            && r.get("ownActive").isJsonNull() && (!r.has("active") || r.get("active").isJsonNull())){
+                        long checked=BuildTime.now();observeDelivery(checked);
+                        if(inventoryComplete && deliveryWindow.fullStable(checked) && receiptMatches())finishDelivery(checked);
+                    }
                 }
                 default -> {statusNeedsReview=true;throw new IllegalStateException("原取货单需要现场核对 · "+requestId+" · "+state);}
             }
@@ -565,8 +579,12 @@ public final class GhastSupply {
             cloud.craft(craftItem,missing);stage="craft";next=BuildTime.now()+1000;return;
         }
         if(!unavailable.isEmpty()){
+            // A blocked route must not refill unrelated future zones on every partial batch.
+            demand.keySet().retainAll(requiredNow.keySet());
+            demand.replaceAll((item,n)->Math.min(n,requiredNow.get(item)));
             if(requiredNow.entrySet().stream().noneMatch(e->e.getValue()>0&&demand.getOrDefault(e.getKey(),0L)>0)){
-                recheckStock("当前路线材料已用尽 · "+String.join("、",unavailable));return;
+                if(stockRetries==0 && serial==0 && !submitted)unavailableBatch=requiredNow.keySet();
+                recheckStock("当前路线材料已用尽 · "+String.join("、",unavailable)+" · 背包空格 "+GhastInventory.emptySlots());return;
             }
             GhastBuilder.record("materials_shortage_warning",Map.of("missing",unavailable,"preflight",false,"availableDemand",ids(demand)));
             GhastBuilder.report("缺料警告：先使用本批可用材料，耗尽且无法补齐时暂停；缺少 "+String.join("、",unavailable));
@@ -624,6 +642,8 @@ public final class GhastSupply {
                 need.merge(type,-amount,Long::sum);available.merge(type,-amount,Long::sum);
             }
         }
+        // Only a current action may use a reserved working slot. Never spend it on lookahead.
+        if(requiredNow!=null && GhastInventory.emptySlots()<=3)free=0;
         GhastWorkBatch.pickup(need,available,free,type->remainingRoom.getOrDefault(type,GhastInventory.mergeRoom(type)),i->i.getDefaultInstance().getMaxStackSize())
             .forEach((type,count)->amounts.merge(type,count,Long::sum));
         expected.clear();order.clear();

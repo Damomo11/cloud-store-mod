@@ -47,7 +47,10 @@ public final class GhastProjectionPlan {
     static long chunkKey(int x,int z){return ((long)x<<32)^(z&0xffffffffL);}
     List<BlockPos> chunkTargets(int x,int z){return sourceChunks.getOrDefault(chunkKey(x,z),List.of());}
     private static boolean includes(AABB box,BlockPos pos){return box.contains(pos.getX(),pos.getY(),pos.getZ());}
-    boolean contains(BlockPos pos){return boxes.stream().anyMatch(box->includes(box,pos));}
+    boolean contains(BlockPos pos){
+        for(var box:boxes)if(includes(box,pos))return true;
+        return false;
+    }
     BlockState wantedAt(BlockPos p){
         var row=targets.get(p.getY());var planned=row==null?null:row.get(p);
         if(planned!=null || map!=null)return planned;
@@ -489,23 +492,23 @@ public final class GhastProjectionPlan {
             tallByLayer.computeIfAbsent(pos.getY(),k->new LinkedHashSet<>()).add(pos.immutable());
         boolean matched=matchesAt(pos,wanted,actual);
         if(!zoned() && (matched || wanted.is(actual.getBlock())))highestPlaced=Math.max(highestPlaced,pos.getY());
-        if (matched){if(requiredEchoes(pos.getX()>>4,pos.getZ()>>4).contains(pos))addTarget(pos);return;}
+        if (matched){if(requiredEchoes(pos.getX()>>4,pos.getZ()>>4).contains(pos))addTarget(pos,wanted,actual);return;}
         if (wanted.is(Blocks.GRASS_BLOCK) && actual.is(Blocks.DIRT)) {
             var above=pos.above(); var cover=world.getBlockState(above);
             if (cover.canOcclude() && cover.isCollisionShapeFullBlock(world,above)) {
                 // Exposed grass covered by an extra block must be revisited after the cover clears.
-                if (!projected.getBlockState(above).is(cover.getBlock())) {wrongState++;obstructed.add(pos.immutable());addTarget(pos);}
+                if (!projected.getBlockState(above).is(cover.getBlock())) {wrongState++;obstructed.add(pos.immutable());addTarget(pos,wanted,actual);}
                 return;
             }
         }
         boolean topUp=wanted.getBlock() instanceof SlabBlock && actual.is(wanted.getBlock())
             && wanted.getValue(SlabBlock.TYPE)==SlabType.DOUBLE && actual.getValue(SlabBlock.TYPE)!=SlabType.DOUBLE;
         if (actual.is(wanted.getBlock()) && !topUp || actual.getBlock() instanceof AbstractCauldronBlock && wanted.getBlock() instanceof AbstractCauldronBlock) {
-            wrongState++; addTarget(pos);
+            wrongState++; addTarget(pos,wanted,actual);
             return;
         }
         missing++;
-        if(!addTarget(pos) || GhastPlacement.secondary(wanted))return;
+        if(!addTarget(pos,wanted,actual) || GhastPlacement.secondary(wanted))return;
         boolean known=false;
         for (var material:materials) if (!material.isEmpty()) {
             known=true;
@@ -514,9 +517,8 @@ public final class GhastProjectionPlan {
         if(!known)unknownCost++;
     }
 
-    private boolean addTarget(BlockPos p) {
-        targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(), projected.getBlockState(p));
-        var wanted=projected.getBlockState(p);var actual=world.getBlockState(p);
+    private boolean addTarget(BlockPos p,BlockState wanted,BlockState actual) {
+        targets.computeIfAbsent(p.getY(), ignored -> new LinkedHashMap<>()).put(p.immutable(),wanted);
         if(manualPlacementReason(p,wanted,actual)!=null){manualTargets.add(p.immutable());return false;}
         GhastBuildTools.consumables(wanted,actual,(item,n)->{
             buildItems.add(item);
@@ -599,7 +601,13 @@ public final class GhastProjectionPlan {
     public String omissions() { return "待勘测或重叠 "+unknown+" 格  ·  用料待核 "+unknownCost+" 格"
         +(unsupportedSource>0?"  ·  原图缺支撑 "+unsupportedSource+" 格":""); }
     public NavigableMap<Integer,Map<BlockPos,BlockState>> targets() { return Collections.unmodifiableNavigableMap(targets); }
+    public static boolean needsUpperSpace(BlockState wanted){
+        return (wanted.getBlock() instanceof DoorBlock || wanted.getBlock() instanceof DoublePlantBlock)
+            && !GhastPlacement.secondary(wanted);
+    }
     public static boolean hasSupport(net.minecraft.world.level.LevelReader world,BlockPos pos,BlockState wanted) {
+        if(needsUpperSpace(wanted) && !world.getBlockState(pos).is(wanted.getBlock())
+                && !world.getBlockState(pos.above()).canBeReplaced())return false;
         return wanted.canSurvive(world,pos)
             && (!(wanted.getBlock() instanceof FallingBlock) || !FallingBlock.isFree(world.getBlockState(pos.below())));
     }
@@ -637,7 +645,15 @@ public final class GhastProjectionPlan {
     }
     public NavigableMap<Integer,Map<ItemStackTemplate,Long>> materials() { return Collections.unmodifiableNavigableMap(layers); }
     private void countMaterial(BlockPos pos,ItemStack material,long n){
-        if(cachedCosts!=null){var cost=new LinkedHashMap<>(cachedCosts.getOrDefault(pos,Map.of()));cost.merge(material.getItem(),n,Long::sum);cachedCosts.put(pos.immutable(),Map.copyOf(cost));}
+        if(cachedCosts!=null){
+            var prior=cachedCosts.get(pos);
+            if(prior==null || prior.isEmpty())cachedCosts.put(pos.immutable(),Map.of(material.getItem(),n));
+            else{
+                var cost=new LinkedHashMap<>(prior);
+                cost.merge(material.getItem(),n,Long::sum);
+                cachedCosts.put(pos.immutable(),Map.copyOf(cost));
+            }
+        }
         if(materialLedger!=null&&materialLedger.excluded(pos)){
             if(!materialLedger.failed(pos))deferredCosts.merge(material.getItem(),n,Long::sum);
         }else layers.computeIfAbsent(pos.getY(), ignored->new LinkedHashMap<>()).merge(MinecraftCompat.unitStack(material),n,Long::sum);

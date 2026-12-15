@@ -22,7 +22,13 @@ final class BuildZoneTransit {
     boolean needsLoadedApproach(Collection<BlockPos> work){
         var mount=session.mount();var from=mount.position();
         if(work.isEmpty()||session.activeZone.contains(BlockPos.containing(from)))return false;
-        if(session.retryingLayer)return true;
+        // The horizontal repair search starts inside the zone halo. A loaded edge cell
+        // needs no detour to the centre when we can already enter its working plane.
+        if(session.retryingLayer){
+            var zone=session.activeZone;
+            if(from.x<zone.minX()-4 || from.x>zone.maxX()+5 || from.z<zone.minZ()-4 || from.z>zone.maxZ()+5)return true;
+            if(!session.flight.clearPath(mount,from,new Vec3(from.x,session.layer+1.3,from.z)))return true;
+        }
         double height=Math.max(from.y,session.layer+1.3);
         var raised=new Vec3(from.x,height,from.z);
         var nearest=work.stream().map(pos->new Vec3(pos.getX()+.5,height,pos.getZ()+.5))
@@ -30,6 +36,11 @@ final class BuildZoneTransit {
         return raised.distanceTo(nearest)>LEG || !session.flight.clearPath(mount,from,raised) || !session.flight.clearPath(mount,raised,nearest);
     }
 
+    double distanceToZone(ZoneId zone){
+        var from=session.mount().position();
+        return Math.hypot(Math.clamp(from.x,zone.minX()+.5,zone.maxX()+.5)-from.x,
+            Math.clamp(from.z,zone.minZ()+.5,zone.maxZ()+.5)-from.z);
+    }
     void begin(){
         var zone=session.activeZone;var from=session.mount().position();
         entry=new Vec3(Math.clamp(from.x,zone.minX()+24.5,zone.maxX()-23.5),0,

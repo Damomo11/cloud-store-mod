@@ -854,6 +854,7 @@ public final class GhastBuilder {
     }
     public static void chunkSnapshot(int x,int z){
         var run=instance;if(!running||run==null||MC.level==null||run.plan==null||!MC.level.hasChunkAt(new BlockPos(x<<4,0,z<<4)))return;
+        run.motion.sceneChanged(x,z);
         if(run.mapSession.chunk(x,z))return;
         if(run.plan.zoned()&&run.plan.done()&&run.zonePass!=null&&run.savedZoning==null)
             run.plan.reviewChunk(x,z,run.completedZones.contains(BuildZoneGrid.ZoneId.of(x<<4,z<<4))?run.layer:run.layer-1,run::reviewChecked);
@@ -869,6 +870,7 @@ public final class GhastBuilder {
     public static void blockEcho(BlockPos p,BlockState state) {
         if(!running || instance==null)return;
         var run=instance;
+        run.motion.sceneChanged(p.getX()>>4,p.getZ()>>4);
         if(run.mapSession.echo(p,state))return;
         if(run.plan.zoned() && (!run.zoneScanned || !run.plan.zoneObserved(p))){
             if(run.plan.done() && run.previouslyChecked(p,BuildZoneGrid.ZoneId.of(p)) && run.plan.contains(p))

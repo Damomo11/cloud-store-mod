@@ -41,6 +41,15 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
     int cruiseLimitTick=-1;
     BlockPos repairTarget;
     GhastHorizontalRoute.Search repairSearch;
+    private GhastHorizontalRoute.Search retryRegion;
+    private Vec3 retryOffset;
+    void sceneChanged(int x,int z){
+        var zone=session.activeZone;
+        if(zone==null || !session.retryingLayer || x<zone.minChunkX()-1 || x>zone.maxChunkX()+1
+                || z<zone.minChunkZ()-1 || z>zone.maxChunkZ()+1)return;
+        retryRegion=null;
+        if(session.retryingLayer && repairSearch!=null)repairSearch.invalidate();
+    }
     boolean repairUnloaded;
     public LayerWorkRoute sweep(){return workRoute;}
     public LayerWorkRoute planSweep(boolean rebuild){
@@ -62,7 +71,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         if(!session.mapArt())session.transition("choose","V3 多次无进展，改用原生点击与定点施工");
     }
     public void discardApproach(){
-        checkingStops=false;missedFaceTarget=null;
+        checkingStops=false;missedFaceTarget=null;retryRegion=null;
         workRoute=null;route=List.of();stop=clearanceRaises=0;activeLeg=-1;baseWorkY=Double.NaN;
         session.liveTarget=retryTarget=repairTarget=null;repairSearch=null;
         session.cells.missed.clear();session.cells.localTried.clear();
@@ -73,7 +82,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         session.layerSupplyCycles=0;
     }
     void resetBatchRoute(boolean continueSweep){
-        bypass.reset();checkingStops=false;missedFaceTarget=null;
+        bypass.reset();checkingStops=false;missedFaceTarget=null;retryRegion=null;
         session.heightCalibrationTried=false;failedEntryColumns.clear();
         if(session.visibleBatch!=null)session.showBatch(GhastBuilder.WAITING_FOR_BATCH);
         blockedStarts.clear();session.cells.resetBatch();session.stock.shortageReviewSince=-1;
@@ -590,6 +599,20 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         session.recordLocal("retry_view_descent",Map.of("position",target.toShortString(),"fromY",from.y,"workY",workY));
         enterLayer(entry,"当前高度没有可见交互面，安全下降后重新核对");return true;
     }
+    // Try one common stand before committing to a separate native approach per cell.
+    private Vec3 sharedRetryStand(Vec3 target,Vec3 offset,double radius){
+        if(session.cells.current.size()<2 || radius<=0)return null;
+        var pair=session.cells.current.entrySet().stream()
+            .filter(e->!e.getKey().equals(repairTarget) && !session.freshIntent(e.getKey())
+                && e.getKey().getY()==repairTarget.getY() && Vec3.atCenterOf(e.getKey()).distanceToSqr(target)<=4*radius*radius)
+            .min(Comparator.comparingDouble(e->Vec3.atCenterOf(e.getKey()).distanceToSqr(target))).orElse(null);
+        if(pair==null || !session.placeable(pair.getKey(),pair.getValue())
+                || !session.stock.hasWorkMaterial(pair,GhastInventory.counts(false)))return null;
+        var mid=Vec3.atCenterOf(pair.getKey()).add(target).scale(.5);
+        var stand=new Vec3(mid.x-offset.x,workY,mid.z-offset.z);
+        return placementClears(pair.getKey(),pair.getValue(),stand)
+            && session.canClickFrom(pair.getKey(),pair.getValue(),stand.add(offset))?stand:null;
+    }
     boolean prepareRepairRoute(){
         if(repairTarget==null)return false;
         if(!repairTarget.equals(missedFaceTarget))missedFaceTarget=null;
@@ -607,6 +630,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         double reach=MC.player.blockInteractionRange()-.4,vertical=workY+eyeOffset.y-target.y;
         if(Math.abs(vertical)>=reach){
             var outOfReach=repairTarget;repairTarget=null;repairSearch=null;
+            if(session.retryingLayer && vertical>0 && lowerRetryView(outOfReach,eyeOffset.y))return true;
             if(session.liveTarget!=null){nextStop();return true;}
             session.deferPlacement(outOfReach,"当前固定高度无法覆盖交互距离");nextStop();return true;
         }
@@ -616,9 +640,13 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             var bounds=session.activeZone==null?session.plan.approachBox(interaction):zoneBounds(Math.min(12,interaction+3));
             repairSearch=new GhastHorizontalRoute.Search(new Vec3(ghast.getX(),workY,ghast.getZ()),target.subtract(eyeOffset),
                 bounds,Math.sqrt(reach*reach-vertical*vertical));
+            if(session.retryingLayer && session.activeZone!=null && rejectedHeadings.isEmpty() && eyeOffset.equals(retryOffset))
+                repairSearch.resumeFrom(retryRegion);
+            retryRegion=null;retryOffset=eyeOffset;
             var next=stop<route.size()?route.get(stop):null;
             double safe=Math.max(0,Math.sqrt(reach*reach-vertical*vertical)-.22);
             var point=LayerSweep.detour(eyePoint(),session.liveTarget!=null?next:null,LayerWorkRoute.point(repairTarget),safe);
+            if(session.retryingLayer && missedFaceTarget==null)repairSearch.shared(sharedRetryStand(target,eyeOffset,safe));
             if(missedFaceTarget==null)repairSearch.prefer(new Vec3(point.x()-eyeOffset.x,workY,point.z()-eyeOffset.z));
         }
         boolean rangeOnly=session.usesAirProtocol(repairTarget,wanted);
@@ -640,6 +668,7 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         });
         session.status=(repairSearch.routing()?(session.retryingLayer?"规划补放路线":"规划同层余项路线"):"检查目标附近可交互位置")+" · 剩余 "+session.cells.current.size()+" 处";
         if(!repairSearch.done())return true;
+        if(repairSearch.reused())session.recordLocal("retry_region_reused",Map.of("position",repairTarget.toShortString(),"nodes",repairSearch.visited()));
         session.recordLocal("horizontal_retry_checked",Map.of("position",repairTarget.toShortString(),"height",workY,
             "outcome",repairSearch.outcome().name(),"ticks",repairSearch.ticks(),"visited",repairSearch.visited(),
             "candidates",repairSearch.candidates(),"interactionMode",rangeOnly?"range_printer":"native_click","stands",repairSearch.stands(),"unloaded",repairUnloaded,"afterLayerRetry",session.retryingLayer));
@@ -663,12 +692,13 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
         boolean noPath=outcome==GhastHorizontalRoute.Outcome.NO_PATH;
         boolean budget=outcome==GhastHorizontalRoute.Outcome.NODE_LIMIT||outcome==GhastHorizontalRoute.Outcome.TIME_LIMIT;
         boolean blocked=outcome==GhastHorizontalRoute.Outcome.START_BLOCKED;
-        if(noPath && session.liveTarget==null && !session.retryingLayer && !repairTarget.equals(liftedDepartureTarget)){
+        if(session.retryingLayer && !repairUnloaded && rejectedHeadings.isEmpty() && (noPath || budget))retryRegion=repairSearch;
+        if((noPath || budget && session.retryingLayer) && session.liveTarget==null && !repairTarget.equals(liftedDepartureTarget)){
             for(var stand:repairSearch.nearestStands(ghast.position(),p->session.flight.clearLanding(ghast,p))){
                 if(!click.test(stand.add(eyeOffset)) || !placementClears(repairTarget,wanted,stand))continue;
                 var crossing=bypass.over(stand);
                 if(crossing.isEmpty())continue;
-                liftedDepartureTarget=repairTarget;liftingDeparture=true;repairSearch=null;retryTarget=null;
+                retryRegion=null;liftedDepartureTarget=repairTarget;liftingDeparture=true;repairSearch=null;retryTarget=null;
                 session.recordLocal("repair_over_obstacle",Map.of("position",repairTarget.toShortString(),"height",crossing.getFirst().y));
                 session.flight.route(crossing);return true;
             }

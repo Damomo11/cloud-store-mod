@@ -14,11 +14,45 @@ import static dev.cloudflight.building.SimClient.*;
 final class SimLayerOptimizationTest {
     static void run(int limit)throws Throwable{
         SimObstaclePassTest.run(limit);
+        sharedSearch();
+        columnSupport(limit);
         supportBeforeWork(limit);
         flyToStand(limit,false);flyToStand(limit,true);
         for(int delay=0;delay<=3;delay++)descend(limit,delay);
         heightPlans();
         SimDirectionalCruiseTest.run(limit);
+    }
+
+    private static void sharedSearch(){
+        var start=new Vec3(0,12,0);var box=new net.minecraft.world.phys.AABB(-15,0,-10,20,30,10);
+        java.util.function.BiPredicate<Vec3,Vec3> wall=(a,b)->Math.max(a.x,b.x)<3 || Math.min(a.x,b.x)>4;
+        var first=new GhastHorizontalRoute.Search(start,new Vec3(10,12,0),box,1);
+        while(!first.done())first.tick(wall,p->p.x>8);
+        check(first.outcome()==GhastHorizontalRoute.Outcome.NO_PATH && first.visited()>100,"disconnected scene not searched");
+        var next=new GhastHorizontalRoute.Search(start,new Vec3(12,12,1),box,1);next.resumeFrom(first);
+        while(!next.done())next.tick(wall,p->p.x>10);
+        check(next.reused() && next.visited()==0 && next.outcome()==GhastHorizontalRoute.Outcome.NO_PATH,"repeated component flood");
+        var changed=new GhastHorizontalRoute.Search(start,new Vec3(12,12,1),box,1);changed.resumeFrom(next);changed.invalidate();
+        while(!changed.done())changed.tick((a,b)->true,p->p.x>10);
+        check(!changed.reused() && changed.outcome()==GhastHorizontalRoute.Outcome.FOUND,"stale wall after update");
+        var pair=new GhastHorizontalRoute.Search(start,new Vec3(12,12,0),box,3);
+        var common=new Vec3(13,12,0);pair.shared(common);
+        while(!pair.done())pair.tick((a,b)->true,p->p.x>=9);
+        check(pair.result().equals(List.of(common)),"shared stand not preferred");
+    }
+    private static void columnSupport(int limit)throws Throwable{
+        var sim=new BuildSimEngine("column_support",1,limit);
+        var low=new BlockPos(6,64,2);var head=low.above();
+        var sand=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_concrete_powder")).defaultBlockState();
+        blueprint.put(low,sand);blueprint.put(head,sand);
+        var door=low.east(4);blocks.put(door.below(),Blocks.STONE.defaultBlockState());blocks.put(door.above(),Blocks.STONE.defaultBlockState());
+        check(!GhastProjectionPlan.canWork(mc.level,door,Blocks.OAK_DOOR.defaultBlockState()),"occupied upper half allowed");
+        blocks.remove(door.above());
+        check(GhastProjectionPlan.canWork(mc.level,door,Blocks.OAK_DOOR.defaultBlockState()),"door still blocked after upper cleared");
+        blueprint.put(head.east(2).above(),Blocks.STONE.defaultBlockState());
+        sim.execute(Set.of(low,head));
+        check(sim.count("gravity_support_missing")==1 && sim.debited==1 && sim.run.cells.deferred.entries().stream()
+            .allMatch(e->e.reason().contains(low.toShortString())),"lost column dependency or charged unsupported powder");
     }
 
     private static void supportBeforeWork(int limit)throws Throwable{

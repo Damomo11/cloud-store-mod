@@ -21,6 +21,9 @@ final class SimZoneTransitSupplyTest {
         tightStart(limit,"shaft");
         tightStart(limit,"capped");
         straightTransit(limit);
+        for(int empty=0;empty<=5;empty++){
+            shortCurrentBatch(limit,0,empty);shortCurrentBatch(limit,9,empty);
+        }
         supplyAndTransit(limit);
         blocked(limit,true);
         blocked(limit,false);
@@ -97,6 +100,27 @@ final class SimZoneTransitSupplyTest {
         check(collisions==0 && moving.size()>=3 && moving.stream().allMatch(speed->speed>.05),
             "straight, loaded route must not park between segments: "+moving);
         System.out.println("STRAIGHT_TRANSIT_OK moving joins="+moving.size());
+    }
+    // Y89: 20 funded actions, eight interleaved gaps, zero to five empty slots, and two large future zones.
+    private static void shortCurrentBatch(int limit,int pickUp,int empty)throws Throwable{
+        var sim=setup("zone_short_batch",limit);
+        for(int x=0;x<28;x++){
+            var pos=new BlockPos(x+16,LOW,29);
+            foot(pos);
+            if(x%4==0 || x==27)blueprint.put(pos,Blocks.COBBLESTONE.defaultBlockState());
+        }
+        for(int zone=1;zone<=2;zone++)for(int z=25;z<36;z++)for(int x=22;x<38;x++)foot(new BlockPos(64*zone+x,LOW,z));
+        sim.add(Items.BEDROCK,(35-empty)*64);sim.add(Items.STONE,20-pickUp);
+        sim.preview=reply->{
+            for(String field:List.of("allocations","allocated"))
+                reply.getAsJsonArray(field).asList().removeIf(v->v.getAsJsonObject().get("itemId").getAsString().equals("minecraft:cobblestone"));
+        };
+        sim.start();
+        for(int tick=0;tick<limit && GhastBuilder.active();tick++)sim.tick();
+        check(sim.withdrawPosts==(pickUp==0?0:1) && sim.delivered==pickUp && sim.zonePlacements.size()==20 && GhastInventory.emptySlots()==empty+1,
+            "future stock crowded out the active batch: empty="+empty+" posts="+sim.withdrawPosts+" placed="+sim.zonePlacements.size()+" "+sim.run.status);
+        check(sim.run.phase().equals("paused") && sim.run.status.contains("cobblestone") && sim.run.layer==LOW
+            && sim.run.cells.current.size()==8 && sim.run.cells.nextBatch.isEmpty(),"unfunded positions lost: "+sim.run.status);
     }
     private static void supplyAndTransit(int limit)throws Throwable{
         var sim=setup("zone_cross_supply",limit);
@@ -187,6 +211,8 @@ final class SimZoneTransitSupplyTest {
         check(collisions==0 && sim.run.confirmed==blueprint.size() && sim.run.cells.deferred.failures()==0 && sim.run.plan.unverifiedZones()==0
             && sim.count("deferred_retry_started")==1 && sim.run.deferredRetryZonesDone.size()==3 && sim.count("deferred_retry_zone_completed")==3
             && sim.count("zone_retry_layer_entry")>=2,"wall retry did not descend and close its zoned ledger: "+sim.journal.events);
+        check(sim.withdrawPosts==2 && sim.count("retry_supply_window")==1,
+            "the three recorded hanging lamps should share one pickup even with the far zones unloaded: "+sim.withdrawPosts);
         System.out.println("ZONE_WALL_RETRY_OK confirmed=6 retained=0 unverifiedZones=0 collisions=0; transfer/descent after all three upper zones");
     }
 }

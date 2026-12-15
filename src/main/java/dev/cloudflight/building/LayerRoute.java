@@ -43,11 +43,7 @@ public final class LayerRoute {
             tiles.computeIfAbsent(tile, ignored -> new ArrayList<>()).add(p);
         }
         List<Patch> patches = new ArrayList<>();
-        tiles.forEach((tile, blocks) -> {
-            var xs = blocks.stream().mapToDouble(Point::x).summaryStatistics();
-            var zs = blocks.stream().mapToDouble(Point::z).summaryStatistics();
-            patches.add(new Patch(tile, new Point((xs.getMin()+xs.getMax())/2, (zs.getMin()+zs.getMax())/2), blocks));
-        });
+        tiles.forEach((tile,blocks)->patches.add(new Patch(tile,midpoint(blocks),blocks)));
         Route best=order(patches,start,horizontalReach,stopCostBlocks);
         // Staggered circles cover broad floors with fewer stops. Keep the square route as a fallback.
         for(boolean swap:List.of(false,true))for(double ox:new double[]{0,.5})for(double oz:new double[]{0,.5}) {
@@ -55,6 +51,20 @@ public final class LayerRoute {
             if(candidate.distance+candidate.stops.size()*stopCostBlocks<best.distance+best.stops.size()*stopCostBlocks-1e-8)best=candidate;
         }
         return best;
+    }
+
+    private static Point midpoint(List<Point> blocks) {
+        double minX=Double.POSITIVE_INFINITY,maxX=Double.NEGATIVE_INFINITY,minZ=minX,maxZ=maxX;
+        for(var p:blocks){
+            minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);
+            minZ=Math.min(minZ,p.z);maxZ=Math.max(maxZ,p.z);
+        }
+        return new Point((minX+maxX)/2,(minZ+maxZ)/2);
+    }
+
+    private static boolean coversAll(List<Point> blocks,Point center,double radius) {
+        for(var p:blocks)if(!(p.distance(center)<=radius))return false;
+        return true;
     }
 
     private static Route order(List<Patch> patches,Point start,double horizontalReach,double stopCostBlocks) {
@@ -68,7 +78,7 @@ public final class LayerRoute {
                 double distance = 0;
                 for (Patch patch : patches) {
                     Point previous = last;
-                    if (!patch.blocks.stream().allMatch(p -> p.distance(previous) <= horizontalReach)) {
+                    if (!coversAll(patch.blocks,previous,horizontalReach)) {
                         last = patch.center;
                         distance += previous.distance(last);
                     }
@@ -85,11 +95,11 @@ public final class LayerRoute {
         for (int pass=0;pass<2;pass++) {
             for (int i=first;i+1<stops.size();i++) {
                 Point from=i==0?start:stops.get(i-1), a=stops.get(i);
-                double saving=0;
+                double saving=0,entryDistance=from.distance(a);
                 int cut=i;
                 for (int j=i+1;j<Math.min(stops.size(),i+17);j++) {
                     Point b=stops.get(j);
-                    double gain=from.distance(a)-from.distance(b);
+                    double gain=entryDistance-from.distance(b);
                     if(j+1<stops.size()) {
                         Point next=stops.get(j+1);
                         gain+=b.distance(next)-a.distance(next);
@@ -107,23 +117,25 @@ public final class LayerRoute {
 
     private static List<Patch> triangular(List<Point> targets,double minX,double minZ,double radius,boolean swap,double ox,double oz) {
         double stepX=Math.sqrt(3)*radius,stepZ=1.5*radius,x0=swap?minZ:minX,z0=swap?minX:minZ;
-        Map<Tile,List<Point>> tiles=new HashMap<>();Map<Tile,Point> centers=new HashMap<>();
+        Map<Tile,List<Point>> tiles=new HashMap<>();
         for(Point p:targets) {
             double x=swap?p.z:p.x,z=swap?p.x:p.z,best=Double.POSITIVE_INFINITY;
-            int row0=(int)Math.round((z-z0)/stepZ-oz);Tile tile=null;Point center=null;
+            int row0=(int)Math.round((z-z0)/stepZ-oz),bestCol=0,bestRow=0;
             for(int row=row0-1;row<=row0+1;row++) {
                 int col=(int)Math.round((x-x0)/stepX-ox-(row&1)*.5);
                 double cx=x0+(col+ox+(row&1)*.5)*stepX,cz=z0+(row+oz)*stepZ;
                 double gap=(cx-x)*(cx-x)+(cz-z)*(cz-z);
-                if(gap<best){best=gap;tile=new Tile(col,row);center=swap?new Point(cz,cx):new Point(cx,cz);}
+                if(gap<best){best=gap;bestCol=col;bestRow=row;}
             }
-            tiles.computeIfAbsent(tile,ignored->new ArrayList<>()).add(p);centers.put(tile,center);
+            tiles.computeIfAbsent(new Tile(bestCol,bestRow),ignored->new ArrayList<>()).add(p);
         }
         List<Patch> patches=new ArrayList<>();
         tiles.forEach((tile,blocks)->{
-            var xs=blocks.stream().mapToDouble(Point::x).summaryStatistics();var zs=blocks.stream().mapToDouble(Point::z).summaryStatistics();
-            Point midpoint=new Point((xs.getMin()+xs.getMax())/2,(zs.getMin()+zs.getMax())/2);
-            Point center=blocks.stream().allMatch(p->p.distance(midpoint)<=radius)?midpoint:centers.get(tile);
+            Point center=midpoint(blocks);
+            if(!coversAll(blocks,center,radius)){
+                double cx=x0+(tile.x+ox+(tile.z&1)*.5)*stepX,cz=z0+(tile.z+oz)*stepZ;
+                center=swap?new Point(cz,cx):new Point(cx,cz);
+            }
             patches.add(new Patch(tile,center,blocks));
         });
         return patches;

@@ -32,6 +32,7 @@ final class BuildSupplyCoordinator {
     final GhastInventory inventory=new GhastInventory();
     BuildReturns returns;
     private boolean closing;
+    private final Set<Item> blockedAtAnchor=new HashSet<>();
     void resetClosing(){closing=false;}
     Map<Item,Long> returnPlan(boolean finish){
         if(returns==null||!returns.enabled())return Map.of();
@@ -55,7 +56,14 @@ final class BuildSupplyCoordinator {
     }
     boolean freeSpace(){
         if(returns==null||session.reconciling||closing||supply!=null&&supply.pending())return false;
-        var outgoing=returnPlan(false);if(outgoing.isEmpty())return false;
+        var outgoing=returnPlan(false);
+        // At capacity keep the active route, not every material that appears anywhere above it.
+        if(outgoing.isEmpty() && returns.enabled() && !session.mapArt()){
+            var keep=new HashSet<>(remainingDemand(GhastInventory.counts(false)).keySet());
+            keep.addAll(layerDemand(session.cells.nextBatch).keySet());
+            outgoing=returns.surplus(keep,session.supplyWindow,false);
+        }
+        if(outgoing.isEmpty())return false;
         supply=GhastSupply.deposit(returns,outgoing);
         if(!session.phase().equals("supply"))back("supply");
         return true;
@@ -140,7 +148,7 @@ final class BuildSupplyCoordinator {
     void back(String next) {
         if(next.equals("preflight") && supply==null)supply=GhastSupply.direct(allDemand(),true);
         if(next.equals("supply") && !session.phase().equals("paused") && !session.reconciling) {
-            supplyPosition=null;supplyLayer=session.layer;
+            blockedAtAnchor.clear();supplyPosition=null;supplyLayer=session.layer;
             session.supplyWindow=Map.of();supplyBatches=0;supplyStarted=BuildTime.now();supplyCycle=Map.of();
         }
         session.printer.pause();session.flight.release();session.transition("back","下鞍并在乐魂背顶站稳");
@@ -203,8 +211,27 @@ final class BuildSupplyCoordinator {
         Predicate<Item> reusable=i->i.getDefaultInstance().isDamageableItem();
         int first=0;
         var batch=LayerSupplyRoute.prefix(uses,first,have,slots,mergeRoom,size,reusable);
-        // A partial delivery or a full inventory can leave the first action unfunded.
-        // Keep it queued and work the first feasible consecutive run to free useful space.
+        // A partial delivery may leave holes throughout the route. Reserve complete actions
+        // once across the whole batch and keep the unfunded positions in the same layer.
+        boolean regrouped=false;
+        if(slots==0 && batch.end()<uses.size()){
+            var ready=new ArrayList<BlockPos>();var later=new ArrayList<BlockPos>();
+            var reserved=new LinkedHashMap<Item,Long>();
+            for(int i=0;i<uses.size();i++){
+                var cost=uses.get(i);
+                boolean fits=cost.entrySet().stream().allMatch(e->{
+                    long n=reserved.getOrDefault(e.getKey(),0L);
+                    return (reusable.test(e.getKey())?Math.max(n,e.getValue()):n+e.getValue())<=have.getOrDefault(e.getKey(),0L);
+                });
+                if(!fits){later.add(cellsInOrder.get(i));continue;}
+                ready.add(cellsInOrder.get(i));
+                cost.forEach((item,n)->reserved.merge(item,n,reusable.test(item)?Math::max:Long::sum));
+            }
+            if(ready.size()>batch.end()){
+                cellsInOrder.clear();cellsInOrder.addAll(ready);cellsInOrder.addAll(later);
+                batch=new LayerSupplyRoute.Prefix<>(ready.size(),reserved);regrouped=true;
+            }
+        }
         while(first<cellsInOrder.size() && batch.end()==first){
             first++;
             batch=LayerSupplyRoute.prefix(uses,first,have,slots,mergeRoom,size,reusable);
@@ -226,7 +253,7 @@ final class BuildSupplyCoordinator {
         if(!session.hasSelectedBatch() || batch.end()-first!=session.cells.current.size()){
             session.printer.layer(session.layer);session.showBatch(session.cells.fund(cellsInOrder,first,batch.end()));
         }
-        if((first>0 || !priority.isEmpty()) && session.cells.current.size()<cellsInOrder.size()){
+        if((regrouped || first>0 || !priority.isEmpty()) && session.cells.current.size()<cellsInOrder.size()){
             // A hole or a reserved repair can put this set outside the ordinary prefix.
             site.planSweep(true);
         }
@@ -271,6 +298,58 @@ final class BuildSupplyCoordinator {
         session.faultEvent(LOCAL_RECOVER,"supply_targets_reviewed",Map.of("layer",session.layer,"remaining",session.cells.current.size(),"next",next));
         session.transition(next,"核对现场和回执后，不再重复空补货");return true;
     }
+    // A one-slot prefix can contain only an unavailable item. Look at the rest of this
+    // layer before waiting. Each change excludes a new material until we leave the anchor.
+    private boolean tryQueuedBatch(){
+        if(session.mapArt() || session.reconciling || closing || supply.pending() || supply.returnOnly()
+                || !session.hasSelectedBatch() || session.cells.nextBatch.isEmpty()
+                || session.cells.current.keySet().stream().anyMatch(p->session.cells.pendingEvidence.contains(p) || session.freshIntent(p)))return false;
+        if(!blockedAtAnchor.addAll(supply.unavailableBatch))return false;
+        var have=GhastInventory.counts(false);
+        int free=session.executor.reserveSwitchSlot()?0:GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
+        var ready=new ArrayList<BlockPos>();
+        for(var entry:session.cells.nextBatch.entrySet()){
+            var pos=entry.getKey();
+            if(session.cells.pendingEvidence.contains(pos) || session.freshIntent(pos) || inspectWork(entry,null)!=GhastBuilder.Work.READY)continue;
+            var cost=useAt(pos,entry.getValue(),have);
+            if(!Collections.disjoint(cost.keySet(),blockedAtAnchor))continue;
+            if(LayerSupplyRoute.prefix(List.of(cost),0,have,free,GhastInventory::mergeRoom,
+                    item->item.getDefaultInstance().getMaxStackSize(),item->item.getDefaultInstance().isDamageableItem()).end()>0)
+                ready.add(pos);
+        }
+        if(ready.isEmpty())return false;
+        session.recordLocal("supply_alternate_batch",Map.of("layer",session.layer,"blocked",GhastSupply.ids(currentWindow),"candidates",ready.size()));
+        site.discardApproach();session.refillTarget=null;session.supplyWindow=currentWindow=Map.of();
+        session.showBatch(session.cells.selectQueued(ready));supply=null;
+        session.status="本批缺料，先核对同层其他位置";return true;
+    }
+    private void includeNearbyRetries(){
+        // Only fill the stack already needed for this zone. A recorded retry is not a world read.
+        var window=new LinkedHashMap<>(session.supplyWindow);
+        var pending=new HashSet<>(session.reconciler.pendingZones().stream()
+            .sorted(Comparator.comparingDouble(session.motion.zoneTransit::distanceToZone))
+            .limit(session.zonePolicy.supplyLookahead()).toList());
+        if(pending.isEmpty())return;
+        for(var entry:session.cells.deferred.entries()){
+            var pos=entry.pos();
+            if(pos.getY()!=session.layer-1 || session.cells.pendingEvidence.contains(pos) || !session.cells.deferred.retryScheduled(pos)
+                    || !pending.contains(BuildZoneGrid.ZoneId.of(pos)))continue;
+            var wanted=session.plan.indexedState(pos);
+            var item=wanted.getBlock().asItem();
+            if(!window.containsKey(item) || window.get(item)>=item.getDefaultInstance().getMaxStackSize()
+                    || GhastPlacement.secondary(wanted))continue;
+            if(MC.level.hasChunkAt(pos) && (!MC.level.getBlockState(pos).canBeReplaced()
+                    || !GhastProjectionPlan.canWork(MC.level,pos,wanted)
+                    || session.plan.matchesAt(pos,wanted,MC.level.getBlockState(pos))))continue;
+            var cost=session.plan.placementCosts(wanted);
+            if(cost.size()==1 && cost.getFirst().is(item) && cost.getFirst().getCount()==1)
+                window.merge(item,1L,Long::sum);
+        }
+        if(!window.equals(session.supplyWindow)){
+            session.recordLocal("retry_supply_window",Map.of("essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
+            session.supplyWindow=window;
+        }
+    }
     void supplyAtAnchor()throws Exception {
         if(inventory.merging())return;
         if(supply==null){
@@ -313,7 +392,7 @@ final class BuildSupplyCoordinator {
                 String example=target.map(e->" · 首个待建方块 "+net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(e.getValue().getBlock())+" "+e.getKey().toShortString()).orElse("");
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+session.cells.current.size()+" 个待核对目标"+example);
             }
-            if(session.plan.zoned() && !session.retryingLayer && !session.reconciling){
+            if(session.plan.zoned() && !session.retryingLayer && !session.reconciling && blockedAtAnchor.isEmpty() && GhastInventory.emptySlots()>3){
                 var zoning=session.zoning();int lookahead=session.zonePolicy.supplyLookahead();
                 var upcoming=session.zonePolicy.scopedMaterials()
                     ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false,
@@ -328,6 +407,7 @@ final class BuildSupplyCoordinator {
                         "nextZones",upcoming.stream().map(next->"Y"+next.layer()+" · "+next.zone()).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
                 }
             }
+            if(session.retryingLayer && session.plan.zoned() && !session.reconciling && blockedAtAnchor.isEmpty())includeNearbyRetries();
             supply=GhastSupply.direct(session.supplyWindow,false);supply.essential(currentWindow);
             supply.returns=returns;
             if(returns!=null&&!session.reconciling){
@@ -342,6 +422,7 @@ final class BuildSupplyCoordinator {
             if(!session.mapArt())supply.reserveHand=session.executor.reserveSwitchSlot();
         }
         supply.tick();session.status=(session.reconciling?"背顶核对原单":"背顶云仓批量补货")+" · "+supply.status();
+        if(supply.unavailableBatch!=null && tryQueuedBatch())return;
         if(!supply.ready())return;
         if(supply.pending())throw new IllegalStateException("原单仍未结清，禁止离开补货或重新取货");
         if(supply.transfer!=null&&!supply.returnIssue.isEmpty()){

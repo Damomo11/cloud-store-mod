@@ -12,6 +12,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.animal.happyghast.HappyGhast;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 
 final class BuildReconciler {
@@ -217,6 +220,32 @@ final class BuildReconciler {
         else if(materialOperation){session.reconciling=true;if(session.stock.supplyPosition==null){session.stock.supplyPosition=session.mount().position();session.stock.supplyLayer=session.layer;}session.stock.back("supply");}
         else {session.stock.supply=null;session.transition("choose","工程投影已恢复，重新规划当前层");}
     }
+    private final Map<Long,Integer> blockedColumns=new HashMap<>();
+    private String missingSupport(BlockPos pos,BlockState wanted){
+        if(!(wanted.getBlock() instanceof FallingBlock) || !MC.level.hasChunkAt(pos)
+                || !MC.level.getBlockState(pos).canBeReplaced() || !FallingBlock.isFree(MC.level.getBlockState(pos.below())))return null;
+        var bottom=pos;
+        while(bottom.getY()>session.plan.minY() && FallingBlock.isFree(MC.level.getBlockState(bottom.below()))
+                && (session.plan.zoned()?session.plan.indexedState(bottom.below()):session.plan.projectedWorld().getBlockState(bottom.below())).getBlock() instanceof FallingBlock)
+            bottom=bottom.below();
+        var base=bottom.below();
+        long column=GhastProjectionPlan.chunkKey(pos.getX(),pos.getZ());
+        if(!Objects.equals(blockedColumns.put(column,bottom.getY()),bottom.getY())){
+            var expected=session.plan.zoned()?session.plan.indexedState(base):session.plan.projectedWorld().getBlockState(base);
+            session.recordLocal("gravity_support_missing",Map.of("position",pos.toShortString(),"bottom",bottom.toShortString(),
+                "support",base.toShortString(),"actual",MC.level.getBlockState(base).toString(),"expected",expected.toString()));
+        }
+        return "重力方块缺少支撑，先核对本列最低悬空格 "+bottom.toShortString()+" 及下方 "+base.toShortString();
+    }
+    private void deferBlocked(BlockPos pos,BlockState wanted,String fallback){
+        String reason=missingSupport(pos,wanted);
+        if(reason==null && wanted.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)){
+            if(GhastPlacement.secondary(wanted))reason="双格方块上半部需由下方 "+pos.below().toShortString()+" 同时生成，请核对下半部及上方空间";
+            else if(GhastProjectionPlan.needsUpperSpace(wanted) && !MC.level.getBlockState(pos.above()).canBeReplaced()
+                    && !MC.level.getBlockState(pos).is(wanted.getBlock()))reason="双格方块上方空间被占用 · "+pos.above().toShortString();
+        }
+        session.deferPlacement(pos,reason==null?fallback:reason);
+    }
     void choose() {
         if(session.mapArt()){session.transition("arm","准备地图画条带工位");return;}
         if(session.plan.zoned() && session.activeZone!=null && !session.plan.chunksReady(session.activeZone)){session.motion.zoneTransit.begin();return;}
@@ -287,13 +316,13 @@ final class BuildReconciler {
             if(manual!=null)session.deferUnchanged(pos,manual);
             else if(GhastBlockInteraction.difference(wanted,actual)==GhastBlockInteraction.Kind.CONTEXT)
                 session.deferUnchanged(pos,"需方块实体数据、邻接条件或人工设置 · "+GhastBlockInteraction.outstanding(wanted,actual));
-            else if(session.retryingLayer && !session.placeable(pos,wanted))session.deferPlacement(pos,"上层完成后仍不满足支撑或放置条件");
+            else if(session.retryingLayer && !session.placeable(pos,wanted))deferBlocked(pos,wanted,"上层完成后仍不满足支撑或放置条件");
             else if(!session.retryingLayer && !GhastPlacement.secondary(wanted) && !GhastProjectionPlan.requiresRepair(wanted,actual)
                 && Direction.stream().allMatch(direction->MC.level.hasChunkAt(pos.relative(direction)))
                 && !GhastProjectionPlan.canWork(MC.level,pos,wanted)
                 && !GhastProjectionPlan.hasSupport(new LayerProjectedView(MC.level,session.layer,layerTargets,session.cells.deferred::failed,pos,
                     session.plan.zoned()?session.plan::zoneNeighbor:null),pos,wanted))
-                session.deferPlacement(pos,"当前层施工期间无有效支撑，待相关层完成后补放");
+                deferBlocked(pos,wanted,"当前层施工期间无有效支撑，待相关层完成后补放");
         }
         if(session.cells.current.isEmpty()){session.transition("choose","本批无法放置位置已记录，继续向上");return;}
         if(session.stock.awaitingConfirmation()){session.printer.pause();session.flight.coast();session.transition("confirm","本层已放置，等待服务端确认");return;}
@@ -302,7 +331,7 @@ final class BuildReconciler {
                 session.waitForChunk("work","等待当前工位区块加载");return;
             }
             for(var e:List.copyOf(session.cells.current.entrySet()))if(!session.plan.matchesAt(e.getKey(),e.getValue(),MC.level.getBlockState(e.getKey())))
-                session.deferPlacement(e.getKey(),session.plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
+                deferBlocked(e.getKey(),e.getValue(),session.plan.obstructed(e.getKey())?"外部方块遮挡草方块，请清理上方遮挡后修补":"本层施工后仍不满足支撑或放置条件");
             session.transition("choose","本层仅剩暂不可放置位置，已记录后继续");return;
         }
         if(!session.stock.layerMaterialsChecked){
@@ -413,7 +442,12 @@ final class BuildReconciler {
         if(session.activeZone==null){
             var pending=pendingZones();
             if(!pending.isEmpty()){
-                session.activeZone=pending.stream().filter(session.plan::chunksReady).findFirst().orElse(pending.getFirst());GhastBuilder.checkpoint();
+                var loaded=pending.stream().filter(session.plan::chunksReady);
+                if(session.zonePass==ZonePass.RETRY){
+                    Comparator<ZoneId> near=Comparator.comparingDouble(session.motion.zoneTransit::distanceToZone);
+                    session.activeZone=loaded.min(near).orElseGet(()->pending.stream().min(near).orElseThrow());
+                }else session.activeZone=loaded.findFirst().orElse(pending.getFirst());
+                GhastBuilder.checkpoint();
             }
             else if(session.zonePass==ZonePass.WORK && !session.seamZones.isEmpty()){
                 session.zonePass=ZonePass.SEAM;session.layerZones=zoneOrder(session.seamZones);GhastBuilder.checkpoint();return false;
@@ -422,6 +456,17 @@ final class BuildReconciler {
                     session.cells.deferred.completed(session.layer);
                     session.recordLocal("layer_processed",Map.of("layer",session.layer,"deferred",session.cells.deferred.size()));
                     var due=session.cells.deferred.beginRetry(session.layer-1);
+                    // Only a fresh observation after Y+1 may retire a gravity retry without travel.
+                    // No extra confirmed block is credited. Unloaded columns keep their normal visit.
+                    due.removeIf(pos->{
+                        if(!MC.level.hasChunkAt(pos) || session.cells.pendingEvidence.contains(pos))return false;
+                        var wanted=session.plan.indexedState(pos);
+                        String reason=missingSupport(pos,wanted);if(reason==null)return false;
+                        session.cells.deferred.defer(pos,wanted.toString(),reason,true);
+                        session.faultEvent(CELL_DEFER,"placement_deferred",Map.of("position",pos.toShortString(),
+                            "layer",session.layer,"reason",reason,"final",true));
+                        return true;
+                    });
                     if(!due.isEmpty()){
                         session.zonePass=ZonePass.RETRY;session.retryingLayer=true;
                         session.deferredRetryZonesDone.clear();
@@ -445,7 +490,14 @@ final class BuildReconciler {
         }
         int height=session.retryingLayer?session.layer-1:session.layer;
         if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::recorded)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){session.motion.zoneTransit.begin();return false;}
-        if(session.motion.zoneTransit.needsLoadedApproach(session.plan.targets().getOrDefault(height,Map.of()).keySet())){
+        var scanned=session.plan.targets().getOrDefault(height,Map.of());
+        Collection<BlockPos> approach=scanned.keySet();
+        if(session.retryingLayer){
+            // Only skip flight. The normal loaded-zone reconciliation still records every outcome.
+            approach=approach.stream().filter(session.cells.deferred::retryScheduled)
+                .filter(p->GhastProjectionPlan.canWork(MC.level,p,scanned.get(p))).toList();
+        }
+        if(session.motion.zoneTransit.needsLoadedApproach(approach)){
             session.motion.zoneTransit.begin();return false;
         }
         if(session.retryingLayer)session.cells.deferred.holdRetryZone(height,session.activeZone);
