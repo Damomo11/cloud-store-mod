@@ -182,7 +182,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
         int iy = y + Math.max(2, (tileSize - iconSize - 6) / 2);
         HubTheme.icon(g, stack, ix, iy, iconSize);
 
-        String label = zero ? "0" : HubTheme.compactCount(item.amount());
+        String label = zero ? (cloud.botPickup() ? "?" : "0") : HubTheme.compactCount(item.amount());
         float maxW = Math.max(18f, tileSize - 6f);
         float scale = Math.min(1f, maxW / Math.max(1, font.width(label)));
         int tw = (int) Math.ceil(font.width(label) * scale);
@@ -196,7 +196,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
         if (cloud.favorite(item)) {
             g.text(font, "★", x + 2, y + 1, HubTheme.WARN);
         }
-        if (!item.virtual() && cloud.cart().containsKey(item.key())) {
+        if (cloud.cart().containsKey(item.key())) {
             g.fill(x + tileSize - 8, y + 2, x + tileSize - 2, y + 8, HubTheme.ACCENT);
             g.fill(x + tileSize - 7, y + 3, x + tileSize - 3, y + 7, HubTheme.ACCENT_BG);
         }
@@ -210,14 +210,12 @@ public final class WarehouseScrollGrid extends AbstractWidget {
             else lines.add(Component.literal("可取 " + item.amount() + " 件 (" + WarehouseQuantity.formatSummary(item.amount(), maxStack) + ")"));
             if (item.boxed() > 0) lines.add(Component.literal("散装 " + item.loose() + " · 盒内 " + item.boxed()));
             if (Minecraft.getInstance().options.advancedItemTooltips) lines.add(Component.literal("指纹 #" + item.shortKey()));
-            if (cloud.cart().containsKey(item.key())) {
-                lines.add(Component.literal("清单已选 " + cloud.cart().get(item.key()) + " 件"));
-            }
             lines.add(Component.literal("点击在右侧设置 盒/组/件 取货或合成"));
         } else {
             lines.add(Component.literal(cloud.botPickup() ? "库存待机器人核对" : "当前仓库库存：0 件"));
             lines.add(Component.literal(cloud.botPickup() ? "点击可按物品 ID 加入清单" : "点击可直接发起云端合成"));
         }
+        if (cloud.cart().containsKey(item.key())) lines.add(Component.literal("清单已选 " + cloud.cart().get(item.key()) + " 件"));
         return lines;
     }
 

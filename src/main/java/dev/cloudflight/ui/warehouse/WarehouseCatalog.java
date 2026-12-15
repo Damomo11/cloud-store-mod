@@ -60,7 +60,7 @@ public final class WarehouseCatalog {
             if (id == null) continue;
             String idStr = id.toString();
             String displayName = new ItemStack(item).getHoverName().getString();
-            zeros.add(new HubWarehouse.Item("zero:" + idStr, idStr, displayName, "", 0L, 0L, null));
+            zeros.add(new HubWarehouse.Item("item:" + idStr, idStr, displayName, "", 0L, 0L, null));
         }
         allMinecraftZeroItems = List.copyOf(zeros);
         cachedConnection=client.getConnection();cachedLanguage=language;cachedCategories=categories;cachedZeros=allMinecraftZeroItems;

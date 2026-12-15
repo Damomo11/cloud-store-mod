@@ -326,7 +326,7 @@ public final class HubWarehouse {
         signingIn = challenge = autoLoginPending = false; loginFailures = 0;
         saveSession(api.session());
         status = "云仓已登录";
-        me = result; waitingForPickupTask = false; admin = user.has("isAdmin") && user.get("isAdmin").getAsBoolean();
+        me = result; waitingForPickupTask = false; admin = HubCloudApi.flag(user, "isAdmin");
         if (!craftPending.isEmpty() && ownActiveTask()) {
             JsonObject active = me.getAsJsonObject("active");
             String assigned = HubCloudApi.text(active, "botName", "");
@@ -441,7 +441,7 @@ public final class HubWarehouse {
     }
     private String detailKey(Item item){return scope+"|"+preferences().endpoint+"|"+owner+"|"+item.key()+"|"+HubCloudApi.text(item.source(),"detailsVersion","");}
     private Item withDetails(Item item){
-        if(item.source()==null||!item.source().has("detailsPending")||!item.source().get("detailsPending").getAsBoolean())return item;
+        if (!HubCloudApi.flag(item.source(), "detailsPending")) return item;
         JsonObject full=itemDetails.get(detailKey(item));
         if(full==null||item.source()==null)return item;
         var source=item.source().deepCopy();
@@ -452,7 +452,7 @@ public final class HubWarehouse {
     }
     /** Hover/details are independent of the player's cart and foreground requests. */
     public void ensureDetails(Item item){
-        if(!loggedIn||api==null||item==null||item.source()==null||!item.source().has("detailsPending")||!item.source().get("detailsPending").getAsBoolean())return;
+        if (!loggedIn || api == null || item == null || !HubCloudApi.flag(item.source(), "detailsPending")) return;
         String key=detailKey(item);long now=System.currentTimeMillis();
         if(!loadingDetails.isEmpty()||detailRetry.getOrDefault(key,0L)>now)return;
         if(itemDetails.containsKey(key))return;
@@ -513,12 +513,17 @@ public final class HubWarehouse {
             JsonObject saved = readSnapshot(profile);
             if (saved == null || !saved.has("user") || !saved.get("user").isJsonObject() ||
                     !expectedSelf.equalsIgnoreCase(HubCloudApi.text(saved.getAsJsonObject("user"), "username", ""))) return;
+            JsonArray validOwners = new JsonArray();
+            for (JsonElement row : HubCloudApi.array(saved, "owners")) {
+                if (row.isJsonObject() && !HubCloudApi.text(row.getAsJsonObject(), "ownerUuid", "").isBlank()) validOwners.add(row);
+            }
+            if (validOwners.isEmpty()) return;
+            saved.add("owners", validOwners);
             String selected = HubCloudApi.text(saved, "defaultOwnerUuid", "");
-            if (selected.isEmpty() && !HubCloudApi.array(saved, "owners").isEmpty() && HubCloudApi.array(saved, "owners").get(0).isJsonObject())
-                selected = HubCloudApi.text(HubCloudApi.array(saved, "owners").get(0).getAsJsonObject(), "ownerUuid", "");
+            if (selected.isEmpty()) selected = HubCloudApi.text(validOwners.get(0).getAsJsonObject(), "ownerUuid", "");
             boolean allowed = false;
-            for (JsonElement row : HubCloudApi.array(saved, "owners"))
-                if (row.isJsonObject() && selected.equals(HubCloudApi.text(row.getAsJsonObject(), "ownerUuid", ""))) allowed = true;
+            for (JsonElement row : validOwners)
+                if (selected.equals(HubCloudApi.text(row.getAsJsonObject(), "ownerUuid", ""))) allowed = true;
             if (!allowed) return;
             JsonObject data = readSnapshot(snapshotPath(cacheScope, endpoint, selected));
             Stock stored = null;
@@ -652,8 +657,9 @@ public final class HubWarehouse {
         revision++;
     }
     public void cart(Item item, long count) {
-        if (item.virtual() && !botPickup()) throw new IllegalArgumentException("该物品当前仓库库存为 0，可直接点击「云端合成」");
-        setCartAmount(item.virtual() ? "item:" + item.id() : item.key(), count);
+        String key = item.virtual() ? "item:" + item.id() : item.key();
+        if (item.virtual() && !botPickup() && !cart.containsKey(key)) throw new IllegalArgumentException("该物品当前仓库库存为 0，可直接点击「云端合成」");
+        setCartAmount(key, count);
     }
     public void setCartAmount(String key, long count) {
         requirePickupAccess();

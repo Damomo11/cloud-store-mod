@@ -475,9 +475,11 @@ public final class WarehouseView implements HubView {
         long total = currentRequestedTotal(stackSize);
         boolean isDefaultOwner = cloud.owner().equals(cloud.defaultOwner());
         boolean zeroStock = selected.amount() <= 0 || selected.virtual();
+        boolean inCart = cloud.cart().containsKey(selected.key());
+        boolean craftOnly = zeroStock && !cloud.botPickup() && !inCart;
         int remW = iw < 190 ? 54 : 64;
 
-        if (zeroStock && !cloud.botPickup()) {
+        if (craftOnly) {
             if (!isDefaultOwner) {
                 HubButton mkDef = shell.button("设为默认仓（合成必需）", ix, actY, iw, actH, HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault));
                 mutationButtons.add(mkDef);
@@ -489,7 +491,7 @@ public final class WarehouseView implements HubView {
                 mutationButtons.add(craftBtn);
             }
         } else {
-            String cartAction = zeroStock ? "按物品 ID 加入清单" : cloud.cart().containsKey(selected.key()) ? "更新取货清单" : "加入取货清单";
+            String cartAction = inCart ? "更新取货清单" : zeroStock ? "按物品 ID 加入清单" : "加入取货清单";
             cartButton = shell.button(cartAction, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
                 long req = requireValidQuantity(stackSize, false);
                 if (req < 0) return;
@@ -509,8 +511,9 @@ public final class WarehouseView implements HubView {
             this.inspectorCraftBtn = craftBtn;
             mutationButtons.add(craftBtn);
         }
-        int reminderY = zeroStock ? (isDefaultOwner ? actY + (inspectorCompact ? 8 : 14) : actY + actH + actGap) : actY + actH + actGap;
-        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, reminderY, remW, zeroStock && isDefaultOwner ? 21 : actH,
+        boolean singleAction = craftOnly && isDefaultOwner;
+        int reminderY = singleAction ? actY + (inspectorCompact ? 8 : 14) : actY + actH + actGap;
+        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, reminderY, remW, singleAction ? 21 : actH,
             HubButton.Variant.GHOST, () -> {
                 long missing = Math.max(0, currentRequestedTotal(stackSize) - selected.amount());
                 openRestock(selected, missing == 0 ? null : missing, "craft");
@@ -638,6 +641,11 @@ public final class WarehouseView implements HubView {
                 selected = item;
                 return;
             }
+        }
+        // Keep ID-based orders editable even when a refresh changed the visible stock variants.
+        if (state.warehouseSelectedKey.startsWith("item:") && cloud.cart().containsKey(state.warehouseSelectedKey)) {
+            selected = cloud.itemByKey(state.warehouseSelectedKey);
+            return;
         }
         for (HubWarehouse.Item item : pool) {
             if (item.id().equals(state.warehouseSelectedKey)) {
@@ -1148,7 +1156,7 @@ public final class WarehouseView implements HubView {
             if (selected.amount() > 0 && total > selected.amount()) {
                 extra = " · 缺 " + HubTheme.compactCount(total - selected.amount());
                 color = HubTheme.WARN;
-            } else if (!selected.virtual() && cloud.cart().containsKey(selected.key())) {
+            } else if (cloud.cart().containsKey(selected.key())) {
                 extra = " · 已选 " + HubTheme.compactCount(cloud.cart().get(selected.key()));
             }
             if (inspectorCompact) {
@@ -1157,7 +1165,7 @@ public final class WarehouseView implements HubView {
                 HubTheme.text(g, font, "总计：" + WarehouseQuantity.formatSummary(total, stackSize), ix, totalY, iw, HubTheme.ACCENT);
                 if (selected.amount() > 0 && total > selected.amount()) {
                     HubTheme.text(g, font, "超出库存 · 缺口 " + (total - selected.amount()) + " 件", ix, totalY + 11, iw, HubTheme.WARN);
-                } else if (!selected.virtual() && cloud.cart().containsKey(selected.key())) {
+                } else if (cloud.cart().containsKey(selected.key())) {
                     HubTheme.text(g, font, "清单已选：" + cloud.cart().get(selected.key()) + " 件", ix, totalY + 11, iw, HubTheme.MUTED);
                 }
             }

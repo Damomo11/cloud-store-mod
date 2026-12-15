@@ -105,8 +105,9 @@ public final class HubCloudApi {
         catch (TimeoutException error) { pending.cancel(true); throw new Unreachable("云仓请求超时，请稍后重试", error); }
         catch (ExecutionException error) {
             var cause = error.getCause();
+            if (cause instanceof HttpTimeoutException) throw new Unreachable("云仓请求超时，请稍后重试", cause);
             String message = "云仓连接失败：" + cause.getMessage();
-            if (cause instanceof SocketException || cause instanceof HttpTimeoutException || cause instanceof UnknownHostException
+            if (cause instanceof SocketException || cause instanceof UnknownHostException
                     || cause instanceof EOFException || cause.getCause() instanceof EOFException || cause.getCause() instanceof SocketException)
                 throw new Unreachable(message, cause);
             throw new IOException(message, cause);

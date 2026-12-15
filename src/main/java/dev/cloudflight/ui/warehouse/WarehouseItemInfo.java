@@ -148,7 +148,7 @@ public final class WarehouseItemInfo {
         Info info = get(item);
         return info.contents().container() ? Optional.of(new WarehouseContainerTooltip.Data(item)) : info.icon().getTooltipImage();
     }
-    private static boolean pending(HubWarehouse.Item item){return item.source()!=null&&item.source().has("detailsPending")&&item.source().get("detailsPending").getAsBoolean();}
+    private static boolean pending(HubWarehouse.Item item){return dev.cloudflight.HubCloudApi.flag(item.source(), "detailsPending");}
     private static List<Component> nativeTooltip(HubWarehouse.Item item,ItemStack stack) {
         Identifier id = Identifier.tryParse(item.id());
         if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) return new ArrayList<>(List.of(Component.literal(item.name()),Component.literal(item.id())));

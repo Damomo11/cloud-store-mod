@@ -164,6 +164,7 @@ public final class WarehouseLoginTest {
         check(MC.connection.commands.size() == 1, "Joining without a session automatically sends one login challenge");
         check(!warehouse.preferences().sessionCookie.isEmpty(), "Only a verified session is saved");
         refreshFailures(warehouse, directory);
+        damagedCache(warehouse, directory);
         compactQueries(warehouse);
         cacheSwitching(warehouse);
         check(!new HubCloudSettings(directory.resolve("warehouse.json")).get("a".repeat(24) + "/fixtureplayer").sessionCookie.isEmpty(), "Session survives a settings reload");
@@ -307,7 +308,7 @@ public final class WarehouseLoginTest {
         mode("slow-inventory"); w.refresh();
         await(w, () -> !w.busy() && !w.refreshingInventory());
         check(w.botPickup() && w.status().contains("超时") && Files.readString(snapshot).equals(good)
-                && w.items().getFirst().amount() == 104, "Timeout replaced stock or blocked the bot");
+                && w.items().getFirst().amount() == 104, "Timeout replaced stock or blocked the bot: " + w.status() + ", bot=" + w.botPickup());
         set(w, "api", original);
         for (String failure : new String[]{"missing", "wrong-owner", "partial", "bad-count", "bad-delta",
                                            "bad-unchanged", "inventory-down", "bad-profile", "site-down"}) {
@@ -332,7 +333,10 @@ public final class WarehouseLoginTest {
                 "Reconnecting during an outage should still allow one in-game withdrawal");
         try { offline.deposit(); throw new AssertionError("Offline preview granted web access"); }
         catch (IllegalStateException expected) { checks++; }
-        offline.cart(new HubWarehouse.Item("zero:minecraft:dirt", "minecraft:dirt", "Dirt", "", 0, 0, null), 4);
+        var dirt = new HubWarehouse.Item("item:minecraft:dirt", "minecraft:dirt", "Dirt", "", 0, 0, null);
+        offline.cart(dirt, 1);
+        offline.cart(offline.itemByKey(dirt.key()), 4);
+        check(offline.cart().size() == 1 && offline.cart().get(dirt.key()) == 4L, "Editing an ID-based item duplicated the order");
         offline.cart(offline.items().getFirst(), 2); offline.withdraw("", false);
         check(MC.connection.commands.getLast().equals("msg FixtureBot !个人 取 *minecraft:dirt*4*-*a1b2c3*2*"),
                 "An item absent from stale stock must use its own ID, not a source box key");
@@ -361,8 +365,15 @@ public final class WarehouseLoginTest {
                 "Uncertain HTTP submission was retried or lost its cart");
         mode("empty"); w.refresh(); awaitReady(w);
         check(w.items().isEmpty() && w.cart().get(key) == 7L, "Valid empty stock should replace inventory but preserve cart");
+        try { w.cart(dirt, 3); throw new AssertionError("Confirmed empty stock accepted a new unavailable item"); }
+        catch (IllegalArgumentException expected) { checks++; }
         mode("site-down"); w.refresh(); await(w, () -> !w.refreshingInventory());
         check(w.items().isEmpty() && w.canPickUp(), "Verified empty inventory should remain empty on later failures");
+        w.cart(dirt, 4);
+        mode("empty"); w.refresh(); awaitReady(w);
+        w.cart(w.itemByKey(dirt.key()), 6);
+        check(w.cart().get(dirt.key()) == 6L, "Refreshing made the existing ID-based order uneditable");
+        w.removeCart(dirt.key());
         mode("stock"); w.refresh(); awaitReady(w);
         mode("slow-me"); w.refresh();
         check(w.canPickUp(), "A slow profile refresh blocks a confirmed withdrawal");
@@ -370,6 +381,38 @@ public final class WarehouseLoginTest {
         check(w.cart().isEmpty() && orderBodies().size() == orders + 2 && MC.connection.commands.size() == 1,
                 "A slow profile refresh lost or duplicated the foreground order");
         w.clearCart(); w.watch(false);
+    }
+    private static void damagedCache(HubWarehouse current, Path directory) throws Exception {
+        var path = HubWarehouse.class.getDeclaredMethod("snapshotPath", String.class);
+        path.setAccessible(true);
+        Path profile = (Path)path.invoke(current, "profile"), inventory = (Path)path.invoke(current, current.owner());
+        ((java.util.concurrent.ExecutorService)get(current, "worker")).submit(() -> {}).get();
+        String account = Files.readString(profile), stock = Files.readString(inventory);
+        Object server = MC.server;
+        var original = MC.connection;
+        try {
+            MC.server = null; // Exercise disk preview alone, before background authentication can replace it.
+            var saved = JsonParser.parseString(account).getAsJsonObject();
+            saved.getAsJsonArray("owners").add(com.google.gson.JsonNull.INSTANCE);
+            saved.getAsJsonArray("owners").add("not an owner");
+            Files.writeString(profile, saved.toString());
+            for (String badFlag : new String[]{"null", "{}", "[]"}) {
+                var data = JsonParser.parseString(stock).getAsJsonObject();
+                data.getAsJsonArray("items").get(0).getAsJsonObject().add("detailsPending", JsonParser.parseString(badFlag));
+                Files.writeString(inventory, data.toString());
+                var cache = make(directory); reconnect(cache);
+                var worker = (java.util.concurrent.ExecutorService)get(cache, "worker");
+                try {
+                    worker.submit(() -> {}).get(); MC.drain();
+                    check(!cache.loggedIn() && !cache.canPickUp() && !cache.liveStock(), "Disk preview granted permissions");
+                    check(cache.items().size() == 1 && cache.items().getFirst().amount() == 104, "Invalid optional details lost valid stock");
+                    check(cache.ownerLabel().equals("Fixture") && cache.ownerOptions().size() == 2, "Malformed owner entries reached UI");
+                } finally { worker.shutdownNow(); }
+            }
+        } finally {
+            MC.server = server; MC.connection = original;
+            Files.writeString(profile, account); Files.writeString(inventory, stock);
+        }
     }
     private static void compactQueries(HubWarehouse warehouse)throws Exception {
         mode("compact");warehouse.refresh();awaitReady(warehouse);
