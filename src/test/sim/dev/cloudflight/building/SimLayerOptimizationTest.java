@@ -13,6 +13,16 @@ import static dev.cloudflight.building.SimClient.*;
 
 final class SimLayerOptimizationTest {
     static void run(int limit)throws Throwable{
+        flightGuards(limit);
+        for(int delay=0;delay<=3;delay++){
+            // Relative displacements and initial velocities of three empty Y94 legs.
+            emptyFlight(limit,delay,383,-25.17716,17.79051,0,0);
+            emptyFlight(limit,delay,868,-26.98213,.02423,-.30402,-.00851);
+            emptyFlight(limit,delay,15808,23.62677,0,-.08206,.02523);
+        }
+        // At four ticks of input lag a second braking pulse used to arrive before the first was observed.
+        double turn=Math.toRadians(-161.90355+140);
+        for(int delay=4;delay<=5;delay++)emptyFlight(limit,delay,140,-Math.sin(turn)*32,Math.cos(turn)*32,0,0);
         SimObstaclePassTest.run(limit);
         sharedSearch();
         columnSupport(limit);
@@ -21,6 +31,52 @@ final class SimLayerOptimizationTest {
         for(int delay=0;delay<=3;delay++)descend(limit,delay);
         heightPlans();
         SimDirectionalCruiseTest.run(limit);
+    }
+
+    private static void flightGuards(int limit)throws Throwable{
+        var sim=new BuildSimEngine("empty_guards",1,limit);
+        var flight=sim.run.flight;var start=new Vec3(0,66,.7);var goal=start.add(12,0,-12);
+        position(start);flight.followPass(start,goal);
+        flight.glide(ghast,.34,false,false);
+        check(rider.getYRot()==0,"printing leg rotated the passenger");
+        flight.glide(ghast,.34,false,true);
+        check(rider.getYRot()!=0,"empty leg never turned");
+        var left=flight.cameraMotion(new Vec3(.1,0,-.2));var right=flight.cameraMotion(new Vec3(.2,0,-.1));
+        check(left.distanceTo(right)<1e-6 && left.dot(goal.subtract(start))>0,"camera followed instantaneous side corrections");
+        rider.setYRot(15);ghast.setYRot(15);position(start);
+        goal=start.add(24,0,0);
+        blocks.put(new BlockPos(8,66,2),Blocks.STONE.defaultBlockState());
+        check(flight.clearPath(ghast,start,goal),"invalid narrow route fixture");
+        flight.transitTarget(ghast,goal);flight.glide(ghast,.4,true);
+        check(rider.getYRot()==15,"narrow exit turned the seat");
+    }
+
+    private static void emptyFlight(int limit,int delay,int leg,double dx,double dz,double vx,double vz)throws Throwable{
+        var sim=new BuildSimEngine("empty_leg",1,limit);sim.minDelay=sim.maxDelay=delay;
+        var start=new Vec3(0,66,0);var goal=start.add(dx,0,dz);var axis=goal.subtract(start).normalize();
+        var speed=ghast.getAttribute(Attributes.FLYING_SPEED);double previous=speed.getBaseValue();
+        speed.setBaseValue(MEASURED_FLYING_SPEED);
+        rider.setYRot(-161.90355f);ghast.setYRot(serverYaw=-161.90364f);position(start);ghast.setDeltaMovement(vx,0,vz);
+        var flight=sim.run.flight;boolean transfer=leg!=15808;
+        if(transfer)flight.transitTarget(ghast,goal);else flight.route(List.of(goal));
+        int changes=0,backward=0;double error=0;boolean done=false;
+        while(!done && time<250) {
+            var before=rider.input.keyPresses;time++;
+            done=transfer?flight.glide(ghast,.4,true):flight.move(ghast);
+            var keys=rider.input.keyPresses;
+            if(!keys.equals(before))changes++;
+            if(keys.backward())backward++;
+            physics();
+            var offset=ghast.position().subtract(start);
+            error=Math.max(error,offset.subtract(axis.scale(axis.dot(offset))).length());
+        }
+        long arrival=time;
+        for(int tick=0;tick<20;tick++){time++;physics();}
+        speed.setBaseValue(previous);
+        System.out.printf(Locale.ROOT,"EMPTY_LEG leg=%d delay=%d ticks=%d changes=%d backward=%d cross=%.3f end=%.3f collisions=%d%n",
+            leg,delay,arrival,changes,backward,error,ghast.position().distanceTo(goal),collisions);
+        check(done && collisions==0 && ghast.position().distanceTo(goal)<.2,"unstable empty flight "+leg);
+        check(changes<=20 && backward<35 && arrival<150 && error<.7,"empty flight oscillated or stalled "+leg);
     }
 
     private static void sharedSearch(){

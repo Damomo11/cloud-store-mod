@@ -31,6 +31,8 @@ public final class GhastFlight {
     Vec3 activeWaypoint(){return goal();}
     public boolean glide(HappyGhast mount,double speed){return glide(mount,speed,false);}
     public boolean glide(HappyGhast mount,double speed,boolean stop){speedLimit=speed;stopAtGoal=stop;return arrived;}
+    boolean glide(HappyGhast mount,double speed,boolean stop,boolean empty){return glide(mount,speed,stop);}
+    Vec3 cameraMotion(Vec3 velocity){return velocity;}
     public static boolean printHeight(double actual,double planned){return actual>=planned-.2;}
     public static boolean workAtGoal(Vec3 goal,Vec3 offset,List<Vec3> work,double reach){
         return goal!=null&&work.stream().anyMatch(p->goal.add(offset).distanceToSqr(p)<reach*reach);

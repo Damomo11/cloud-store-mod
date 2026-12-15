@@ -73,9 +73,13 @@ public final class FlightClient implements ClientModInitializer {
         stopKey = new KeyMapping("key.flight_console.stop", MinecraftCompat.keyboard(), InputConstants.KEY_F8, category);
         KeyMappingHelper.registerKeyMapping(openKey);
         KeyMappingHelper.registerKeyMapping(stopKey);
-        comeKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_come", MinecraftCompat.keyboard(), -1, category));
-        travelKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_travel", MinecraftCompat.keyboard(), -1, category));
-        repairKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.repair", MinecraftCompat.keyboard(), -1, category));
+        int unbound = InputConstants.UNKNOWN.getValue();
+        comeKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_come", MinecraftCompat.keyboard(), unbound, category));
+        travelKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.accept_travel", MinecraftCompat.keyboard(), unbound, category));
+        repairKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flight_console.repair", MinecraftCompat.keyboard(), unbound, category));
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+            if (migrateUnboundKeys()) client.options.save();
+        });
         repair = new RepairController(new MinecraftRepairDriver(this));
         instance = this;
         dev.cloudflight.reconnect.AutoReconnect.install();
@@ -96,6 +100,19 @@ public final class FlightClient implements ClientModInitializer {
             if (!overlay) {repair.message(message.getString(), monotonicMillis());warehouse.message(message.getString());handleTeleport(message);}
         });
         LOG.info("TSL Hub (by Muyu) initialized; V opens the screen, F8 releases control");
+    }
+
+    // 26.3 uses SDL scancodes. An old -1 binding indexes outside the keyboard buffer on focus.
+    boolean migrateUnboundKeys() {
+        if (InputConstants.UNKNOWN.getValue() == -1) return false;
+        boolean changed = false;
+        for (KeyMapping mapping : new KeyMapping[]{comeKey, travelKey, repairKey}) {
+            if (!"key.keyboard.-1".equals(mapping.saveString())) continue;
+            mapping.setKey(InputConstants.UNKNOWN);
+            changed = true;
+        }
+        if (changed) KeyMapping.resetMapping();
+        return changed;
     }
 
     private void tick(Minecraft client) {

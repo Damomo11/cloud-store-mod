@@ -948,7 +948,10 @@ final class BuildMotionCoordinator implements BuildSupplyCoordinator.Worksite {
             }
         }
         speed=recoverCruiseSpeed(speed);
-        if(session.flight.glide(session.mount(),speed,stopAtGoal)) {
+        boolean empty=moving.isEmpty() && session.priorityTarget==null && session.liveTarget==null
+            && !stopAtGoal && session.ticks-session.lastLocalWorkTick>3 && activeLeg>=0 && workRoute!=null
+            && workRoute.batches.get(activeLeg).stream().noneMatch(session.cells.current::containsKey);
+        if(session.flight.glide(session.mount(),speed,stopAtGoal,empty)) {
             if(stopAtGoal){
                 if(session.stock.refillAtStop(loose))return;
                 session.recordLocal("planned_native_stop",Map.of("layer",session.layer,"stop",stop,

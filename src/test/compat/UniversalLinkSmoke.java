@@ -80,6 +80,7 @@ public final class UniversalLinkSmoke {
    } finally {if(previous==null)System.clearProperty("flight_console.backgroundLaunch");else System.setProperty("flight_console.backgroundLaunch",previous);}
   }
   boolean printerInstalled=fabric.isModLoaded("litematica-printer");
+  if(game.equals("26.3") && !printerInstalled)manualFocus(loader);
   if(printerInstalled && !game.startsWith("1.") && !game.equals("26.2")) {
    if(!printerSupported)throw new AssertionError("Verified printer was disabled: "+game);
    var renderer=Class.forName("fi.dy.masa.litematica.render.schematic.ChunkRendererSchematicVbo",false,loader);
@@ -109,6 +110,37 @@ public final class UniversalLinkSmoke {
    }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
   System.out.println("UNIVERSAL_LINK_OK game="+game+" printerInstalled="+printerInstalled+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
+ }
+ // macOS skips this call during grabMouse. Exercise the Windows focus path explicitly.
+ static void manualFocus(ClassLoader loader)throws Exception {
+  Class.forName("net.minecraft.SharedConstants",true,loader).getMethod("tryDetectVersion").invoke(null);
+  Class.forName("net.minecraft.server.Bootstrap",true,loader).getMethod("bootStrap").invoke(null);
+  var mc=Class.forName("net.minecraft.client.Minecraft",true,loader);
+  var singleton=mc.getDeclaredField("instance");singleton.setAccessible(true);Object previous=singleton.get(null);
+  var unsafe=Class.forName("sun.misc.Unsafe");var access=unsafe.getDeclaredField("theUnsafe");access.setAccessible(true);
+  try {
+   singleton.set(null,unsafe.getMethod("allocateInstance",Class.class).invoke(access.get(null),mc));
+   var hub=Class.forName("dev.cloudflight.FlightClient",true,loader);Object app=hub.getConstructor().newInstance();
+   hub.getMethod("onInitializeClient").invoke(app);
+   var mapping=Class.forName("net.minecraft.client.KeyMapping",true,loader);
+   var input=Class.forName("com.mojang.blaze3d.platform.InputConstants",true,loader);
+   var parse=input.getMethod("getKey",String.class);
+   var set=mapping.getMethod("setKey",parse.getReturnType());var save=mapping.getMethod("saveString");
+   var migrate=hub.getDeclaredMethod("migrateUnboundKeys");migrate.setAccessible(true);
+   var focus=mapping.getMethod("setAll");
+   var bindings=List.of(hub.getMethod("comeKey").invoke(app),hub.getMethod("travelKey").invoke(app),hub.getMethod("repairKey").invoke(app));
+   for(Object binding:bindings)if(!(boolean)mapping.getMethod("isUnbound").invoke(binding))throw new AssertionError("Invalid default "+save.invoke(binding));
+   focus.invoke(null);
+   for(int i=0;i<bindings.size();i++) {
+    for(Object binding:bindings)set.invoke(binding,parse.invoke(null,"key.keyboard.-1"));
+    Object custom=bindings.get(i);String name=i==0?"key.mouse.4":"key.keyboard.r";set.invoke(custom,parse.invoke(null,name));
+    if(!(boolean)migrate.invoke(app) || (boolean)migrate.invoke(app))throw new AssertionError("Expected exactly one migration");
+    for(Object binding:bindings)if(!(binding==custom?name:"key.keyboard.unknown").equals(save.invoke(binding)))
+     throw new AssertionError("Unexpected migrated binding "+save.invoke(binding));
+    focus.invoke(null);
+   }
+   System.out.println("Passed SDL focus restoration with fresh, legacy and user-defined keyboard/mouse bindings");
+  } finally {singleton.set(null,previous);}
  }
  static void releasedMouse(ClassLoader loader)throws Exception {
   var unsafe=Class.forName("sun.misc.Unsafe");var access=unsafe.getDeclaredField("theUnsafe");access.setAccessible(true);Object memory=access.get(null);

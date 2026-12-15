@@ -645,8 +645,8 @@ public final class GhastBuilder {
         var run=instance;
         if(!running || run==null || run.observedMount==null || run.stock.inventory.active() || MC.player==null
                 || MC.player.getVehicle()!=run.observedMount || MC.getConnection()!=run.connection)return null;
-        return run.phase().equals("cruise") || run.phase().equals("fly") || run.phase().equals("settle")
-            ?run.observedMount.getDeltaMovement():null;
+        return run.phase().equals("cruise") || run.phase().equals("fly") || run.phase().equals("settle") || run.phase().equals("zone_transit")
+            ?run.flight.cameraMotion(run.observedMount.getDeltaMovement()):null;
     }
     public static boolean nativePlacement(BlockPos pos,BlockState state) {
         return GhastPlacement.nativeItem(state) || GhastPlacement.support(state)!=null && MC!=null && (!MC.isSameThread()

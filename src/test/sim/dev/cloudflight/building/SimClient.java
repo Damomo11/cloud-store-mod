@@ -336,7 +336,9 @@ public final class SimClient {
         ghast.setDeltaMovement(Math.abs(drift.x)<.003?0:drift.x,Math.abs(drift.y)<.003?0:drift.y,Math.abs(drift.z)<.003?0:drift.z);
         if(rider.getVehicle()==ghast){
             int forward=(keys.forward()?1:0)-(keys.backward()?1:0),side=(keys.left()?1:0)-(keys.right()?1:0);
-            rider.zza=forward;rider.xxa=side*(forward==0?1:.70710677f);rider.setJumping(keys.jump());ghast.setYRot(serverYaw);
+            rider.zza=forward;rider.xxa=side*(forward==0?1:.70710677f);rider.setJumping(keys.jump());
+            // HappyGhast.tickRidden follows 8% of the wrapped rider yaw error each tick.
+            ghast.setYRot(ghast.getYRot()+net.minecraft.util.Mth.wrapDegrees(serverYaw-ghast.getYRot())*.08f);
             float pitch=rider.getXRot();
             Vec3 local;
             try{rider.setXRot(serverPitch);local=(Vec3)ridden.invoke(ghast,rider,Vec3.ZERO);}
