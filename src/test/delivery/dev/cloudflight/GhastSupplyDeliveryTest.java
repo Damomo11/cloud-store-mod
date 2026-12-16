@@ -322,6 +322,7 @@ public final class GhastSupplyDeliveryTest {
         try{failure.tick();throw new AssertionError("persisted task failure was cleared on resume");}catch(IllegalStateException expected){check(expected.getMessage().contains("恢复未完成"),"failed original lost its reason");}
         var trackedPartial=oldPartial.deepCopy();trackedPartial.addProperty("trackedRequest",true);trackedPartial.addProperty("requestId",UUID.randomUUID().toString());
         try{GhastSupply.recover(trackedPartial).confirmLegacyPartial(trackedPartial.get("requestId").getAsString());throw new AssertionError("manual legacy review bypassed tracked receipt verification");}catch(IllegalStateException expected){}
+        ReturnedWithdrawalTest.run(java.nio.file.Path.of(args[0]));
         failedReviewedOrder();trackedSnapshotFailure();capturedCushionOrder(java.nio.file.Path.of(args[0]));capturedCraftWindowOrder(java.nio.file.Path.of(args[0]));cathedralOriginal();
         var captured=oldPartial.deepCopy();var quantities=new com.google.gson.JsonObject();quantities.addProperty("minecraft:stone",566);quantities.addProperty("minecraft:oak_fence",63);captured.add("expected",quantities);
         captured.addProperty("looseOnly",true);captured.add("receiptBaseline",captured.get("baseline").deepCopy());
@@ -470,6 +471,7 @@ public final class GhastSupplyDeliveryTest {
         GhastQuoteSafetyTest.run(java.nio.file.Path.of(args[0]));
         queuedDelivery();
         BuildReturnsTest.run(quote.deepCopy());
+        ReturnedWithdrawalTest.live(quote.deepCopy());
         System.out.println("Passed actual GhastSupply receipts, shortage-only preflight warnings, partial route pickup, bounded restock and query recovery, and original-order recovery");
     }
     static void terminalReceipts()throws Exception{

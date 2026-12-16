@@ -167,5 +167,8 @@ public final class HubCloudApi {
         if(value==null || !value.has(key) || !value.get(key).isJsonArray())throw new IllegalStateException("云仓报价缺少有效的 "+key+" 数组；尚未提交取货");
         return value.getAsJsonArray(key);
     }
+    public static String withdrawalReturns(String owner,String player) {
+        return "/api/transactions?type=withdraw_overage_return&pageSize=100&owner="+query(owner)+"&operator="+query(player);
+    }
     static String query(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
 }

@@ -18,6 +18,10 @@ public final class HubWarehouse {
     public Item cached;
     public JsonObject offlineRequote;
     public JsonElement statusReceipt;
+    public JsonObject returnHistory;
+    public String updatedAt="";
+    public boolean omitOwnActive;
+    public int historyReads;
     public boolean returnsSupported;
     public String returnRoute="";
     public String activePhase="";
@@ -25,6 +29,10 @@ public final class HubWarehouse {
     public Item itemByKey(String key){return cached!=null && cached.key().equals(key)?cached:null;}
     public void buildingRequest(String route,JsonObject body,Consumer<JsonObject> success,Consumer<String> failure){
         if(body!=null){posts++;lastBody=body.deepCopy();}requests++;
+        if(route.equals(HubCloudApi.withdrawalReturns(owner(),selfName()))){
+            if(body!=null||returnHistory==null)throw new AssertionError("Unexpected write or history lookup");
+            historyReads++;success.accept(returnHistory.deepCopy());return;
+        }
         if(route.equals("/api/me")&&meFailures>0){meFailures--;failure.accept("temporary fixture connection failure");return;}
         if(route.startsWith("/api/inventory?")&&offlineInventory!=null){success.accept(offlineInventory.deepCopy());return;}
         if(route.equals("/api/action/withdraw/plan") && offlineRequote!=null && body.getAsJsonArray("items").get(0).getAsJsonObject().has("itemKey")){success.accept(offlineRequote.deepCopy());return;}
@@ -47,6 +55,7 @@ public final class HubWarehouse {
             var r=new JsonObject();var original=new JsonObject();original.add("requestId",body.get("requestId"));original.addProperty("status",trackedStatus);
             var receipt=new JsonObject();var rows=new JsonArray();if(delivered>0){var row=new JsonObject();row.addProperty("itemId","minecraft:stone");row.addProperty("amount",delivered);rows.add(row);}
             receipt.add("delivered",rows);original.add("receipt",statusReceipt==null?receipt:statusReceipt);r.add("withdrawal",original);r.add("active",active?new JsonObject():JsonNull.INSTANCE);
+            original.addProperty("updatedAt",updatedAt);if(!omitOwnActive)r.add("ownActive",r.get("active"));
             success.accept(r);return;
         }
         if(route.equals("/api/action/withdraw")&&offlineInventory!=null){

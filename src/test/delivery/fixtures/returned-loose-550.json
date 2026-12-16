@@ -1,0 +1,127 @@
+{
+  "supply": {
+    "expected": {
+      "minecraft:smooth_stone": 26,
+      "minecraft:smooth_quartz_stairs": 91,
+      "minecraft:cherry_planks": 48,
+      "minecraft:lantern": 20,
+      "minecraft:cobbled_deepslate": 153,
+      "minecraft:smooth_quartz": 26,
+      "minecraft:glowstone": 8,
+      "minecraft:light_gray_glazed_terracotta": 18,
+      "minecraft:sea_lantern": 12,
+      "minecraft:cobbled_deepslate_slab": 87,
+      "minecraft:dark_oak_trapdoor": 10,
+      "minecraft:polished_deepslate_wall": 29,
+      "minecraft:oak_trapdoor": 20,
+      "minecraft:diorite_wall": 2
+    },
+    "submitted": true,
+    "trackedRequest": true,
+    "stage": "uncertain",
+    "observedOrder": true,
+    "partialBatches": 0,
+    "statusNeedsReview": true,
+    "deliveryKind": "FAILED",
+    "deliveryMessage": "操作失败：取货确认异常，已将本批物品全部回库；固定货源已变化，请重新发起取货。",
+    "firstItemAt": 0,
+    "looseOnly": true,
+    "baseline": {
+      "minecraft:golden_carrot": 6,
+      "minecraft:stick": 29,
+      "minecraft:dark_oak_door": 1
+    },
+    "receiptBaseline": {
+      "minecraft:golden_carrot": 6,
+      "minecraft:stick": 29,
+      "minecraft:dark_oak_door": 1
+    },
+    "verifiedDelta": {
+      "minecraft:cherry_planks": 0,
+      "minecraft:diorite_wall": 0,
+      "minecraft:dark_oak_trapdoor": 0,
+      "minecraft:cobbled_deepslate_slab": 0,
+      "minecraft:lantern": 0,
+      "minecraft:smooth_quartz": 0,
+      "minecraft:sea_lantern": 0,
+      "minecraft:smooth_quartz_stairs": 0,
+      "minecraft:cobbled_deepslate": 0,
+      "minecraft:oak_trapdoor": 0,
+      "minecraft:polished_deepslate_wall": 0,
+      "minecraft:glowstone": 0,
+      "minecraft:light_gray_glazed_terracotta": 0,
+      "minecraft:smooth_stone": 0
+    },
+    "requestId": "0ab10101-0001-4000-8000-111111111111",
+    "owner": "owner-a",
+    "receiptBot": "XMCBot01",
+    "order": {
+      "minecraft:smooth_stone|323bf50d491f1ca83836aeda601e88b4585ef0de": 26,
+      "minecraft:smooth_quartz_stairs|66c58963977a187702e11271637a6ff2b2810a06": 91,
+      "minecraft:cherry_planks|d3afc00f617ed8373202b39ecf19b7709d41e08f": 48,
+      "minecraft:lantern|a0c2161b0ce83190b91fe114bc6d6d4863795a7d": 20,
+      "minecraft:cobbled_deepslate|b7ef60fbd6d3e99cae9b250826c2675407aa929c": 153,
+      "minecraft:smooth_quartz|1e8930fad0d47601471e97db9b5bb361570d9e81": 26,
+      "minecraft:glowstone|cdd90dfa36e618145a56af1a2573eeefd2db834b": 8,
+      "minecraft:light_gray_glazed_terracotta|1a6260372dcd55c316f69fe1b95add9f7966c7db": 18,
+      "minecraft:sea_lantern|d8a4520b6f7722c794e5c723d63db75b45c5e0e2": 12,
+      "minecraft:cobbled_deepslate_slab|20e2288383df05ab33b6fe915c84fd768f6f5d1e": 87,
+      "minecraft:dark_oak_trapdoor|41d572c24dde55ed2d249c8aa353f4ce360cf816": 10,
+      "minecraft:polished_deepslate_wall|1c0cb52207bd5d6ac44a838876ec626ddadcaf56": 29,
+      "minecraft:oak_trapdoor|49023ee12b1463db2ab36122fe31a1075e8cfa74": 20,
+      "minecraft:diorite_wall|d777c973396d8c692e622a2e8730760f5cb1528d": 2
+    },
+    "fatal": "云仓仍在核对交付和回库记录，已保留原取货单，未补发 · 0ab10101-0001-4000-8000-111111111111",
+    "started": 10000,
+    "deliveryReceiptAt": 27724
+  },
+  "withdrawal": {
+    "status": "needs_review",
+    "updatedAt": "2026-01-01 00:00:17",
+    "receipt": {
+      "message": "取货确认异常，已将本批物品全部回库；固定货源已变化，请重新发起取货。"
+    }
+  },
+  "history": {
+    "rows": [
+      {
+        "type": "withdraw_overage_return",
+        "status": "ok",
+        "createdAt": "2026-01-01 00:00:17",
+        "botName": "XMCBot01",
+        "playerUuid": "owner-a",
+        "details": {
+          "actor": "Fixture",
+          "target": "Fixture",
+          "batch": "1/1"
+        },
+        "items": [
+          {
+            "itemKey": "minecraft:polished_deepslate_wall|1c0cb52207bd5d6ac44a838876ec626ddadcaf56",
+            "amount": 29
+          },
+          {
+            "itemKey": "minecraft:dark_oak_trapdoor|41d572c24dde55ed2d249c8aa353f4ce360cf816",
+            "amount": 10
+          },
+          {
+            "itemKey": "minecraft:smooth_stone|323bf50d491f1ca83836aeda601e88b4585ef0de",
+            "amount": 26
+          },
+          {
+            "itemKey": "minecraft:light_gray_glazed_terracotta|1a6260372dcd55c316f69fe1b95add9f7966c7db",
+            "amount": 18
+          },
+          {
+            "itemKey": "minecraft:cherry_planks|d3afc00f617ed8373202b39ecf19b7709d41e08f",
+            "amount": 48
+          },
+          {
+            "itemKey": "minecraft:oak_trapdoor|49023ee12b1463db2ab36122fe31a1075e8cfa74",
+            "amount": 1
+          }
+        ]
+      }
+    ]
+  }
+}

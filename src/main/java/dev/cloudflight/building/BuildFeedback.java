@@ -75,7 +75,7 @@ public final class BuildFeedback {
         }else {
             title="施工已中断";next="保留现场，复制诊断反馈；处理具体原因后从原工程继续。";
         }
-        if(pending)next="原取货单仍保留；先回绑定乐魂背顶核对实收与机器人回执，勿重复下单或更换绑定。 "+next;
+        if(pending)next="原取货单仍保留，回到绑定乐魂继续建造时会自动检查补货结果，请勿重复下单。 "+next;
         return new Advice(title,next,manual);
     }
     public static String phaseName(String phase){return switch(phase){

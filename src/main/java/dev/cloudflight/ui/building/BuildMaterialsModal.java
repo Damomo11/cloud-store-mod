@@ -39,7 +39,7 @@ public final class BuildMaterialsModal implements ModalDialog {
         if(BuildProjects.materialPending(projectId))return "请先核对上次合成结果";
         var project=BuildProjects.data().get(projectId);
         if(project==null)return "未选中建筑工程";
-        if(project.unresolvedOrder())return "请先核对原取货单";
+        if(project.unresolvedOrder())return "请先继续自动建造，系统会自动检查原取货单";
         var checked=BuildProjects.data().check(projectId);
         if(!BuildCheckCache.matchesMaterialScope(checked,BuildProjects.zonePolicy(projectId)))return "请先按当前备料范围刷新库存";
         boolean stockOk=BuildProjects.reusableCheck(projectId)

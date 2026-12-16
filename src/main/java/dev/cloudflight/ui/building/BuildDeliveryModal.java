@@ -14,23 +14,16 @@ import net.minecraft.network.chat.Component;
 public final class BuildDeliveryModal implements ModalDialog {
     private final String id;
     private JsonObject saved;
+    private boolean legacy;
     private String error="";
     public BuildDeliveryModal(String id){this.id=id;}
-    public String title(){return "核对原取货单";}
+    public String title(){return "补货详情";}
     public int preferredWidth(){return 520;}
     public int preferredHeight(){return 300;}
     public void init(HubShellScreen shell,int x,int y,int w,int h){
-        boolean legacy=false;
+        legacy=false;
         try{saved=BuildProjects.pendingSupply(id);legacy=saved!=null&&BuildProjects.canConfirmPartialSupply(id);}catch(Exception e){error=FlightClient.message(e);}
         shell.button("返回",x+10,y+h-28,50,20,HubButton.Variant.GHOST,shell::closeModal);
-        String original=saved==null?"":HubCloudApi.text(saved,"requestId","");
-        var query=shell.button("重新查询原单",x+66,y+h-28,96,20,HubButton.Variant.SECONDARY,()->{
-            try{
-                var current=BuildProjects.pendingSupply(id);
-                if(current==null||!original.equals(HubCloudApi.text(current,"requestId","")))throw new IllegalStateException("原取货单已变化，请重新打开原单明细");
-                BuildProjects.resume(id);
-            }catch(Exception e){error=FlightClient.message(e);}
-        });query.active=saved!=null;
         if(legacy){
             String request=HubCloudApi.text(saved,"requestId","");
             var confirm=shell.button("确认原任务已结束并核对",x+w-176,y+h-28,166,20,HubButton.Variant.PRIMARY,()->{
@@ -52,11 +45,11 @@ public final class BuildDeliveryModal implements ModalDialog {
                 var missing=new ArrayList<String>();expected.forEach((item,n)->{long gap=n-verified.getOrDefault(item,0L);if(gap>0)missing.add(BuildMaterialsModal.displayItem(item,item)+" ×"+gap);});
                 if(!missing.isEmpty())lines.add("上次核对时缺少 "+String.join("、",missing));
             }
-            if(!HubCloudApi.flag(saved,"trackedRequest")){
+            if(legacy){
                 lines.add("这笔旧单没有可查询的交付明细。如果机器人已明确结束任务，可点击右下角确认。");
                 lines.add("系统仍会查询本人任务并等待实物稳定；按实际到账结清，之后按现场剩余需求备料。");
-                lines.add("若原任务仍在运行或实物还在送达，请选择重新查询。确认不会取消机器人任务，也不会重发原单。");
-            }else lines.add("重新查询会核对原单交付明细与实际收货数量；无需手动确认。");
+                lines.add("若机器人仍在送货，直接返回工程继续建造即可。");
+            }else lines.add("返回工程点「继续自动建造」，会自动检查补货结果，无需手动确认。");
         }else lines.add("当前没有可核对的原取货单。");
         if(!error.isEmpty())lines.add("操作未完成："+error);
         int at=y+12;

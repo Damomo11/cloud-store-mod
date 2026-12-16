@@ -198,12 +198,6 @@ public final class BuildView implements HubView {
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,"核对上次合成",HubButton.Variant.PRIMARY,true,"确认机器人原任务是否结束；不会重复下单",
                 ()->BuildMaterialsModal.confirmOriginal(shell,p.id()),"刷新库存",()->runCheck(false));
         }
-        if(p.unresolvedOrder()){
-            boolean can=blockers.isEmpty();
-            return new HeroPlan("先核对未结清的原取货单",can?"在绑定乐魂上核对收货记录，结清后按当前背包备料":"请先解决："+blockers.getFirst(),"系统已锁定原单，不会重复取货",
-                HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,can?"核对原单并继续":"查看未满足条件",HubButton.Variant.PRIMARY,true,next.hint(),
-                ()->{if(can)resumeOriginal(p.id());else selectTab(TAB_CONDITIONS);},"原单明细",()->shell.openModal(new BuildDeliveryModal(p.id())));
-        }
         if(p.buildingState()==BuildProjectData.BuildingState.COMPLETE){
             if(p.remaining()>0 && next.action()!=BuildWorkflow.Action.REPAIR)return new HeroPlan("施工流程结束 · 遗留 "+p.remaining()+" 处",p.status(),"遗留位置已记录，不再自动回头；可查看记录或只读复核现场",
                 HubTheme.WARN_BORDER,HubTheme.WARN_BG,HubTheme.WARN,"查看遗留记录",HubButton.Variant.SECONDARY,true,"查看坐标及未放置原因",
@@ -232,6 +226,9 @@ public final class BuildView implements HubView {
         }
         if(next.action()==BuildWorkflow.Action.START||next.action()==BuildWorkflow.Action.RESUME){
             String label=next.action()==BuildWorkflow.Action.START?"开始自动建造":"继续自动建造";
+            if(p.unresolvedOrder())return new HeroPlan("从暂停位置继续",next.hint(),"无需手动确认，送货期间不会重复下单",
+                HubTheme.ACCENT_BORDER,HubTheme.CARD,HubTheme.ACCENT,label,HubButton.Variant.PRIMARY,true,next.hint(),
+                ()->resumeOriginal(p.id()),"补货详情",()->shell.openModal(new BuildDeliveryModal(p.id())));
             var stop=BuildProjects.data().interruption(p.id());
             if(p.phase().equals("paused")&&stop!=null&&Set.of("本轮分块已完成","本轮楼层已完成").contains(stop.advice().title()))
                 return new HeroPlan(stop.advice().title(),stop.reason(),stop.advice().next(),HubTheme.ACCENT_BORDER,HubTheme.CARD,HubTheme.ACCENT,

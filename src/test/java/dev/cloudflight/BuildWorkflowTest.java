@@ -24,7 +24,8 @@ public final class BuildWorkflowTest {
         check(BuildWorkflow.next("paused",false,pass,true,true,false,false,List.of()).action()==Action.SHOW_CHECK,"checking could start construction");
         check(BuildWorkflow.next("shelved",false,empty,false,false,false,false,List.of()).action()==Action.CHECK,"shelved first-use project skipped detection");
         check(BuildWorkflow.next("shelved",false,pass,true,false,false,false,List.of()).action()==Action.RESUME,"shelved project cannot explicitly resume");
-        check(BuildWorkflow.next("paused",true,pass,true,false,false,false,List.of()).action()==Action.RECONCILE,"delivery was not reconciled first");
+        var resume=BuildWorkflow.next("paused",true,pass,true,false,false,false,List.of());
+        check(resume.action()==Action.RESUME&&resume.enabled()&&resume.label().equals("继续自动建造"),"an old withdrawal still requires a separate action");
         check(!BuildWorkflow.next("paused",true,pass,true,false,false,false,List.of("原乐魂不在场")).enabled(),"pending order could move to another mount");
         check(BuildWorkflow.next("complete",false,pass,false,false,false,false,List.of()).action()==Action.CHECK,"completion button would implicitly repair");
         check(BuildWorkflow.next("complete",false,pass,true,false,false,false,List.of()).action()==Action.REPAIR,"fresh missing-block audit did not offer explicit repair");

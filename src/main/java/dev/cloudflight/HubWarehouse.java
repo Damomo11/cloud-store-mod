@@ -1113,7 +1113,8 @@ public final class HubWarehouse {
         requireLogin();
         if(!route.equals("/api/bots/ready"))buildOwnedRequests=true;
         if (!Set.of("/api/me","/api/bots/ready","/api/inventory/query","/api/action/withdraw/plan","/api/action/withdraw/status","/api/action/withdraw","/api/action/withdraw-deposit","/api/action/deposit").contains(route)
-                && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner)))
+                && !route.equals("/api/inventory?owner="+HubCloudApi.query(owner))
+                && !(body==null&&route.equals(HubCloudApi.withdrawalReturns(owner,selfName()))))
             throw new IllegalArgumentException("不支持的建造云仓操作");
         String selected=owner;
         call(client -> client.request(route,body), result -> {

@@ -6,7 +6,7 @@ import java.util.*;
 
 /** One primary next action shared by the dashboard and its resume shortcut. */
 public final class BuildWorkflow {
-    public enum Action {CREATE,CHECK,SHOW_CHECK,MATERIALS,START,RESUME,RECONCILE,REPAIR}
+    public enum Action {CREATE,CHECK,SHOW_CHECK,MATERIALS,START,RESUME,REPAIR}
     public record Next(Action action,String label,String hint,boolean enabled){}
     private BuildWorkflow(){}
     public static Next next(String phase,boolean pending,JsonObject check,boolean current,boolean checking,boolean materialBusy,boolean materialPending,List<String> blockers){
@@ -14,7 +14,8 @@ public final class BuildWorkflow {
         if(checking)return new Next(Action.SHOW_CHECK,"正在检查中…","正在后台检查现场与材料；关闭面板不会取消。",false);
         if(materialBusy)return new Next(Action.MATERIALS,"云仓合成中…","正在逐项委托云仓合成缺料；可随时停止后续任务。",false);
         if(materialPending)return new Next(Action.MATERIALS,"核对上次合成","上次合成结果待确认；请先核对库存与回执，避免重复下单。",true);
-        if(pending)return new Next(Action.RECONCILE,blockers.isEmpty()?"核对原单并继续":"先满足条件再核对原单",blockers.isEmpty()?"在绑定乐魂上核对原单的收货记录和当前背包，结清后按现场缺口继续施工。":blockers.getFirst(),blockers.isEmpty());
+        if(pending)return blockers.isEmpty()?new Next(Action.RESUME,"继续自动建造","自动检查上次补货和当前背包，按现场缺口继续施工。",true)
+            :new Next(Action.CHECK,"查看未满足条件",blockers.getFirst(),false);
         boolean passed=current&&check.has("canPrepare")&&check.get("canPrepare").getAsBoolean();
         if(phase.equals("complete")){
             if(passed&&HubCloudApi.number(check,"remaining",0)>0&&blockers.isEmpty())return new Next(Action.REPAIR,"修补发现的缺块","复核发现剩余缺块；点击后重新核料、补货并修补。",true);

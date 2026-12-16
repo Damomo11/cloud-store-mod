@@ -88,7 +88,7 @@ public final class BuildProjects {
         if(GhastBuilder.active()||syncStarting(id))return "请先暂停施工再调整材料";
         if(checkJob!=null&&!checkJob.done())return "请等待材料检查结束";
         if(materialBusy()||materialPending(id))return "请先结束并核对合成任务";
-        if(p.unresolvedOrder()||id.equals(runningId)&&GhastBuilder.pendingOrder())return "请先核对原取货单";
+        if(p.unresolvedOrder()||id.equals(runningId)&&GhastBuilder.pendingOrder())return "请先继续自动建造，系统会自动检查原取货单";
         var link=data().shared(id);
         if(HubCloudApi.flag(link,"pendingLocal")||HubCloudApi.flag(link,"deleted"))return "请先完成建筑同步";
         if(HubCloudApi.flag(link,"active")&&HubCloudApi.number(link,"leaseUntil",0)>System.currentTimeMillis()/1000
@@ -100,7 +100,7 @@ public final class BuildProjects {
         if(!blocker.isEmpty())throw new IllegalStateException(blocker);
         var p=data().get(id);
         if(!p.materialRules().equals(expected))throw new IllegalStateException("材料调整已变化，请重新打开");
-        if(pending(p))throw new IllegalStateException("请先核对原取货单");
+        if(pending(p))throw new IllegalStateException("请先继续自动建造，系统会自动检查原取货单");
         if(target!=null && materialRows(id).stream().noneMatch(row->row.itemId().equals(source)))
             throw new IllegalStateException("清单已变化，请重新选择材料");
         var rules=BuildMaterialRules.change(expected,source,target);
@@ -416,7 +416,7 @@ public final class BuildProjects {
     public static boolean canConfirmPartialSupply(String id)throws Exception {var saved=pendingSupply(id);return saved!=null&&GhastSupply.canConfirmLegacyPartial(saved);}
     public static void confirmPartialSupply(String id,String requestId)throws Exception {
         var saved=pendingSupply(id);
-        if(saved==null||!requestId.equals(HubCloudApi.text(saved,"requestId",""))||!GhastSupply.canConfirmLegacyPartial(saved))throw new IllegalStateException("原取货单已变化，请重新打开原单明细");
+        if(saved==null||!requestId.equals(HubCloudApi.text(saved,"requestId",""))||!GhastSupply.canConfirmLegacyPartial(saved))throw new IllegalStateException("原取货单已变化，请重新打开补货详情");
         resumeThen(id,()->GhastBuilder.confirmLegacyPartial(requestId));
     }
     private static boolean pending(BuildProjectData.Project p)throws Exception {
@@ -429,7 +429,7 @@ public final class BuildProjects {
         if(checkJob!=null&&!checkJob.done()&&checkJob.projectId().equals(id))throw new IllegalStateException("工程正在检测，请先等待结果或在检测页点击取消检测");
         if(materialBusy()&&materialWork.projectId().equals(id)||materialPending(id))throw new IllegalStateException("请先结束并核对该建筑的合成任务");
         if(p==null || !p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
-        if(pending(p))throw new IllegalStateException("原取货单尚未结清，请先核对，不能删除建筑");
+        if(pending(p))throw new IllegalStateException("原取货单尚未结清，请先继续自动建造，补货结束后才能删除工程");
         if(!warning().isEmpty())throw new IllegalStateException(warning());
     }
     public static void delete(String id)throws Exception {
@@ -672,7 +672,7 @@ public final class BuildProjects {
         if(materialBusy())throw new IllegalStateException("已有合成队列正在运行，可继续浏览其他工程");
         if(checkJob!=null&&!checkJob.done())throw new IllegalStateException("材料正在查询，请等待结果");
         var p=Objects.requireNonNull(data().get(id));if(!p.scope().equals(scope()))throw new IllegalStateException("建筑不属于当前服务器和玩家");
-        if(p.unresolvedOrder())throw new IllegalStateException("本建筑有取货原单待核对，请先处理原单；其他建筑仍可准备材料");
+        if(p.unresolvedOrder())throw new IllegalStateException("请先继续自动建造，系统会自动检查上次补货。其他建筑仍可准备材料");
         for(var other:list())if(materialPending(other.id()))throw new IllegalStateException("建筑“"+other.name()+"”有合成结果待核对");
         var check=data().check(id);var cloud=FlightClient.instance().warehouse();
         if(!reusableCheck(id)||metric(check,"unknown")!=0||metric(check,"unknownCost")!=0)throw new IllegalStateException("请先建立完整现场缓存；未加载区域与未知耗材不能跳过");
