@@ -220,6 +220,10 @@ public final class GhastBuilder {
         return new EmtClick(pos.immutable(),wanted,before,protocol,held,hit,player.getInventory().getSelectedSlot(),ticks);
     }
     public static boolean active(){return running;}
+    public static boolean warehouseBusy() throws Exception {
+        return running || BuildProjects.supported() && (BuildProjects.materialBusy() ||
+            BuildAutoResume.waiting() || BuildProjects.hasPendingWarehouseOrder());
+    }
     public static void sentUse(net.minecraft.network.protocol.Packet<?> packet){
         if(!running || instance==null || !MC.isSameThread())return;
         var run=instance;

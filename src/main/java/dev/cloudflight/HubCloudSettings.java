@@ -13,6 +13,7 @@ public final class HubCloudSettings {
         public String bot = "";
         public String sessionCookie = "";
         public String delegateRecipient = "";
+        public boolean useBuildStore;
         public int tileSize = 48;
         public Set<String> favorites = new LinkedHashSet<>();
     }

@@ -241,7 +241,7 @@ public final class BuildMaterialWork {
         nextIntent.add("plannedInputs",new Gson().toJsonTree(plannedInputs));nextIntent.add("shortagesBefore",new Gson().toJsonTree(missingBefore));
         BuildProjects.data().action(project.id(),nextIntent);intent=nextIntent; // Durable before command dispatch, including a crash inside craft().
         BuildProjects.log(project,"material_craft_intent","提交云仓合成",Map.of("intent",intent.deepCopy()));
-        observedReceipt=receiptSequence=cloud.craftReceiptSequence();taskProgress=operationId="";confirmedBatches=stored=-1;cloud.craft(item,amount,itemName);deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+itemName+" ×"+amount;
+        observedReceipt=receiptSequence=cloud.craftReceiptSequence();taskProgress=operationId="";confirmedBatches=stored=-1;cloud.craft(item,amount,itemName,intent.get("requestId").getAsString());deadline=System.currentTimeMillis()+300000;stage="receipt";status="等待合成并核对库存 · "+itemName+" ×"+amount;
     }
     private void resolve(String outcome,String message)throws Exception {
         var completed=intent.deepCopy();completed.addProperty("pending",false);completed.addProperty("outcome",outcome);completed.addProperty("resolvedAt",Instant.now().toString());completed.addProperty("message",message);

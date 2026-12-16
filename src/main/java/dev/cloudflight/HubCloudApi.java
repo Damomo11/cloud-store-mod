@@ -24,6 +24,14 @@ public final class HubCloudApi {
         Rejected(String message) { this(message, false); }
         Rejected(String message, boolean unauthorized) { super(message); this.unauthorized = unauthorized; }
     }
+    static final String BUILD_ENDPOINT = "https://101.42.109.219/build-store";
+    private String buildKey = "";
+    static HubCloudApi privateWarehouse(String key) {
+        if (!key.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("建造私仓凭据无效");
+        var client = new HubCloudApi(BUILD_ENDPOINT, Duration.ofSeconds(12));
+        client.buildKey = key;
+        return client;
+    }
     private final URI base;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -39,6 +47,7 @@ public final class HubCloudApi {
     }
     String session() { return session; }
     void session(String cookie) {
+        if (!buildKey.isEmpty() && !cookie.isEmpty()) throw new IllegalArgumentException("私仓不能使用公共会话");
         if (!cookie.isEmpty() && !cookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) throw new IllegalArgumentException("无效的云仓会话");
         session = cookie;
     }
@@ -96,7 +105,12 @@ public final class HubCloudApi {
     }
     private JsonObject exchange(URI target, JsonObject body, boolean warehouse) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(target).timeout(timeout).header("Accept", "application/json").header("Accept-Encoding", "gzip");
-        if (!session.isEmpty()) request.header(warehouse ? "Cookie" : "Authorization", warehouse ? session : "Bearer " + session);
+        boolean paired = !buildKey.isEmpty();
+        if (paired) {
+            if (!warehouse || !target.normalize().toString().startsWith(BUILD_ENDPOINT + "/api/"))
+                throw new IOException("私仓凭据只能用于已绑定的建造仓接口");
+            request.header("Authorization", "Bearer " + buildKey);
+        } else if (!session.isEmpty()) request.header(warehouse ? "Cookie" : "Authorization", warehouse ? session : "Bearer " + session);
         if (body == null) request.GET();
         else request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
         var pending = http.sendAsync(request.build(), BoundedBodyHandler.bytes(12_000_000));
@@ -120,10 +134,11 @@ public final class HubCloudApi {
         try (InputStream stream = bodyStream) {
             byte[] bytes = stream.readNBytes(12_000_001);
             if (bytes.length > 12_000_000) throw new IOException("云仓响应过大");
-            for (String cookie : warehouse ? response.headers().allValues("set-cookie") : java.util.List.<String>of()) {
+            for (String cookie : warehouse && !paired ? response.headers().allValues("set-cookie") : java.util.List.<String>of()) {
                 String first = cookie.split(";", 2)[0].strip();
                 if (first.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) session = first;
             }
+            if (paired && response.statusCode() == 401) throw new Rejected("私仓授权无效，请检查该角色的本机配对", true);
             if (warehouse && response.statusCode() == 401) { session = ""; throw new Rejected("登录已过期，请重新登录云仓", true); }
             if (response.statusCode() == 404) { var error = new Rejected("云仓尚未提供此接口"); error.status = 404; throw error; }
             JsonObject json;

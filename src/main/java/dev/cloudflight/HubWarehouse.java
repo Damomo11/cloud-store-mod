@@ -29,6 +29,24 @@ public final class HubWarehouse {
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "muyu-cloud"); t.setDaemon(true); return t; });
     private Future<?> requestTask;
     private HubCloudApi api;
+    private final HubBuildStore buildStore = new HubBuildStore();
+    private String privateCraftId = "";
+    public HubBuildStore buildStore() { return buildStore; }
+    public boolean privateMode() { return !scope.isEmpty() && preferences().useBuildStore; }
+    public boolean opAccess() { return admin || buildStore.paired() || privateMode(); }
+    private String stockEndpoint() { return privateMode() ? HubCloudApi.BUILD_ENDPOINT : preferences().endpoint; }
+    public void switchWarehouse() throws IOException {
+        requireFreeCart();
+        if (!connected() || (!privateMode() && !buildStore.paired())) throw new IllegalStateException("该角色尚未配对私仓");
+        if (buildOwnedRequests || !craftPending.isEmpty() || ownActiveTask() || waitingForPickupTask || !cart.isEmpty()
+            || (busy() && !signingIn) || System.currentTimeMillis() < deliveryUntil)
+            throw new IllegalStateException("请先结束建造、交接和待处理订单并清空取货清单");
+        var selected = preferences();
+        selected.useBuildStore = !selected.useBuildStore;
+        try { settings.save(); } catch (IOException failure) { selected.useBuildStore = !selected.useBuildStore; throw failure; }
+        // Tear down the previous generation before any further calls are accepted.
+        connection = null; tick();
+    }
     private Object connection;
     private String scope = "", self = "", owner = "", defaultOwner = "", bot = "";
     private int generation, revision;
@@ -82,12 +100,19 @@ public final class HubWarehouse {
             owner = defaultOwner = bot = craftPending = craftBot = ""; deliveryUntil = 0; quotaUsed = -1; quotaTotal = -1; liveStock = false;
             craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");
             status = "请登录云仓"; detail = ""; replies.clear(); revision++;
+            buildStore.close(); privateCraftId = "";
             api = null; scope = self = ""; autoLoginPending = signingIn = false; loginFailures = 0; sessionWarning = "";
         }
         // The connection can appear before the player. Initialize as soon as both are ready.
-        if (current != null && mc.player != null && mc.level != null && api == null) {
+        if (current != null && mc.player != null && mc.level != null && api == null && scope.isEmpty()) {
             self = mc.player.getName().getString(); scope = app.serverScope() + "/" + self.toLowerCase(Locale.ROOT);
-            api = new HubCloudApi(preferences().endpoint); api.session(preferences().sessionCookie);
+            if (mc.getCurrentServer() != null) buildStore.open(app.serverScope(), mc.player.getUUID());
+            if (privateMode()) {
+                api = buildStore.client();
+                if (api == null) { status = "建造私仓配对已丢失，请到 OP 管理检查或切回公共仓"; revision++; return; }
+            } else {
+                api = new HubCloudApi(preferences().endpoint); api.session(preferences().sessionCookie);
+            }
             autoLoginPending = mc.getCurrentServer() != null; nextLoginAttempt = 0;
             loadPreview();
         }
@@ -136,6 +161,7 @@ public final class HubWarehouse {
         revision++;
     }
     public void configure(String endpoint, String botName) throws Exception {
+        if (privateMode()) throw new IllegalStateException("请切回公共仓后修改公共云仓设置");
         requireFreeCart();
         cancelInventoryRequest();
         if (busy) throw new IllegalStateException("请等待当前云仓请求结束");
@@ -164,9 +190,11 @@ public final class HubWarehouse {
     record RecordsSession(String player,String scope,String endpoint,String cookie){}
     RecordsSession recordsSession(){
         var mc=Minecraft.getInstance();
-        if(!loggedIn||api==null||api.session().isEmpty()||mc.player==null||mc.level==null||mc.getConnection()!=connection)return null;
+        if(!loggedIn||api==null||mc.player==null||mc.level==null||mc.getConnection()!=connection)return null;
+        String cookie = privateMode() ? preferences().sessionCookie : api.session();
+        if (cookie.isEmpty()) return null;
         if(!HubCloudApi.officialEndpoint(preferences().endpoint))return null;
-        return new RecordsSession(self,app.serverScope()+"/"+mc.player.getUUID(),preferences().endpoint,api.session());
+        return new RecordsSession(self,app.serverScope()+"/"+mc.player.getUUID(),preferences().endpoint,cookie);
     }
     public boolean canBrowse() { return loggedIn || !items.isEmpty() || botPickup(); }
     public boolean challengePending() { return challenge; }
@@ -177,7 +205,7 @@ public final class HubWarehouse {
     public String owner() { return owner; }
     public String defaultOwner() { return defaultOwner; }
     public String selfName() { return self; }
-    public String effectiveBot() { return !scope.isEmpty() && !preferences().bot.isEmpty() ? preferences().bot : bot; }
+    public String effectiveBot() { return !privateMode() && !scope.isEmpty() && !preferences().bot.isEmpty() ? preferences().bot : bot; }
     public long quotaUsed() { return quotaUsed; }
     public long quotaTotal() { return quotaTotal; }
     public String status() { return settings.warning().isEmpty() ? status + sessionWarning : settings.warning(); }
@@ -189,9 +217,16 @@ public final class HubWarehouse {
     public HubCraftReply.Notice lastCraftNotice(){return craftNotice;}
     /** Resume observing a durable building intent without submitting or retrying any command. */
     public void watchCraftReceipt(String item,String warehouse,long amount,String problem){
+        watchCraftReceipt(item, warehouse, amount, problem, "");
+    }
+    public void watchCraftReceipt(String item,String warehouse,long amount,String problem,String requestId){
         if (cartCraftActive()) return;
         if(!loggedIn||!craftPending.isEmpty()&&(!craftItem.equals(item)||!craftOwner.equals(warehouse)))return;
         boolean changed=craftPending.isEmpty()||!problem.isEmpty()&&!craftProblem.equals(problem);
+        if (privateMode()) {
+            if (!owner.equals(warehouse) || requestId.isEmpty() || (!privateCraftId.isEmpty() && !requestId.equals(privateCraftId))) return;
+            privateCraftId = requestId;
+        }
         if(craftPending.isEmpty())craftName="";
         craftItem=item;craftOwner=warehouse;craftAmount=amount;craftPending=item+" ×"+amount;if(!problem.isEmpty())craftProblem=problem;
         if(ownActiveTask()){var active=me.getAsJsonObject("active");String assigned=HubCloudApi.text(active,"botName","");if(HubCloudApi.text(active,"type","").equals("craft")&&assigned.matches("[A-Za-z0-9_]{3,16}"))craftBot=assigned;}
@@ -254,6 +289,11 @@ public final class HubWarehouse {
     }
     private void beginLogin() {
         signingIn = true;
+        if (privateMode()) {
+            status = "连接建造私仓…";
+            loginRequest("/api/me", null, result -> { acceptMe(result); nextPoll = System.currentTimeMillis() + pollInterval(); inventory(); });
+            return;
+        }
         status = api.session().isEmpty() ? "正在自动登录云仓…" : "正在恢复云仓登录…";
         if (api.session().isEmpty()) { createChallenge(); return; }
         loginRequest("/api/me", null, result -> {
@@ -310,7 +350,7 @@ public final class HubWarehouse {
         }, result -> {
             forgetSession(); autoLoginPending = signingIn = false;
             readUnavailable = liveStock = false; stockAt = 0; pickupBot = "";
-            generation++; api = new HubCloudApi(preferences().endpoint); loggedIn = admin = challenge = false;
+            generation++; api = privateMode() ? buildStore.client() : new HubCloudApi(preferences().endpoint); loggedIn = admin = challenge = false;
             items = List.of(); cache.clear(); cart.clear(); cartCraft = null; me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
             quotaUsed = -1; quotaTotal = -1; owner = defaultOwner = craftPending = craftBot = "";
             resetCraftObservation();
@@ -334,8 +374,9 @@ public final class HubWarehouse {
         }
         signingIn = challenge = autoLoginPending = false; loginFailures = 0;
         saveSession(api.session());
-        status = "云仓已登录";
-        me = result; waitingForPickupTask = false; admin = HubCloudApi.flag(user, "isAdmin");
+        status = privateMode() ? "建造私仓 · " + (HubCloudApi.flag(result,"ready") ? "已启用" : HubCloudApi.text(result,"reason","待命")) : "云仓已登录";
+        me = result; waitingForPickupTask = false; admin = !privateMode() && HubCloudApi.flag(user, "isAdmin");
+        if (privateMode()) acceptPrivateCraft(result);
         if (!craftPending.isEmpty() && ownActiveTask()) {
             JsonObject active = me.getAsJsonObject("active");
             String assigned = HubCloudApi.text(active, "botName", "");
@@ -371,6 +412,7 @@ public final class HubWarehouse {
     }
     private long pollInterval() {
         if (challenge) return 1000;
+        if (privateMode() && (ownActiveTask() || !craftPending.isEmpty() || System.currentTimeMillis() < deliveryUntil)) return 1500;
         return ownActiveTask() || !craftPending.isEmpty() || System.currentTimeMillis() < deliveryUntil ? TASK_POLL_MS : IDLE_POLL_MS;
     }
     private void poll() {
@@ -518,7 +560,7 @@ public final class HubWarehouse {
     private void fetchMissingStock(String selected,int token){Minecraft.getInstance().execute(()->{if(token==generation&&Minecraft.getInstance().getConnection()==connection&&owner.equals(selected)&&loggedIn&&!busy)inventory();});}
     private void loadPreview() {
         Path profile = profilePath(); String expectedSelf = self;
-        String cacheScope = scope, endpoint = preferences().endpoint;
+        String cacheScope = scope, endpoint = stockEndpoint();
         int token = generation;
         worker.execute(() -> {
             JsonObject saved = readSnapshot(profile);
@@ -557,7 +599,7 @@ public final class HubWarehouse {
         });
     }
     private Path profilePath() { return snapshotPath("profile"); }
-    private Path snapshotPath(String owner) { return snapshotPath(scope, preferences().endpoint, owner); }
+    private Path snapshotPath(String owner) { return snapshotPath(scope, stockEndpoint(), owner); }
     private Path snapshotPath(String serverScope, String endpoint, String selected) {
         try {
             byte[] key = (serverScope + "\n" + endpoint + "\n" + selected).getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -698,6 +740,7 @@ public final class HubWarehouse {
     }
     // A cached profile can address a private in-game request. Only the bot authorizes it.
     public boolean botPickup() {
+        if (privateMode()) return false;
         if (!readUnavailable || owner.isEmpty() || !connected()
                 || (!loggedIn && preferences().sessionCookie.isEmpty())) return false;
         var mc = Minecraft.getInstance();
@@ -776,6 +819,7 @@ public final class HubWarehouse {
         }
         JsonObject body = order(target);
         if (thenDeposit && !target.isBlank() && !self.equalsIgnoreCase(target)) throw new IllegalArgumentException("取后存货仅支持本人领取");
+        if (privateMode()) body.addProperty("requestId", UUID.randomUUID().toString());
         call(client -> {
             try { return client.request(thenDeposit ? "/api/action/withdraw-deposit" : "/api/action/withdraw", body); }
             catch (IOException failure) {
@@ -806,6 +850,7 @@ public final class HubWarehouse {
     public void deposit() {
         requireFreeCart();
         requireLogin(); JsonObject body = new JsonObject(); body.addProperty("ownerUuid", owner);
+        if (privateMode()) body.addProperty("requestId", UUID.randomUUID().toString());
         call(client -> client.request("/api/action/deposit", body), result -> {
             status = HubCloudApi.text(result, "message", "存货已提交"); watch = true;nextPoll=0;deliveryUntil = System.currentTimeMillis() + 120000;
             if (result.has("active")) me.add("active", result.get("active"));
@@ -903,22 +948,26 @@ public final class HubWarehouse {
     }
     void craftCartLine(HubCartCraft job, HubCartCraft.Line line) {
         requireCartCraft();
-        beginCraft(line.id(),line.amount(),line.name(),job,line);
+        beginCraft(line.id(),line.amount(),line.name(),job,line,UUID.randomUUID().toString());
     }
     public void craft(String item, long amount) {
         craft(item,amount,"");
     }
     public void craft(String item, long amount, String displayName) {
-        requireFreeCart();
-        beginCraft(item,amount,displayName,null,null);
+        craft(item,amount,displayName,UUID.randomUUID().toString());
     }
-    private void beginCraft(String item, long amount, String displayName, HubCartCraft job, HubCartCraft.Line line) {
+    public void craft(String item,long amount,String displayName,String requestId) {
+        requireFreeCart();
+        beginCraft(item,amount,displayName,null,null,requestId);
+    }
+    private void beginCraft(String item, long amount, String displayName, HubCartCraft job, HubCartCraft.Line line, String requestId) {
         requireLogin();
         if (!owner.equals(defaultOwner)) throw new IllegalStateException("合成使用默认仓库，请先把所选仓库设为默认");
         if (!craftPending.isEmpty()) throw new IllegalStateException("已有合成回执待核对，请查看状态或手动结束等待");
         if (amount < 1 || amount > 1_000_000 || item.isBlank() || item.length() > 128 || item.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("请输入物品名称和 1～1000000 件的数量");
         String selected = owner;
         if(busy)throw new IllegalStateException("正在等待云仓响应");
+        privateCraftId = privateMode() ? UUID.fromString(requestId).toString() : "";
         craftItem=item.strip();craftOwner=selected;craftAmount=amount;craftName=displayName;craftProblem="";craftBot="";craftPending=craftItem+" ×"+amount;revision++;
         call(client -> client.request("/api/me", null), result -> {
             try{
@@ -936,14 +985,43 @@ public final class HubWarehouse {
                     job.markSent();
                 }
             }catch(RuntimeException error){craftNotSubmitted(item.strip(),selected,FlightClient.message(error));return;}
+            if (privateMode()) {
+                var body = new JsonObject(); body.addProperty("requestId", privateCraftId);
+                body.addProperty("item", item.strip()); body.addProperty("amount", amount); body.addProperty("ownerUuid", selected);
+                call(client -> client.request("/api/action/craft", body), reply -> {
+                    watch = true; nextPoll = 0;
+                    if (reply.has("active")) me.add("active", reply.get("active"));
+                    status = HubCloudApi.text(reply,"message","私仓合成已排队");
+                }, reason -> {
+                    watch = true; nextPoll = 0;
+                    recordCraftResult(HubCraftReply.Kind.RECOVERY,"合成提交结果待核对 · " + reason,item.strip(),selected);
+                });
+                return;
+            }
             try{command("!合成 " + item.strip() + " " + amount, false);watch=true;nextPoll=0;}
             catch(RuntimeException error){String reason="合成指令发送结果不明确："+FlightClient.message(error)+"；请先核对原任务";recordCraftResult(HubCraftReply.Kind.RECOVERY,reason,item.strip(),selected);app.notifyUser(reason);}
         },reason->craftNotSubmitted(item.strip(),selected,reason));
     }
+    private void acceptPrivateCraft(JsonObject result) {
+        if (privateCraftId.isEmpty() || craftPending.isEmpty() || !result.has("lastCraft") || !result.get("lastCraft").isJsonObject()) return;
+        var row = result.getAsJsonObject("lastCraft");
+        if (!privateCraftId.equals(HubCloudApi.text(row,"requestId","")) ||
+                !craftItem.equals(HubCloudApi.text(row,"item","")) || craftAmount != HubCloudApi.number(row,"amount",-1)) return;
+        HubCraftReply.Kind kind = switch (HubCloudApi.text(row,"status","")) {
+            case "delivered" -> HubCraftReply.Kind.SUCCESS;
+            case "needs_review" -> HubCraftReply.Kind.RECOVERY;
+            case "no_delivery" -> HubCraftReply.Kind.FAILED;
+            default -> null;
+        };
+        if (kind == null) return;
+        String report = HubCloudApi.text(row,"reason","请核对私仓原单");
+        if (kind == HubCraftReply.Kind.RECOVERY && report.equals(craftProblem)) return;
+        recordCraftResult(kind, report, craftItem, craftOwner);
+    }
     private void craftNotSubmitted(String item,String owner,String reason){String text="合成未提交："+reason;recordCraftResult(HubCraftReply.Kind.FAILED,text,item,owner);replies.addFirst(text);while(replies.size()>40)replies.removeLast();app.notifyUser(text);}
     private void recordCraftResult(HubCraftReply.Kind kind,String reply,String item,String warehouse){
         craftReceiptSequence++;lastCraftReceipt=reply;craftNotice=new HubCraftReply.Notice(craftReceiptSequence,java.time.Instant.now().toString(),item,warehouse,kind,reply);craftProblem=kind.error()?reply:"";
-        if(kind!=HubCraftReply.Kind.RECOVERY)craftPending=craftBot="";
+        if(kind!=HubCraftReply.Kind.RECOVERY)privateCraftId=craftPending=craftBot="";
         inventoryDirty=true;nextPoll=0;
     }
     public void remindRestock(String itemId, String name, String itemKey, Long amount, String source, String requestId) {
@@ -957,6 +1035,7 @@ public final class HubWarehouse {
             throw new IllegalArgumentException("物品 ID 格式错误");
         if (amount != null && (amount < 1 || amount > 1_000_000_000L))
             throw new IllegalArgumentException("数量可留空，或填写 1～10 亿件");
+        if (privateMode()) throw new IllegalStateException("建造私仓不发送公共仓补货提醒");
         if (!Set.of("item", "craft", "shortage").contains(source)) throw new IllegalArgumentException("提醒来源格式错误");
         UUID.fromString(requestId);
         if (owner.isEmpty()) throw new IllegalStateException("请先选择仓库");
@@ -975,7 +1054,7 @@ public final class HubWarehouse {
         if (cartCraftActive()) cartCraft.stop();
         clearCraftWait();
     }
-    private void clearCraftWait() { craftPending = craftBot = craftItem = craftOwner = craftProblem = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
+    private void clearCraftWait() { privateCraftId = craftPending = craftBot = craftItem = craftOwner = craftProblem = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
     public void reconcileCraftWait(String item,String warehouse) { if(item.equals(craftItem)&&warehouse.equals(craftOwner))clearCraftWait(); }
     private void resetCraftObservation(){craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");}
     boolean expectsDelivery(TeleportRequests.Request request) {
@@ -1013,12 +1092,14 @@ public final class HubWarehouse {
         sendBotCommand(preferences().bot.isEmpty() ? bot : preferences().bot, command);
     }
     private void sendBotCommand(String recipient, String command) {
+        if (privateMode()) throw new IllegalStateException("私仓操作请使用 OP 管理，已禁止转发公共仓指令");
         player(recipient);
         if (!command.startsWith("!") || command.length() > 180 || command.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("机器人指令格式错误或过长");
         Minecraft.getInstance().getConnection().sendCommand("msg " + recipient + " " + command);
         status = "已发给 " + recipient + "，等待机器人回执"; revision++;
     }
     void message(String raw) {
+        if (privateMode()) return;
         if ((!loggedIn && pickupBot.isEmpty()) || Minecraft.getInstance().getConnection() != connection) return;
         String recipient = preferences().bot.isEmpty() ? bot : preferences().bot;
         String reply=loggedIn ? HubCraftReply.trustedMessage(raw,self,List.of(recipient,craftPending.isEmpty()?"":craftBot)) : "";
@@ -1045,6 +1126,7 @@ public final class HubWarehouse {
     public static boolean validPlayerId(String value) { return validPlayerIdInput(value) && value.length() >= 3; }
     public static void player(String value) { if (!validPlayerId(value)) throw new IllegalArgumentException("玩家或机器人 ID 需要 3–16 位字母、数字或下划线"); }
     private void saveSession(String cookie) {
+        if (privateMode()) return;
         HubCloudSettings.Server p = preferences();
         if (p.sessionCookie.equals(cookie)) return;
         String previous = p.sessionCookie; p.sessionCookie = cookie;

@@ -419,6 +419,10 @@ public final class BuildProjects {
         if(saved==null||!requestId.equals(HubCloudApi.text(saved,"requestId",""))||!GhastSupply.canConfirmLegacyPartial(saved))throw new IllegalStateException("原取货单已变化，请重新打开补货详情");
         resumeThen(id,()->GhastBuilder.confirmLegacyPartial(requestId));
     }
+    static boolean hasPendingWarehouseOrder() throws Exception {
+        for (var project : list()) if (materialPending(project.id()) || pending(project)) return true;
+        return false;
+    }
     private static boolean pending(BuildProjectData.Project p)throws Exception {
         var saved=p.journal().isEmpty()?null:readCheckpoint(Path.of(p.journal()));
         return p.unresolvedOrder() || saved!=null && saved.has("unresolvedOrder") && saved.get("unresolvedOrder").getAsBoolean() || p.id().equals(runningId) && GhastBuilder.pendingOrder();
@@ -644,7 +648,7 @@ public final class BuildProjects {
                 catch(Exception e){problem="原合成自动核对失败 · "+FlightClient.message(e);GhastBuilder.report(problem);}
             }
         }
-        if(!materialBusy()&&!GhastBuilder.active()&&pending.size()==1&&materialPending(pending.getFirst().id())){var action=data().action(pending.getFirst().id());cloud.watchCraftReceipt(HubCloudApi.text(action,"itemId",""),HubCloudApi.text(action,"owner",""),HubCloudApi.number(action,"amount",0),HubCloudApi.text(action,"outcome","").equals("recovery_required")?HubCloudApi.text(action,"message",""):"");}
+        if(!materialBusy()&&!GhastBuilder.active()&&pending.size()==1&&materialPending(pending.getFirst().id())){var action=data().action(pending.getFirst().id());cloud.watchCraftReceipt(HubCloudApi.text(action,"itemId",""),HubCloudApi.text(action,"owner",""),HubCloudApi.number(action,"amount",0),HubCloudApi.text(action,"outcome","").equals("recovery_required")?HubCloudApi.text(action,"message",""):"",HubCloudApi.text(action,"requestId",""));}
     }
     public static String materialStatus(String id){
         var action=data().action(id);String outcome=HubCloudApi.text(action,"outcome","");

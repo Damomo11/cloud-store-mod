@@ -180,7 +180,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
         if p.name=='LegacyTooltips.java' and deferred:continue
         out=java/p.relative_to(root/'src/legacy/java');out.parent.mkdir(parents=True,exist_ok=True);out.write_bytes(p.read_bytes())
     building=java/'dev/cloudflight/building';building.mkdir(exist_ok=True)
-    (building/'GhastBuilder.java').write_text('package dev.cloudflight.building;public class GhastBuilder {public static void install(){}public static void pause(String reason){}public static boolean active(){return false;}}')
+    (building/'GhastBuilder.java').write_text('package dev.cloudflight.building;public class GhastBuilder {public static boolean warehouseBusy(){return false;}public static void install(){}public static void pause(String reason){}public static boolean active(){return false;}}')
     (building/'BuildInput.java').write_text('package dev.cloudflight.building;public class BuildInput {public static void install(){}public static boolean canShare(net.minecraft.client.KeyMapping mapping,net.minecraft.client.KeyMapping other){return false;}}')
     (java/'dev/cloudflight/HubBuildRecords.java').write_text('package dev.cloudflight;public final class HubBuildRecords {public HubBuildRecords(FlightClient app,java.nio.file.Path root){}void tick(){}}')
     (java/'dev/cloudflight/HubConstruction.java').write_text('package dev.cloudflight;public final class HubConstruction {public HubConstruction(FlightClient app){}void tick(){}}')

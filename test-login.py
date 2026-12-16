@@ -287,7 +287,7 @@ classpath = str(compiled / 'classes') + ':' + next(
     value for value in (compiled / 'classpath.txt').read_text().strip().split(':')
     if '/gson/' in value)
 sources = [root / 'src/main/java/dev/cloudflight' / name for name in
-           ('HubWarehouse.java', 'HubCloudApi.java', 'HubCloudSettings.java', 'HubCartCraft.java',
+           ('HubWarehouse.java', 'HubCloudApi.java', 'HubBuildStore.java', 'HubCloudSettings.java', 'HubCartCraft.java',
             'HubCraftReply.java', 'building/BuildMaterialPlan.java', 'building/BuildCraftDependencies.java')]
 sources.extend(sorted((root / 'src/test/login').rglob('*.java')))
 sources.append(root / 'tests/WarehouseImportTest.java')

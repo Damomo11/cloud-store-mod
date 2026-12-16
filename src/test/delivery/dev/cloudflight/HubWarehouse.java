@@ -1,6 +1,9 @@
 package dev.cloudflight;
 import com.google.gson.*;import java.util.*;import java.util.function.Consumer;
 public final class HubWarehouse {
+    public void craft(String item,long amount,String name,String requestId){
+        java.util.UUID.fromString(requestId); craft(item,amount);
+    }
     public record Item(String key,String id,String name,String detail,long loose,long boxed,JsonObject source){}
     public boolean busyFlag,active;public int requests,posts,mutations,meFailures;public JsonObject offlineInventory,offlineQuote,lastBody;public boolean quoteShortage,directMode;public String trackedStatus="";public long delivered;public final List<String> submittedIds=new ArrayList<>();
     public boolean deferMe,invalidMe;private Consumer<JsonObject> delayedMe;private JsonObject delayedReply;public String pendingCraft="",directItem="minecraft:stone";public int crafts;public HubCraftReply.Notice craftNotice=new HubCraftReply.Notice(0,"","","",HubCraftReply.Kind.OTHER,"");

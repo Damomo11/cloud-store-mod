@@ -69,7 +69,7 @@ public final class HubShellScreen extends Screen {
             state.activeTab = NavTab.ASSISTANT;
             state.assistantFlightOpen = false;
         }
-        if (state.activeTab == NavTab.ADMIN && !app.warehouse().admin()) {
+        if (state.activeTab == NavTab.ADMIN && !app.warehouse().opAccess()) {
             state.activeTab = NavTab.WAREHOUSE;
         }
 
@@ -117,7 +117,7 @@ public final class HubShellScreen extends Screen {
             showMessage("自动飞行中已锁定页面切换，请先停止或按 F8 接管", true);
             return;
         }
-        if (tab == NavTab.ADMIN && !app.warehouse().admin()) return;
+        if (tab == NavTab.ADMIN && !app.warehouse().opAccess()) return;
         closeModalSilent();
         state.activeTab = tab;
         clearBanner();
@@ -210,7 +210,7 @@ public final class HubShellScreen extends Screen {
         viewW = shellW - 2;
         viewH = shellH - TOP_BAR_H - FOOTER_H;
 
-        lastAdmin = app.warehouse().admin();
+        lastAdmin = app.warehouse().opAccess();
         lastCartSize = app.warehouse().cart().size();
         lastFlying = app.flying();
         lastRepairing = app.repairing();
@@ -236,7 +236,7 @@ public final class HubShellScreen extends Screen {
     }
 
     private void initTopBar() {
-        boolean showAdmin = app.warehouse().admin();
+        boolean showAdmin = app.warehouse().opAccess();
         List<NavTab> tabs = new ArrayList<>();
         tabs.add(NavTab.WAREHOUSE);
         tabs.add(NavTab.BUILDING);
@@ -319,7 +319,7 @@ public final class HubShellScreen extends Screen {
             rebuildWidgets();
             return;
         }
-        boolean adminNow = app.warehouse().admin();
+        boolean adminNow = app.warehouse().opAccess();
         int cartNow = app.warehouse().cart().size();
         boolean flyingNow = app.flying();
         boolean repairingNow = app.repairing();

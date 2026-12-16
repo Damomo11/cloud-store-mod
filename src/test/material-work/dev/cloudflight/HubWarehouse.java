@@ -1,6 +1,9 @@
 package dev.cloudflight;
 import com.google.gson.*;import java.util.function.Consumer;import dev.cloudflight.building.*;
 public final class HubWarehouse {
+    public void craft(String item,long amount,String name,String requestId){
+        java.util.UUID.fromString(requestId); craft(item,amount);
+    }
     public boolean logged=true,active,failQuote,changeDuringQuote,busyFlag;public int commands;public long craftedAmount;public long receipt;public String pending="",reply="",craftedItem="",receiptAt="";public JsonObject quote,craftTask;
     public final java.util.List<String> submitted=new java.util.ArrayList<>();
     public int meFailures,planFailures,stockFailures;public final java.util.List<String> readRoutes=new java.util.ArrayList<>();public String readError="云仓连接失败：request timed out";

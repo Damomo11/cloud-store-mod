@@ -652,7 +652,7 @@ public final class GhastSupply {
             GhastBuilder.record("craft_intent",Map.of("item",craftItem,"amount",missing,"required",e.getValue(),"stock",craftBefore));
             var project=Objects.requireNonNull(BuildProjects.running(),"未找到当前建筑，无法保存合成原单");var intent=BuildMaterialReply.intent(project,owner,craftItem,missing,"construction-preflight");
             try{BuildProjects.data().action(project.id(),intent);}catch(java.io.IOException failure){throw new IllegalStateException("合成原单保存失败，未提交机器人",failure);}craftRequestId=intent.get("requestId").getAsString();craftSequence=cloud.craftReceiptSequence();
-            cloud.craft(craftItem,missing);stage="craft";next=BuildTime.now()+1000;return;
+            cloud.craft(craftItem,missing,"",craftRequestId);stage="craft";next=BuildTime.now()+1000;return;
         }
         if(!unavailable.isEmpty()){
             // A blocked route must not refill unrelated future zones on every partial batch.

@@ -16,11 +16,19 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 public final class AdminView implements HubView {
     private final HubWarehouse cloud;
     private HubShellScreen shell;
+    private final BuildStoreView store;
+    private boolean fleetSelected, showingStore;
+    private boolean privateTab() {
+        return (cloud.buildStore().paired() || cloud.privateMode()) && !(fleetSelected && cloud.admin());
+    }
     private String selected = "", command = "";
     private int page, lastRevision;
     private long nextRefresh;
 
-    public AdminView(FlightClient app) { cloud = app.warehouse(); }
+    public AdminView(FlightClient app) {
+        cloud = app.warehouse();
+        store = new BuildStoreView(cloud, () -> { fleetSelected = true; shell.rebuildPreservingFocus(); });
+    }
 
     private JsonObject fleet() {
         return "机器人".equals(cloud.lastInfoKind()) ? cloud.lastInfoJson() : null;
@@ -64,7 +72,11 @@ public final class AdminView implements HubView {
     @Override public void init(HubShellScreen host, int x, int y, int w, int h) {
         shell = host;
         lastRevision = cloud.revision();
+        showingStore = privateTab();
+        if (showingStore) { store.init(host, x, y, w, h); return; }
         if (!cloud.admin()) return;
+        if (cloud.buildStore().paired()) host.button("建造私仓", x + 50, y + 4, 58, 18, HubButton.Variant.SECONDARY,
+            () -> { fleetSelected = false; shell.rebuildPreservingFocus(); });
         int size = pageSize(h), left = leftWidth(w);
         var rows = rows();
         if (current() == null && rows.size() > 0) selected = value(rows.get(0).getAsJsonObject(), "id");
@@ -108,16 +120,21 @@ public final class AdminView implements HubView {
             HubButton.Variant.GHOST, () -> run(() -> cloud.fleetCommand(name, "!合成恢复"))).active = flag(row, "online") && !cloud.busy();
     }
 
+    @Override public String statusText() { return showingStore ? store.statusText() : ""; }
+    @Override public boolean statusError() { return showingStore && store.statusError(); }
     @Override public void tick() {
+        if (showingStore != privateTab()) { shell.rebuildPreservingFocus(); return; }
+        if (showingStore) { store.tick(); return; }
         if (cloud.admin() && !cloud.busy() && System.currentTimeMillis() >= nextRefresh) refresh();
         if (lastRevision != cloud.revision()) shell.rebuildPreservingFocus();
     }
     @Override public void render(GuiGraphicsExtractor g, int mx, int my, float tick, int x, int y, int w, int h) {
+        if (showingStore) { store.render(g,mx,my,tick,x,y,w,h); return; }
         Font font = Minecraft.getInstance().font;
         int left = leftWidth(w), dx = x + left + 6, dw = w - left - 12;
         if (!cloud.admin()) { HubTheme.text(g, font, "需要云仓管理员权限", x + 8, y + 8, w - 16, HubTheme.MUTED); return; }
         var row = current();
-        HubTheme.text(g, font, rows().size() + " 台", x + 52, y + 9, left - 55, HubTheme.MUTED);
+        if (!cloud.buildStore().paired()) HubTheme.text(g, font, rows().size() + " 台", x + 52, y + 9, left - 55, HubTheme.MUTED);
         if (row == null) { HubTheme.text(g, font, "等待机器人列表", dx, y + 10, dw, HubTheme.MUTED); return; }
         String actor = value(row, "actor"), task = value(row, "task"), target = value(row, "target");
         HubTheme.text(g, font, value(row, "name") + " · " + state(row), dx, y + 9, dw - 76, HubTheme.TEXT);
