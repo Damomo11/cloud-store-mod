@@ -547,9 +547,14 @@ public final class WarehouseView implements HubView {
         if (!cloud.cart().isEmpty()) {
             HubButton wdDep = shell.button("取后存", mainX + mainW + 4, by, 48, 21, HubButton.Variant.SECONDARY,
                 () -> runCloud(() -> cloud.withdraw("", true)));
-            wdDep.tooltip("取完清单物品后顺便让机器人存货（仅支持本人）");
+            wdDep.tooltip(returnHint());
             mutationButtons.add(wdDep);
         }
+    }
+
+    private String returnHint() {
+        return cloud.privateMode() ? "私仓分两次传送。先拾取货物，等机器人再次到达并显示「收取余料」后再交货。"
+            : "取完清单物品后顺便让机器人存货（仅支持本人）";
     }
 
     private void initDelegateInput(int x, int y, int w, int h) {
@@ -852,6 +857,7 @@ public final class WarehouseView implements HubView {
         });
         HubButton wdDepBtn = shell.button(tight ? "取后存" : "取后存货", ax + part + 4, ay, part, 20, HubButton.Variant.SECONDARY,
             () -> runCloud(() -> cloud.withdraw("", true)));
+        wdDepBtn.tooltip(returnHint());
         int delegateX = ax + (part + 4) * 2;
         initDelegateButton(delegateX, ay, 20);
         int goX = delegateX + DELEGATE_BUTTON_WIDTH + 4;

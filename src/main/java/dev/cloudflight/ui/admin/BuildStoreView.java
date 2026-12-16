@@ -164,7 +164,7 @@ final class BuildStoreView implements HubView {
         action("restock","补一盒",x+5+col,top,col-3,0,ready&&idle,"按余量选择一种材料，最多拆一盒",false);
         action("autoRestock",auto?"自动补货 开":"自动补货 关",x+5+col*2,top,col-3,0,true,"余量不超过12组时，空闲25秒后补货",false);
         top+=21;
-        action("home","回中心",x+5,top,col-3,0,online&&idle&&bound,"使用 /home ck 返回中心",false);
+        action("home","回中心",x+5,top,col-3,0,online&&idle&&bound,"使用私仓配置的家返回走廊中心",false);
         action("check","核对背包",x+5+col,top,col-3,0,online&&idle,"读取服务端背包、光标和合成格",false);
         action("recover","复核回仓",x+5+col*2,top,col-3,0,online&&idle&&bound,"全仓盘点并将背包遗留物品入库，之后逐单核实",true);
         top+=21;
@@ -189,8 +189,9 @@ final class BuildStoreView implements HubView {
         shell.button("大宗 " + AXES.get(axis),x+5+col,next,col-3,18,SECONDARY,() -> {
             axis=(axis+1)%AXES.size();confirmation="";rebuild();
         }).tooltip("正负号表示坐标增减，另一端继续放散货");
+        long expected=number(obj(state,"buckets"),"expected",0);
         action("bind","绑定校准",x+5+col*2,next,col-3,0,online&&idle&&!flag(state,"blocked"),
-            "校验2355桶，设置 /sethome ck 并实测可达范围",true);
+            "核对回仓位置，实测中心可达范围并盘点" + (expected>0 ? expected+"个木桶" : "所有木桶"),true);
         if (h>=147) action("resume","启用接单",x+5,y+h-23,col-3,0,online&&idle&&flag(state,"paused")&&number(state,"calibrated",0)>0,"已核对分区，允许私仓接单",true);
     }
 

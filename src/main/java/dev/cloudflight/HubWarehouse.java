@@ -56,6 +56,7 @@ public final class HubWarehouse {
     private String sessionWarning = "";
     private boolean inventoryDirty;
     private long deliveryUntil;
+    private ReturnVisit returnVisit;
     private boolean waitingForPickupTask;
     private long quotaUsed = -1, quotaTotal = -1;
     private boolean busy, loggedIn, admin, challenge, watch;
@@ -97,7 +98,7 @@ public final class HubWarehouse {
             buildOwnedRequests=false;
             inventoryDirty = readUnavailable = waitingForPickupTask = false; nextPoll = lastInventoryRequest = stockAt = 0;
             items = List.of(); cache.clear(); cart.clear(); me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
-            owner = defaultOwner = bot = craftPending = craftBot = ""; deliveryUntil = 0; quotaUsed = -1; quotaTotal = -1; liveStock = false;
+            owner = defaultOwner = bot = craftPending = craftBot = ""; deliveryUntil = 0; returnVisit = null; quotaUsed = -1; quotaTotal = -1; liveStock = false;
             craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");
             status = "请登录云仓"; detail = ""; replies.clear(); revision++;
             buildStore.close(); privateCraftId = "";
@@ -1057,14 +1058,44 @@ public final class HubWarehouse {
     private void clearCraftWait() { privateCraftId = craftPending = craftBot = craftItem = craftOwner = craftProblem = ""; status = "已结束本地回执等待，请核对云仓实际订单"; revision++; }
     public void reconcileCraftWait(String item,String warehouse) { if(item.equals(craftItem)&&warehouse.equals(craftOwner))clearCraftWait(); }
     private void resetCraftObservation(){craftItem=craftOwner=craftProblem="";craftNotice=new HubCraftReply.Notice(craftReceiptSequence,"","","",HubCraftReply.Kind.OTHER,"");}
+    // The private robot leaves the drop site before collecting leftovers.
+    // A second invitation needs fresh evidence of the same order's return leg.
+    record ReturnVisit(String order, String courier, String player, long until) {
+        private static boolean returning(JsonObject active) {
+            var progress = active.get("progress");
+            return progress != null && progress.isJsonObject() && "return".equals(HubCloudApi.text(progress.getAsJsonObject(),"leg",""));
+        }
+        static ReturnVisit afterDelivery(JsonObject active, String self, long until) {
+            String id = HubCloudApi.text(active,"requestId","");
+            String name = HubCloudApi.text(active,"botName","");
+            if (until<=0 || id.isBlank() || name.isBlank() || self.isBlank()
+                    || !"withdraw-deposit".equals(HubCloudApi.text(active,"type",""))
+                    || !self.equalsIgnoreCase(HubCloudApi.text(active,"username",""))
+                    || !self.equalsIgnoreCase(HubCloudApi.text(active,"targetUsername","")) || returning(active)) return null;
+            return new ReturnVisit(id,name,self,until);
+        }
+        boolean matches(JsonObject active,long now) {
+            return now<=until && order.equals(HubCloudApi.text(active,"requestId",""))
+                && courier.equalsIgnoreCase(HubCloudApi.text(active,"botName",""))
+                && player.equalsIgnoreCase(HubCloudApi.text(active,"username",""))
+                && player.equalsIgnoreCase(HubCloudApi.text(active,"targetUsername",""))
+                && "withdraw-deposit".equals(HubCloudApi.text(active,"type",""))
+                && "tpa".equals(HubCloudApi.text(active,"phase","")) && returning(active);
+        }
+    }
     boolean expectsDelivery(TeleportRequests.Request request) {
-        if (!loggedIn || waitingForPickupTask || request.direction() != TeleportRequests.Direction.COME || System.currentTimeMillis() > deliveryUntil ||
+        if (!loggedIn || waitingForPickupTask || request.direction() != TeleportRequests.Direction.COME ||
                 !me.has("active") || !me.get("active").isJsonObject()) return false;
         JsonObject active = me.getAsJsonObject("active");
+        long now=System.currentTimeMillis();
+        if (now>deliveryUntil && !(returnVisit!=null && privateMode() && returnVisit.matches(active,now))) return false;
         return request.player().equalsIgnoreCase(HubCloudApi.text(active,"botName","")) &&
             self.equalsIgnoreCase(HubCloudApi.text(active,"targetUsername",HubCloudApi.text(active,"username","")));
     }
-    void acceptedDelivery() { deliveryUntil = 0; }
+    void acceptedDelivery() {
+        returnVisit = privateMode() ? ReturnVisit.afterDelivery(me.getAsJsonObject("active"),self,deliveryUntil) : null;
+        deliveryUntil = 0;
+    }
     public String describeJson(Item item) {
         if (item.source() == null) return "{}";
         String pretty = new GsonBuilder().setPrettyPrinting().create().toJson(item.source());
@@ -1205,6 +1236,8 @@ public final class HubWarehouse {
                 if(!HubCloudApi.hasTaskState(result)){failure.accept("云仓未返回有效的本人任务状态，请核对云仓连接");return;}
                 acceptMe(result);
             }
+            if(privateMode() && returnVisit!=null && route.equals("/api/action/withdraw/status") && result.has("ownActive"))
+                me.add("active",result.get("ownActive"));
             if(route.equals("/api/action/withdraw")||route.equals("/api/action/withdraw-deposit")||route.equals("/api/action/deposit")) {
                 watch=true;nextPoll=0;deliveryUntil=System.currentTimeMillis()+120000;
                 if(result.has("active")) me.add("active",result.get("active"));
