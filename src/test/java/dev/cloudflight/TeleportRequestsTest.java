@@ -15,6 +15,12 @@ public final class TeleportRequestsTest {
     public static void main(String[] args) throws Exception {
         var come = request(false);var travel = request(true);
         check(come != null && come.direction() == TeleportRequests.Direction.COME, "Actual incoming TSL envelope");
+        String current = "≡ TSL » Muyuoa 想传送到你身边（60 秒内有效） [接受] [拒绝]";
+        var incoming = TeleportRequests.parse(current, BUTTONS);
+        check(incoming != null && incoming.direction() == TeleportRequests.Direction.COME
+            && incoming.player().equals("Muyuoa") && incoming.command().equals(come.command()), "Current TSL delivery invitation");
+        check(TeleportRequests.parse("Player > " + current, BUTTONS) == null, "Reject copied delivery text");
+        check(!new TeleportRequests().shouldAccept(incoming, GeneralData.Rule.DEFAULT, 100), "Still requires permission");
         check(travel != null && travel.direction() == TeleportRequests.Direction.TRAVEL, "Actual reverse TSL envelope");
         check(come.command().equals("tsl tpa accept valid-Token_1"), "Preserve token case in exact command");
         check(TeleportRequests.parse("Player > [10:33:02] ≡ TSL » XMCBot01 请求传送到你的位置 （60 秒内有效） [接受] [拒绝]", BUTTONS) == null, "Player chat imitation rejected");
@@ -22,6 +28,7 @@ public final class TeleportRequestsTest {
                 List.of("/tsl tpa accept a", "/tsl tpa deny b"), List.of("/tsl tpa accept a\nsay hacked", "/tsl tpa deny a"),
                 List.of("/tsl peek accept a", "/tsl peek deny a"), List.of("/tsl tpa accept a", "/tsl tpa accept b", "/tsl tpa deny a"))) {
             check(TeleportRequests.parse("≡ TSL » XMCBot01 请求传送到你的位置 （60 秒内有效） [接受] [拒绝]", invalid) == null, "Malformed/unpaired buttons rejected");
+            check(TeleportRequests.parse(current, invalid) == null, "Current wording also requires paired buttons");
         }
         var rule = new GeneralData.Rule(true, GeneralData.Mode.WHITELIST, List.of("XMCBot01"), List.of());
         var settings = new GeneralData.Settings(rule, GeneralData.Rule.DEFAULT, GeneralData.RepairOptions.DEFAULT);
