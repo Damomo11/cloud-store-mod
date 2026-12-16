@@ -209,6 +209,7 @@ final class BuildZoneTransit {
         int expanded,ticks;
         boolean unloaded;
         Visit end;
+        Vec3 arrival;
 
         Escape(Vec3 from,double workY,double ceiling,BlockPos obstacle){
             origin=from;this.workY=workY;this.ceiling=ceiling;this.obstacle=obstacle;
@@ -224,6 +225,12 @@ final class BuildZoneTransit {
                 var visit=open.remove();var site=visit.site;
                 if(visit.cost!=costs.get(site))continue;
                 var from=point(site);expanded++;
+                // A one-block lattice can miss the arrival disc. Check the final short edge explicitly.
+                if(visit.parent!=null && from.y>=workY-GhastFlight.ARRIVAL_RADIUS && distance(from)<=1){
+                    var exact=new Vec3(entry.x,from.y,entry.z);
+                    if(session.flight.clearPath(mount,from,exact)){end=visit;arrival=exact;return;}
+                    unloaded|=!session.flight.pathLoaded();
+                }
                 if(visit.parent!=null && from.y>=workY-GhastFlight.ARRIVAL_RADIUS
                         && (origin.y<workY-GhastFlight.ARRIVAL_RADIUS || distance(origin)-distance(from)>=improvement)){
                     end=visit;return;
@@ -244,6 +251,7 @@ final class BuildZoneTransit {
             var points=new ArrayList<Vec3>();
             for(var visit=end;visit!=null;visit=visit.parent)points.add(point(visit.site));
             Collections.reverse(points);
+            if(arrival!=null && points.getLast().distanceToSqr(arrival)>1e-12)points.add(arrival);
             var route=new ArrayList<Vec3>();
             int first=0;
             while(first<points.size()-1){

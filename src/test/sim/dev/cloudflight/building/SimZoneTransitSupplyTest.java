@@ -16,6 +16,8 @@ final class SimZoneTransitSupplyTest {
     private static final BlockState STONE=Blocks.STONE.defaultBlockState();
 
     static void run(int limit)throws Throwable{
+        fractionalEntry(limit,21.622098249994,43.99391547145);
+        fractionalEntry(limit,21.02,43.99);
         tightStart(limit,"wall");
         tightStart(limit,"corner");
         tightStart(limit,"shaft");
@@ -42,6 +44,25 @@ final class SimZoneTransitSupplyTest {
     private static Vec3 point(Object value){
         var xyz=(List<?>)value;
         return new Vec3(((Number)xyz.get(0)).doubleValue(),((Number)xyz.get(1)).doubleValue(),((Number)xyz.get(2)).doubleValue());
+    }
+    private static void fractionalEntry(int limit,double x,double z)throws Throwable{
+        var sim=setup("fractional_transit_entry",limit);
+        foot(new BlockPos(29,LOW,29));foot(new BlockPos(157,LOW,29));
+        sim.start();while(!sim.run.plan.done())sim.run.plan.tick();
+        for(var phase:List.of("back","preflight","choose"))sim.run.transition(phase,"fractional transit fixture");
+        position(new Vec3(x,LOW+1.31453000680341,z));
+        blocks.put(new BlockPos(21,LOW,41),Blocks.DIORITE_WALL.defaultBlockState());
+        sim.run.layer=LOW;sim.run.activeZone=new BuildZoneGrid.ZoneId(0,0);
+        double closest=Math.hypot(Math.IEEEremainder(24.5-x,1),Math.IEEEremainder(39.5-z,1));
+        check(closest>.4,"fixture must put every lattice point outside the entry radius");
+        sim.journal.observe=(event,data)->{if(event.equals("zone_transit_leg"))safeLeg(data);};
+        sim.run.motion.zoneTransit.begin();
+        while(GhastBuilder.active()&&sim.run.phase().equals("zone_transit")&&time<limit)sim.tick();
+        check(sim.run.phase().equals("choose")&&collisions==0&&sim.count("zone_transit_blocked")==0,
+            "fractional entry could not use its clear upper corridor: "+sim.run.status);
+        check(Math.hypot(ghast.getX()-24.5,ghast.getZ()-39.5)<=.4,
+            "transit ended at an approximate lattice cell instead of the entrance");
+        System.out.println("FRACTIONAL_TRANSIT_ENTRY_OK closest_lattice="+closest+" collisions="+collisions);
     }
     private static void safeLeg(Map<String,?> data){
         var start=point(data.get("from"));var end=point(data.get("to"));
