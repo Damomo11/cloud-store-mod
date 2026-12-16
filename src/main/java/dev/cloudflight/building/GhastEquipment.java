@@ -33,10 +33,17 @@ public record GhastEquipment(UUID mount, boolean driver, boolean onBack, boolean
     }
 
     private static boolean onTop(LocalPlayer player, AABB box) {
-        double margin = Math.min(.15, Math.min(box.getXsize(), box.getZsize()) / 4);
-        return Math.abs(player.getY() - box.maxY) <= .08
-            && player.getX() >= box.minX + margin && player.getX() <= box.maxX - margin
-            && player.getZ() >= box.minZ + margin && player.getZ() <= box.maxZ - margin;
+        return onTop(player.getBoundingBox(),player.onGround(),box);
+    }
+
+    static boolean onTop(AABB player, boolean onGround, AABB box) {
+        // A delivery bot can shift a grounded player toward the rim. Require real
+        // support under at least half of each foot axis, allowing 2 cm of sync jitter.
+        double overlapX=Math.min(player.maxX,box.maxX)-Math.max(player.minX,box.minX);
+        double overlapZ=Math.min(player.maxZ,box.maxZ)-Math.max(player.minZ,box.minZ);
+        return onGround && Math.abs(player.minY-box.maxY)<=.08
+            && overlapX>=player.getXsize()*.5-.02
+            && overlapZ>=player.getZsize()*.5-.02;
     }
 
     private static int level(ItemStack stack, String id) {
