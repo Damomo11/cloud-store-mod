@@ -61,6 +61,7 @@ public final class WarehousePickerModal implements ModalDialog {
                 }
             );
             pick.icon(new ItemStack(Items.SHULKER_BOX));
+            pick.active = !cloud.cartCraftActive();
             if (opt.isDefault()) {
                 pick.badge("默认", HubTheme.SUCCESS_BG, HubTheme.SUCCESS);
             } else if (current) {

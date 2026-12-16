@@ -79,7 +79,7 @@ public final class WarehouseDetailModal implements ModalDialog {
             });
             saveAlias.active = !cloud.busy();
             contentTop += 28;
-        } else if (item == null && (!cloud.craftPending().isEmpty()||!cloud.craftProblem().isEmpty())) {
+        } else if (item == null && !cloud.cartCraftActive() && (!cloud.craftPending().isEmpty()||!cloud.craftProblem().isEmpty())) {
             shell.button(cloud.craftPending().isEmpty()?"清除提示":"结束本地等待", x + w - 98, contentTop, 88, 20, HubButton.Variant.DANGER, () -> {
                 cloud.endCraftWait();
                 shell.showMessage("已结束本地合成等待，请刷新核对库存", false);

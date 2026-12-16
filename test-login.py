@@ -93,6 +93,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith('/api/control/'):
             cls.mode = self.path.rsplit('/', 1)[-1]
+            if cls.mode == 'cart':
+                cls.cart = body
+                cls.order_bodies = []
             cls.requests = []
             cls.failures = 0
             self.reply({'ok': True})
@@ -132,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
                     'defaultOwnerUuid': 'fixture-owner', 'botName': 'FixtureBot'}
             if user:
                 data['user'] = {'username': user, 'uuid': 'fixture-owner', 'isAdmin': False}
+            if cls.mode == 'cart':
+                data['ownActive'] = cls.cart.get('active')
+                data['defaultOwnerUuid'] = cls.cart.get('owner', 'fixture-owner')
             self.reply(data, sid)
         elif self.path == '/api/login/challenge' and self.command == 'POST':
             if cls.mode == 'failure':
@@ -207,10 +213,45 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({'ok': False, 'error': '库存不足'}, sid, 409)
             elif cls.mode == 'lost-receipt':
                 self.send_error(504)
+            elif cls.mode == 'cart':
+                if not self.path.endswith('/plan') or body.get('targetUsername'):
+                    self.reply({'ok': False, 'error': 'Only self previews are allowed'}, sid, 400)
+                else:
+                    self.reply(self.cart_plan(body['items'], cls.cart), sid)
             else:
                 self.reply({'ok': True, 'message': 'fixture order accepted'}, sid)
         else:
             self.reply({'ok': False, 'error': 'unexpected route'}, sid, 404)
+
+    @staticmethod
+    def cart_plan(items, config):
+        result = dict(ok=True, owner={'uuid': 'fixture-owner'}, ownActive=config.get('active'),
+                      requests=[], allocated=[], shortages=[], craft=[])
+        totals = {}
+        for entry in items:
+            item = entry.get('item', 'minecraft:stone')
+            row = dict(itemId=item, displayName=item, amount=entry['amount'])
+            if 'itemKey' in entry:
+                row.update(itemKey=entry['itemKey'], nbtJson='null',
+                           metaJson='{"components":[1]}' if config.get('variant') else '{"metadata":0,"components":[]}')
+            result['requests'].append(row)
+            totals[item] = totals.get(item, 0) + entry['amount']
+        for item, amount in totals.items():
+            allocated = min(config.get('stock', {}).get(item, 0), amount)
+            if allocated:
+                result['allocated'].append(dict(itemId=item, amount=allocated))
+            if amount == allocated:
+                continue
+            result['shortages'].append(dict(itemId=item, requested=amount, allocated=allocated, missing=amount-allocated))
+            craft = dict(itemId=item, amount=amount-allocated)
+            if item == 'minecraft:diamond_ore':
+                craft.update(status='unsupported', reason='no_recipe')
+            else:
+                inputs = [{'name': 'oak_planks', 'quantity': 6}] if item == 'minecraft:oak_stairs' else []
+                craft.update(status='planned', ownerUuid='fixture-owner', plan={'inventoryUses': inputs})
+            result['craft'].append(craft)
+        result.update(config.get('override', {}))
+        return result
 
     def reply(self, data, sid=None, status=200, compressed=False):
         body = json.dumps(data).encode()
@@ -246,7 +287,8 @@ classpath = str(compiled / 'classes') + ':' + next(
     value for value in (compiled / 'classpath.txt').read_text().strip().split(':')
     if '/gson/' in value)
 sources = [root / 'src/main/java/dev/cloudflight' / name for name in
-           ('HubWarehouse.java', 'HubCloudApi.java', 'HubCloudSettings.java')]
+           ('HubWarehouse.java', 'HubCloudApi.java', 'HubCloudSettings.java', 'HubCartCraft.java',
+            'HubCraftReply.java', 'building/BuildMaterialPlan.java', 'building/BuildCraftDependencies.java')]
 sources.extend(sorted((root / 'src/test/login').rglob('*.java')))
 sources.append(root / 'tests/WarehouseImportTest.java')
 classes = work / 'classes'
@@ -263,6 +305,9 @@ try:
                     'dev.cloudflight.WarehouseImportTest', f'https://localhost:{server.server_port}'], check=True)
     subprocess.run([str(java / 'java'), '-cp', str(classes) + ':' + classpath,
                     'dev.cloudflight.WarehouseReceiptTest'], check=True)
+    subprocess.run([str(java / 'java'), '-Djavax.net.ssl.trustStore=' + str(work / 'trust.p12'),
+                    '-Djavax.net.ssl.trustStorePassword=fixture-only', '-cp', str(classes) + ':' + classpath,
+                    'dev.cloudflight.WarehouseCartCraftTest', f'https://localhost:{server.server_port}'], check=True)
 finally:
     server.shutdown()
     http_server.shutdown()

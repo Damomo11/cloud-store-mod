@@ -213,7 +213,7 @@ public final class WarehouseScrollGrid extends AbstractWidget {
             lines.add(Component.literal("点击在右侧设置 盒/组/件 取货或合成"));
         } else {
             lines.add(Component.literal(cloud.botPickup() ? "库存待机器人核对" : "当前仓库库存：0 件"));
-            lines.add(Component.literal(cloud.botPickup() ? "点击可按物品 ID 加入清单" : "点击可直接发起云端合成"));
+            lines.add(Component.literal(cloud.botPickup() ? "点击可按物品 ID 加入清单" : "可加入清单待合成，也可单独合成"));
         }
         if (cloud.cart().containsKey(item.key())) lines.add(Component.literal("清单已选 " + cloud.cart().get(item.key()) + " 件"));
         return lines;

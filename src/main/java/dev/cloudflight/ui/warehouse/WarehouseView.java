@@ -476,44 +476,31 @@ public final class WarehouseView implements HubView {
         boolean isDefaultOwner = cloud.owner().equals(cloud.defaultOwner());
         boolean zeroStock = selected.amount() <= 0 || selected.virtual();
         boolean inCart = cloud.cart().containsKey(selected.key());
-        boolean craftOnly = zeroStock && !cloud.botPickup() && !inCart;
+        boolean addForCraft = zeroStock && !cloud.botPickup() && !inCart;
         int remW = iw < 190 ? 54 : 64;
-
-        if (craftOnly) {
-            if (!isDefaultOwner) {
-                HubButton mkDef = shell.button("设为默认仓（合成必需）", ix, actY, iw, actH, HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault));
-                mutationButtons.add(mkDef);
-                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + actH + actGap, iw - remW - 4, actH, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
-                mutationButtons.add(craftBtn);
-            } else {
-                HubButton craftBtn = shell.button("云端合成此物品", ix, actY + (inspectorCompact ? 8 : 14), iw - remW - 4, 21, HubButton.Variant.PRIMARY, () -> submitCraft(selected, stackSize, false));
-                craftBtn.tooltip("向机器人发起 !合成 " + selected.id() + "，原料取自默认仓库散料");
-                mutationButtons.add(craftBtn);
-            }
+        String action = inCart ? "更新取货清单" : addForCraft ? "加入清单待合成" : zeroStock ? "按物品 ID 加入清单" : "加入取货清单";
+        cartButton = shell.button(action, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
+            long req = requireValidQuantity(stackSize, false);
+            if (req < 0) return;
+            runCloud(() -> {
+                if (addForCraft) cloud.addCraftTarget(selected.id(), req);
+                else cloud.cart(selected, req);
+                shell.showMessage("已加入清单：" + selected.name() + " ×" + req, false);
+            });
+        });
+        int secondY = actY + actH + actGap;
+        if (!isDefaultOwner && zeroStock) {
+            mutationButtons.add(shell.button("设为默认仓", ix, secondY, iw - remW - 4, actH,
+                HubButton.Variant.SECONDARY, () -> runCloud(cloud::makeDefault)));
         } else {
-            String cartAction = inCart ? "更新取货清单" : zeroStock ? "按物品 ID 加入清单" : "加入取货清单";
-            cartButton = shell.button(cartAction, ix, actY, iw, actH, HubButton.Variant.PRIMARY, () -> {
-                long req = requireValidQuantity(stackSize, false);
-                if (req < 0) return;
-                runCloud(() -> {
-                    cloud.cart(selected, req);
-                    shell.showMessage("已加入清单：" + selected.name() + " ×" + req, false);
-                });
-            });
-
-            long shortage = total > selected.amount() ? (total - selected.amount()) : 0L;
-            String craftLabel = shortage > 0 ? ("合成缺口 (" + HubTheme.compactCount(shortage) + ")") : (iw < 190 ? "云端合成" : "云端合成此物品");
-            HubButton craftBtn = shell.button(craftLabel, ix, actY + actH + actGap, iw - remW - 4, actH, HubButton.Variant.SECONDARY, () -> {
-                long nowTotal = currentRequestedTotal(stackSize);
-                submitCraft(selected, stackSize, nowTotal > selected.amount());
-            });
-            craftBtn.tooltip("需求超过库存时自动合成缺口；未超出时按设定数量发起 !合成 " + selected.id());
-            this.inspectorCraftBtn = craftBtn;
-            mutationButtons.add(craftBtn);
+            long shortage = Math.max(0, total - selected.amount());
+            String craftLabel = !zeroStock && shortage > 0 ? "合成缺口 (" + HubTheme.compactCount(shortage) + ")" : iw < 190 ? "云端合成" : "云端合成此物品";
+            inspectorCraftBtn = shell.button(craftLabel, ix, secondY, iw - remW - 4, actH, HubButton.Variant.SECONDARY,
+                () -> submitCraft(selected, stackSize, currentRequestedTotal(stackSize) > selected.amount()));
+            inspectorCraftBtn.tooltip("需求超过库存时合成缺口，未超出时按设定数量合成 " + selected.id());
+            mutationButtons.add(inspectorCraftBtn);
         }
-        boolean singleAction = craftOnly && isDefaultOwner;
-        int reminderY = singleAction ? actY + (inspectorCompact ? 8 : 14) : actY + actH + actGap;
-        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, reminderY, remW, singleAction ? 21 : actH,
+        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, secondY, remW, actH,
             HubButton.Variant.GHOST, () -> {
                 long missing = Math.max(0, currentRequestedTotal(stackSize) - selected.amount());
                 openRestock(selected, missing == 0 ? null : missing, "craft");
@@ -530,8 +517,8 @@ public final class WarehouseView implements HubView {
         int iw = w - 16;
         int by = y + h - 27;
 
-        // Top-right mini action on Quick Withdraw header: 清空 / 管理
-        if (!cloud.cart().isEmpty()) {
+        if (w >= 204 && !cloud.cart().isEmpty()) cartCraftButton(x + w - 115,y + 5,36,16);
+        if (!cloud.cart().isEmpty() && !cloud.cartCraftActive()) {
             shell.button("清空", x + w - 76, y + 5, 32, 16, HubButton.Variant.GHOST, () -> {
                 cloud.clearCart();
                 shell.showMessage("取货清单已清空", false);
@@ -730,8 +717,10 @@ public final class WarehouseView implements HubView {
             shell.showMessage("单次合成数量上限为 1,000,000 件", true);
             return;
         }
-        runCloud(() -> cloud.craft(target.id(), craftAmount));
-        shell.showMessage("已提交云端合成：" + target.name() + " ×" + craftAmount, false);
+        runCloud(() -> {
+            cloud.craft(target.id(), craftAmount);
+            shell.showMessage("正在核对云端合成：" + target.name() + " ×" + craftAmount, false);
+        });
     }
 
     private void initCart(int x, int y, int w, int h) {
@@ -767,13 +756,29 @@ public final class WarehouseView implements HubView {
         initCartPreviewPanel(rightX, y, rightW, h);
     }
 
+    private void cartCraftButton(int x, int y, int craftW, int height) {
+        String label = cloud.cartCraftActive() ? (craftW < 50 ? "进度" : "合成进度") : (craftW < 50 ? "合成" : "清单合成");
+        HubButton craft = shell.button(label, x, y, craftW, height, HubButton.Variant.PRIMARY, () -> {
+            try {
+                var work = cloud.cartCraft();
+                if (work == null || work.preview()) work = cloud.prepareCartCraft();
+                shell.openModal(new CartCraftModal(cloud, work));
+            } catch (RuntimeException e) { shell.showMessage(FlightClient.message(e), true); }
+        });
+        craft.active = !cloud.cart().isEmpty();
+        craft.tooltip("先预览再逐项合成，可选只补缺口或按清单全量合成。不会自动取货。");
+    }
+
     private void initCartListPanel(int x, int y, int leftW, int h, boolean split) {
         boolean tight = leftW < 360;
-        int importW = tight ? 48 : 62;
-        int clearW = tight ? 38 : 48;
-        int recW = Math.max(70, leftW - 16 - importW - clearW - 8);
+        int importW = tight ? 34 : 62;
+        int clearW = tight ? 34 : 48;
+        int craftW = leftW < 238 ? 36 : 64;
+        int recW = leftW - 16 - importW - clearW - craftW - 12;
         initDelegateInput(x + 8, y + 6, recW, 19);
-        HubButton importBtn = shell.button(tight ? "导入" : "导入投影", x + 8 + recW + 4, y + 6, importW, 19, HubButton.Variant.SECONDARY, () -> {
+        int craftX = x + 8 + recW + 4;
+        cartCraftButton(craftX,y + 6,craftW,19);
+        HubButton importBtn = shell.button(tight ? "导入" : "导入投影", craftX + craftW + 4, y + 6, importW, 19, HubButton.Variant.SECONDARY, () -> {
             shell.openModal(new SchematicImportModal());
         });
         importBtn.tooltip("浏览本地原理图并统计材料，无需粘贴路径或上传文件；无需打印器");
@@ -783,7 +788,7 @@ public final class WarehouseView implements HubView {
             cloud.clearCart();
             shell.showMessage("取货清单已清空", false);
             shell.rebuildPreservingFocus();
-        });
+        }).active = !cloud.cartCraftActive();
 
         List<Map.Entry<String, Long>> entries = List.copyOf(cloud.cart().entrySet());
         int listTop = y + 30;
@@ -808,17 +813,17 @@ public final class WarehouseView implements HubView {
             shell.button("×", rx - delW, ry + btnYOff, delW, 18, HubButton.Variant.DANGER, () -> {
                 cloud.removeCart(entry.getKey());
                 shell.rebuildPreservingFocus();
-            });
+            }).active = !cloud.cartCraftActive();
             rx -= delW + 3;
             shell.button("+", rx - 18, ry + btnYOff, 18, 18, HubButton.Variant.GHOST, () -> {
                 long next = Math.min(WarehouseQuantity.MAX_AMOUNT, entry.getValue() + stackSize);
                 runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
-            });
+            }).active = !cloud.cartCraftActive();
             rx -= 20;
             shell.button("−", rx - 18, ry + btnYOff, 18, 18, HubButton.Variant.GHOST, () -> {
                 long next = Math.max(0L, entry.getValue() - stackSize);
                 runCloud(() -> cloud.setCartAmount(entry.getKey(), next));
-            });
+            }).active = !cloud.cartCraftActive();
             rx -= 21;
             HubButton editBtn = shell.button("改量", rx - editW, ry + btnYOff, editW, 18, HubButton.Variant.GHOST, () -> {
                 if (item != null) {
@@ -827,6 +832,7 @@ public final class WarehouseView implements HubView {
                 }
             });
             editBtn.tooltip("在物品检视器中按 盒 / 组 / 件 调整数量");
+            editBtn.active = !cloud.cartCraftActive();
         }
 
         int ay = y + h - 26;
@@ -993,7 +999,7 @@ public final class WarehouseView implements HubView {
     }
 
     private void updateMutationButtons() {
-        for (HubButton b : mutationButtons) b.active = !cloud.busy() && (b == loginButton || cloud.loggedIn());
+        for (HubButton b : mutationButtons) b.active = !cloud.cartCraftActive() && !cloud.busy() && (b == loginButton || cloud.loggedIn());
         if (cartButton != null) cartButton.active = cloud.canPickUp();
         if (withdrawButton != null) {
             withdrawButton.active = cloud.canPickUp() && !cloud.cart().isEmpty();
@@ -1174,7 +1180,7 @@ public final class WarehouseView implements HubView {
 
     private void renderQuickWithdrawCard(GuiGraphicsExtractor g, Font font, int x, int y, int w, int h) {
         HubTheme.panel(g, x, y, w, h, HubTheme.CARD, cloud.cart().isEmpty() ? HubTheme.BORDER : HubTheme.ACCENT_BORDER);
-        HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + ")", x + 8, y + 8, w - 90, HubTheme.TEXT);
+        HubTheme.text(g, font, "待取清单 (" + cloud.cart().size() + ")", x + 8, y + 8, w - (w >= 204 ? 126 : 90), HubTheme.TEXT);
 
         int listTop = y + 24;
         int maxLines = Math.max(0, (h - 73) / 13);
@@ -1340,6 +1346,7 @@ public final class WarehouseView implements HubView {
 
     @Override
     public String statusText() {
+        if (cloud.cartCraftActive() && cloud.cartCraft() != null) return "清单合成 · " + cloud.cartCraft().status();
         if(!cloud.craftProblem().isEmpty())return "合成异常 · "+cloud.craftProblem();
         String active = cloud.activeTaskMessage();
         if (!active.isEmpty()) return "机器人任务：" + active;

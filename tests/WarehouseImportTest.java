@@ -9,6 +9,10 @@ public final class WarehouseImportTest {
   Path dir=Files.createTempDirectory("warehouse-materials-");String endpoint=args[0];var settings=new HubCloudSettings(dir.resolve("warehouse.json"));settings.get("a".repeat(24)+"/fixtureplayer").endpoint=endpoint;settings.save();
   MC.player=new Minecraft.Player();MC.level=new Object();MC.connection=new Minecraft.Connection();
   HubWarehouse w=new HubWarehouse(new FlightClient(),dir);await(w);
+  var zero=new HubWarehouse.Item("item:minecraft:oak_stairs","minecraft:oak_stairs","橡木楼梯","",0,0,null);
+  w.addCraftTarget(zero.id(),12);
+  check(w.cart().equals(Map.of("item:minecraft:oak_stairs",12L)),"An out-of-stock item must be addable to the cart before crafting");
+  w.clearCart();
   w.importMaterials(Map.of("minecraft:stone",64L,"minecraft:redstone",7L));await(w);
   check(w.cart().equals(Map.of("item:minecraft:stone",64L,"item:minecraft:redstone",7L)),"Target item IDs and exact quantities enter the cart");
   var response=new HubCloudApi(endpoint).request("/api/requests",null);String data=response.toString();

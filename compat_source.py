@@ -75,7 +75,10 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
     button_render = 'renderContents' if symbols.method('net.minecraft.client.gui.components.AbstractButton','renderContents') else 'renderWidget'
     for path in (source_root/'src/main/java').rglob('*.java'):
         rel = path.relative_to(source_root/'src/main/java')
-        if '/building/' in '/'+str(rel) or rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java','HubConstruction.java','HubProjectSync.java','BuildSettings.java') or rel.name.startswith(('Legacy','NativePrinter')):
+        # The warehouse cart uses the same two pure recipe planners without installing the builder.
+        if '/building/' in '/'+str(rel) and rel.name not in ('BuildMaterialPlan.java','BuildCraftDependencies.java'):
+            continue
+        if rel.name in ('GhastBuildFeature.java','BuildMouseMixin.java','BuildKeyboardMixin.java','GhastMiningGuardMixin.java','GhastProjectionWorldMixin.java','HubBuildRecords.java','BuildCloudArchive.java','BuildCloudEvents.java','HubConstruction.java','HubProjectSync.java','BuildSettings.java') or rel.name.startswith(('Legacy','NativePrinter')):
             continue
         s = path.read_text()
         s = s.replace('GuiGraphicsExtractor','GuiGraphics').replace('extractWidgetRenderState','renderWidget').replace('extractRenderState','render').replace('extractBackground','renderBackground').replace('extractContents',button_render).replace('extractImage','renderImage')
