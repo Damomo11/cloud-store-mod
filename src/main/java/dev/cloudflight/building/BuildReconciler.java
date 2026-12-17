@@ -501,7 +501,11 @@ final class BuildReconciler {
             }
         }
         int height=session.retryingLayer?session.layer-1:session.layer;
-        if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::recorded)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){session.motion.zoneTransit.begin();return false;}
+        if(session.plan.scanZone(height,session.activeZone,session.zonePass,session.cells.deferred::recorded)==GhastProjectionPlan.ZoneScan.WAITING_CHUNKS){
+            session.motion.zoneTransit.begin(session.zonePass==ZonePass.WORK
+                ?session.plan.nearestProjected(height,session.activeZone,MC.player.blockPosition()):null);
+            return false;
+        }
         var scanned=session.plan.targets().getOrDefault(height,Map.of());
         Collection<BlockPos> approach=scanned.keySet();
         if(session.retryingLayer){
@@ -510,7 +514,10 @@ final class BuildReconciler {
                 .filter(p->GhastProjectionPlan.canWork(MC.level,p,scanned.get(p))).toList();
         }
         if(session.motion.zoneTransit.needsLoadedApproach(approach)){
-            session.motion.zoneTransit.begin();return false;
+            var from=MC.player.blockPosition();
+            session.motion.zoneTransit.begin(session.zonePass==ZonePass.WORK
+                ?approach.stream().min(Comparator.comparingDouble(from::distSqr)).orElse(null):null);
+            return false;
         }
         if(session.retryingLayer)session.cells.deferred.holdRetryZone(height,session.activeZone);
         loadScannedTargets();session.seedNativeRepairs();

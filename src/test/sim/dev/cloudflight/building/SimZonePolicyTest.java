@@ -22,6 +22,8 @@ final class SimZonePolicyTest {
             quota(limit,new ZonePolicy(false,4,false,17),1);
             quota(limit,new ZonePolicy(false,4,true,2),2);
             quota(limit,ZonePolicy.DEFAULT,0);
+            sharedQuota(limit,false);
+            sharedQuota(limit,true);
             layerQuota(limit,1);
             layerQuota(limit,2);
             layerSeamAndRetry(limit);
@@ -36,6 +38,15 @@ final class SimZonePolicyTest {
         var sim=new BuildSimEngine("zone_policy",1,limit);
         sim.journal.snapshot=Files.createTempDirectory("zone-policy-").resolve("checkpoint.json");
         position(new Vec3(29.5,LOW+2,29.5));viewRadius=4;return sim;
+    }
+    private static void sharedQuota(int limit,boolean layers)throws Throwable{
+        var sim=fixture(limit);sim.buildStore=true;
+        for(int i=0;i<4;i++)target(30+64*i,LOW+(layers?i:0),29,Blocks.STONE);
+        var policy=ZonePolicy.DEFAULT.withBuild(layers,false,0).withMaterials(false,layers,4);
+        start(sim,policy);
+        waitFor(sim,()->!GhastBuilder.active(),"shared quota");
+        check(sim.run.phase().equals("paused") && sim.run.confirmed==1 && sim.delivered==1 && sim.withdrawPosts==1,
+            "shared order exceeded "+(layers?"layer":"zone")+" quota: delivered="+sim.delivered+" status="+sim.run.status);
     }
     private static void target(int blockX,int height,int blockZ,Block block){
         var pos=new BlockPos(blockX,height,blockZ);blueprint.put(pos,block.defaultBlockState());

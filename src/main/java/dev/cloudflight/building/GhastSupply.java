@@ -21,6 +21,7 @@ public final class GhastSupply {
     private Map<Item,Long> before;
     private Map<Item,Long> receiptBefore;
     private JsonObject stock;
+    private long quotedAt;
     private String loggedOrder="",loggedState="";
     private boolean waiting,ready,preflight=true,delivery,submitted;
     private String stage="stock",error="",fatal="";
@@ -312,6 +313,7 @@ public final class GhastSupply {
                 if(quotedStock) {
                     GhastBuilder.record("stock_quote",Map.of("plan",r));
                     r=GhastStock.snapshot(r,cloud,looseOnly);
+                    quotedAt=BuildTime.now();
                 }
                 result.accept(r);
                 queryRetries=0;
@@ -407,16 +409,13 @@ public final class GhastSupply {
                 });
             }
             case "allocate" -> allocate();
-            case "quote" -> request("/api/action/withdraw/plan",body(),r -> {
-                GhastBuilder.record("withdraw_quote",Map.of("batch",serial,"order",order,"plan",r));
-                if(!GhastStock.coversOrder(r,cloud,order)){
-                    if(emptyBoxTarget>0){ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;}
-                    recheckStock("取货预览时库存已变化，本批计划领取 "+ids(expected));return;
-                }
-                trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;
-                if(!trackedRequest||HubCloudApi.number(r,"buildReturnVersion",0)<1)transfer=null;
-                stage="submit";
-            });
+            case "quote" -> {
+                // A build-store stock response is itself an exact, fingerprinted withdrawal plan.
+                var quote=stock==null?null:stock.getAsJsonObject("quote");
+                if(looseOnly && emptyBoxTarget==0 && cloud.privateMode() && now>=quotedAt && now-quotedAt<=1500
+                        && GhastStock.sameRequest(quote,order))acceptQuote(quote);
+                else request("/api/action/withdraw/plan",body(),this::acceptQuote);
+            }
             case "submit" -> {
                 if(transfer!=null && (returns==null || !returns.enabled())){
                     if(returnOnly()){ready=true;return;}
@@ -597,6 +596,16 @@ public final class GhastSupply {
             throw new IllegalStateException(pendingReviewMessage()+" · "+why);
         }
         next=now+3000;
+    }
+    private void acceptQuote(JsonObject r){
+        GhastBuilder.record("withdraw_quote",Map.of("batch",serial,"order",order,"plan",r));
+        if(!GhastStock.coversOrder(r,cloud,order)){
+            if(emptyBoxTarget>0){ready=true;GhastBuilder.record("empty_box_unavailable_v1",Map.of("code","stock_changed","amount",emptyBoxTarget));return;}
+            recheckStock("取货预览时库存已变化，本批计划领取 "+ids(expected));return;
+        }
+        trackedRequest=HubCloudApi.number(r,"withdrawRequestVersion",0)>=1;
+        if(!trackedRequest||HubCloudApi.number(r,"buildReturnVersion",0)<1)transfer=null;
+        stage="submit";
     }
     private void allocateEmptyBoxes(JsonObject inventory){
         int left=Math.min(emptyBoxTarget,Math.max(0,GhastInventory.emptySlots()-6));expected.clear();order.clear();

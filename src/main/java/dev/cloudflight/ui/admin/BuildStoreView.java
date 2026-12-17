@@ -158,7 +158,7 @@ final class BuildStoreView implements HubView {
         boolean paused = flag(state,"paused"), auto = flag(state,"autoRestock"), bound = obj(state,"home").size()>0;
         int top = y+42;
         action(paused?"resume":"pause",paused?"启用接单":"做完暂停",x+5,top,col-3,0,!paused || online && bound && idle && !flag(state,"blocked"),paused?"核对仓库后允许自动接单":"当前任务结束后停止接单",paused);
-        action("restock","补一盒",x+5+col,top,col-3,0,ready&&idle,"按余量选择一种材料，最多拆一盒",false);
+        action("restock","补散货",x+5+col,top,col-3,0,ready&&idle,"按余量选择一种材料，最多拆一盒",false);
         action("autoRestock",auto?"自动补货 开":"自动补货 关",x+5+col*2,top,col-3,0,true,"余量不超过12组时，空闲25秒后补货",false);
         top+=21;
         action("home","回中心",x+5,top,col-3,0,online&&idle&&bound,"使用共享仓配置的家返回走廊中心",false);
@@ -170,6 +170,12 @@ final class BuildStoreView implements HubView {
         action("disconnect","断开连接",x+5+col*2,top,col-3,0,!str(bot,"state").equals("offline")&&idle,"停止连接，保留登录凭据",true);
         if (h>142) shell.button("复制背包明细",x+5,y+h-23,Math.min(100,w/3),18,GHOST,
             () -> copy(array(bot,"items").toString(),"背包明细")).active = online;
+        if (h>142 && flag(state,"boxSupply")) {
+            boolean spare=flag(state,"spareBox");
+            action("supplyBox",spare?"已有空盒":"补空盒",x+5+2*col,y+h-23,col-3,0,
+                ready && array(state,"queue").isEmpty() && number(bot,"usedSlots",-1)==0 && !spare,
+                "无备用空盒时，由机器人从椰汁橙领取 1 个普通空盒",true);
+        }
     }
 
     private void setup(int x,int y,int w,int h) {
@@ -233,9 +239,10 @@ final class BuildStoreView implements HubView {
             String areas="中心 " + number(counts,"center",0) + "  延伸散货 " + number(counts,"loose",0) +
                 "  大宗 " + number(counts,"bulk",0) + " " + str(home,"direction");
             HubTheme.text(g,font,areas,x+7,y+109,w-14,HubTheme.TEXT);
-            if (h>=142) HubTheme.text(g,font,"仓库中心 " + str(home,"x") + " " + str(home,"y") + " " + str(home,"z") +
+            if (h>=157) HubTheme.text(g,font,"仓库中心 " + str(home,"x") + " " + str(home,"y") + " " + str(home,"z") +
                 "  " + str(home,"dimension"),x+7,y+122,w-14,HubTheme.MUTED);
-            if (h>150) HubTheme.text(g,font,"生命 " + str(bot,"health") + "  饱食 " + str(bot,"food"),x+112,y+h-18,w-120,HubTheme.MUTED);
+            if (h>150) HubTheme.text(g,font,"生命 " + str(bot,"health") + "  饱食 " + str(bot,"food"),
+                x+10+Math.min(100,w/3),y+h-18,(w-10)/3-7,HubTheme.MUTED);
         } else {
             var auth=obj(bot,"auth");
             String code=number(auth,"expires",0)>System.currentTimeMillis() ? "microsoft.com/link    " + str(auth,"userCode") +

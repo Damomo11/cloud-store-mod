@@ -89,6 +89,16 @@ public final class GhastStock {
         if(amount==null || !amount.isJsonPrimitive() || !amount.getAsJsonPrimitive().isNumber() || HubCloudApi.number(row,"amount",0)<=0)throw refused("明细数量 amount 不是正整数");
         return row;
     }
+    static boolean sameRequest(JsonObject quote,Map<String,Long> order){
+        if(quote==null || HubCloudApi.number(quote,"withdrawRequestVersion",0)<1
+                || !HubCloudApi.array(quote,"shortages").isEmpty() || !HubCloudApi.array(quote,"shortage").isEmpty())return false;
+        var remaining=new HashMap<>(order);
+        for(var request:HubCloudApi.array(quote,"requests")){
+            var row=request.getAsJsonObject();
+            if(!Objects.equals(remaining.remove(optionalText(row,"itemKey")),HubCloudApi.number(row,"amount",0)))return false;
+        }
+        return !order.isEmpty() && remaining.isEmpty();
+    }
     static boolean coversOrder(JsonObject quote,HubWarehouse cloud,Map<String,Long> order){
         snapshot(quote,cloud,true);
         if(!quote.getAsJsonArray("shortages").isEmpty() || !quote.getAsJsonArray("shortage").isEmpty())return false;

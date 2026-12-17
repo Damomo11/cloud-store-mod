@@ -13,7 +13,7 @@ final class BuildZoneTransit {
     private static final int SEARCH_RADIUS=32, SEARCH_NODES=4096, SEARCH_TICKS=200;
     private final GhastBuilder session;
     private final Deque<Vec3> detour=new ArrayDeque<>();
-    private Vec3 entry, leg;
+    private Vec3 entry, leg, fallback;
     private Escape escape;
     private int seatSince, restSince, recoveries, searchAgain, tightExits;
 
@@ -41,10 +41,13 @@ final class BuildZoneTransit {
         return Math.hypot(Math.clamp(from.x,zone.minX()+.5,zone.maxX()+.5)-from.x,
             Math.clamp(from.z,zone.minZ()+.5,zone.maxZ()+.5)-from.z);
     }
-    void begin(){
+    void begin(){begin(null);}
+    void begin(BlockPos work){
         var zone=session.activeZone;var from=session.mount().position();
-        entry=new Vec3(Math.clamp(from.x,zone.minX()+24.5,zone.maxX()-23.5),0,
+        fallback=new Vec3(Math.clamp(from.x,zone.minX()+24.5,zone.maxX()-23.5),0,
             Math.clamp(from.z,zone.minZ()+24.5,zone.maxZ()-23.5));
+        entry=work==null?fallback:new Vec3(Math.clamp(work.getX()+.5,zone.minX()+4.5,zone.maxX()-3.5),0,
+            Math.clamp(work.getZ()+.5,zone.minZ()+4.5,zone.maxZ()-3.5));
         discardLeg();seatSince=restSince=-1;recoveries=searchAgain=tightExits=0;
         session.printer.pause();session.flight.release();
         session.transition("zone_transit","准备分段转场 · "+zone);
@@ -81,7 +84,10 @@ final class BuildZoneTransit {
         }
         restSince=-1;
         if(distance(from)<=.4){
-            if(!session.plan.chunksReady(zone)){waitForChunks(zone);return;}
+            if(!session.plan.chunksReady(zone)){
+                if(!useFallback())waitForChunks(zone);
+                return;
+            }
             session.flight.release();session.transition("choose","已安全到达分区，分区及相邻区块已加载 · "+zone);return;
         }
         double top=MC.level.getMinY()+MC.level.getHeight()-(session.flight.riderSpace(mount).maxY-from.y);
@@ -109,6 +115,7 @@ final class BuildZoneTransit {
             advanceDetour(mount);return;
         }
         if(!escape.done())return;
+        if(useFallback())return;
         if(escape.unloaded){escape=null;searchAgain=session.ticks+5;waitForChunks(zone);return;}
         // Every swept edge includes the start. A wall inside the padding can reject even a step away.
         if(escape.expanded==1 && tightExits<3 && leaveTightStart(mount,from,ceiling))return;
@@ -116,6 +123,13 @@ final class BuildZoneTransit {
         session.faultEvent(BuildFaultLevel.FATAL_PAUSE,"zone_transit_blocked",Map.of("zone",zone.toString(),"layer",session.layer,
             "x",pos.getX(),"y",pos.getY(),"z",pos.getZ(),"searchNodes",escape.expanded));
         throw new IllegalStateException("区间通道在 ("+pos.toShortString()+") 被已建方块阻挡 · 目标分区 "+zone+"。请清理净空后继续施工");
+    }
+
+    // A corner may not load the far halo on a short view distance, or it may be obstructed.
+    private boolean useFallback(){
+        if(entry.equals(fallback))return false;
+        discardLeg();entry=fallback;searchAgain=0;
+        return true;
     }
 
     private boolean leaveTightStart(HappyGhast mount,Vec3 from,double ceiling){

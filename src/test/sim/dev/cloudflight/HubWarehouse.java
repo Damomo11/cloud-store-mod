@@ -8,6 +8,7 @@ public final class HubWarehouse {
     public record Item(String key,String id,String name,String detail,long loose,long boxed,JsonObject source){}
     public static final String OWNER="offline-owner";
     public String owner(){return OWNER;}
+    public boolean privateMode(){return BuildSimEngine.active.buildStore;}
     public String defaultOwner(){return owner();}
     public String selfName(){return "Builder";}
     public String effectiveBot(){return "SimBot";}

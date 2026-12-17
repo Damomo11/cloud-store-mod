@@ -280,6 +280,14 @@ public final class GhastProjectionPlan {
     int materialStart(){return materialStart;}
     BlockState sourceState(BlockPos pos){return zoneIndex.stateAt(pos,true);}
     BlockState indexedState(BlockPos pos){return zoneIndex.stateAt(pos);}
+    // A heading from the local projection only. This never observes or credits an unloaded block.
+    BlockPos nearestProjected(int height,ZoneId zone,BlockPos from){
+        BlockPos[] nearest={null};
+        zoneIndex.visitLayer(height,zone,false,(pos,z,state)->{
+            if(nearest[0]==null || from.distSqr(pos)<from.distSqr(nearest[0]))nearest[0]=pos.immutable();
+        });
+        return nearest[0];
+    }
     void reviewChunk(int x,int z,int top,BuildZoneIndex.Cell visitor){
         if(top>=scopeStart())zoneIndex.visitChunk(x,z,scopeStart(),top,visitor);
     }

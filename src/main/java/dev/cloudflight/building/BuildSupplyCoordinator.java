@@ -3,6 +3,7 @@ package dev.cloudflight.building;
 import static dev.cloudflight.building.BuildFaultLevel.*;
 import static dev.cloudflight.building.GhastBuilder.MC;
 
+import dev.cloudflight.FlightClient;
 import fi.dy.masa.litematica.materials.MaterialCache;
 import java.util.*;
 import java.util.function.Predicate;
@@ -393,18 +394,36 @@ final class BuildSupplyCoordinator {
                 throw new IllegalStateException("路线备料重算 2 次仍为空，当前有 "+session.cells.current.size()+" 个待核对目标"+example);
             }
             if(session.plan.zoned() && !session.retryingLayer && !session.reconciling && blockedAtAnchor.isEmpty() && GhastInventory.emptySlots()>3){
-                var zoning=session.zoning();int lookahead=session.zonePolicy.supplyLookahead();
+                var zoning=session.zoning();int normal=session.zonePolicy.supplyLookahead();
+                boolean shared=FlightClient.instance().warehouse().privateMode();
+                int lookahead=shared && !session.zonePolicy.scopedMaterials()?8:normal;
+                int layerLimit=session.zonePolicy.materialByLayers()?session.zonePolicy.materialZoneCount():0;
+                if(shared && session.zoneRunQuota>0){
+                    int remaining=Math.max(1,session.zoneRunQuota-session.completedUnits());
+                    if(session.zonePolicy.buildByLayers())layerLimit=layerLimit==0?remaining:Math.min(layerLimit,remaining);
+                    else lookahead=Math.min(lookahead,remaining-1);
+                }
                 var upcoming=session.zonePolicy.scopedMaterials()
-                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false,
-                        session.zonePolicy.materialByLayers()?session.zonePolicy.materialZoneCount():0)
+                    ?session.plan.upcomingZones(lookahead,session.layer,session.activeZone,zoning,false,layerLimit)
                     :session.reconciler.pendingZones().stream().limit(lookahead).map(zone->new GhastProjectionPlan.LayerZone(session.layer,zone)).toList();
                 if(!upcoming.isEmpty()){
                     var window=new LinkedHashMap<>(session.supplyWindow);
-                    upcoming.forEach(next->session.plan.addZoneDemand(window,next.layer(),next.zone(),
-                        next.layer()==session.layer && zoning.seams().contains(next.zone())?GhastProjectionPlan.ZonePass.SEAM:GhastProjectionPlan.ZonePass.ALL));
+                    int included=0;
+                    var have=GhastInventory.counts(false);
+                    int room=GhastMaterialWindow.receiptSlots(GhastInventory.emptySlots());
+                    for(var next:upcoming){
+                        var extra=new LinkedHashMap<Item,Long>();
+                        session.plan.addZoneDemand(extra,next.layer(),next.zone(),
+                            next.layer()==session.layer && zoning.seams().contains(next.zone())?GhastProjectionPlan.ZonePass.SEAM:GhastProjectionPlan.ZonePass.ALL);
+                        // Extend only by whole zones that fit. The current route still gets first use of the bag.
+                        if(included>=normal && GhastMaterialWindow.plan(List.of(window,extra),have,room,
+                                item->item.getDefaultInstance().getMaxStackSize()).layers()<2)break;
+                        extra.forEach((item,n)->window.merge(item,n,Long::sum));
+                        included++;
+                    }
                     session.supplyWindow=window;
                     session.recordLocal("zone_supply_window",Map.of("layer",session.layer,"zone",session.activeZone.toString(),
-                        "nextZones",upcoming.stream().map(next->"Y"+next.layer()+" · "+next.zone()).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
+                        "nextZones",upcoming.stream().limit(included).map(next->"Y"+next.layer()+" · "+next.zone()).toList(),"essential",GhastSupply.ids(currentWindow),"window",GhastSupply.ids(window)));
                 }
             }
             if(session.retryingLayer && session.plan.zoned() && !session.reconciling && blockedAtAnchor.isEmpty())includeNearbyRetries();

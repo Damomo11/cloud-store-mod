@@ -23,6 +23,10 @@ final class SimZoneTransitSupplyTest {
         tightStart(limit,"shaft");
         tightStart(limit,"capped");
         straightTransit(limit);
+        sparseCorner(limit);
+        sparseSupply(limit,true);
+        sparseSupply(limit,false);
+        checkQuoteMatch();
         for(int empty=0;empty<=5;empty++){
             shortCurrentBatch(limit,0,empty);shortCurrentBatch(limit,9,empty);
         }
@@ -121,6 +125,42 @@ final class SimZoneTransitSupplyTest {
         check(collisions==0 && moving.size()>=3 && moving.stream().allMatch(speed->speed>.05),
             "straight, loaded route must not park between segments: "+moving);
         System.out.println("STRAIGHT_TRANSIT_OK moving joins="+moving.size());
+    }
+    // Y116 in Trier had two blocks at the far corner after a detour to the zone centre.
+    private static void sparseCorner(int limit)throws Throwable{
+        var sim=setup("zone_sparse_corner",limit);
+        position(new Vec3(59.3,LOW+1.4,57.9));
+        foot(new BlockPos(128,LOW,4));foot(new BlockPos(129,LOW,4));sim.add(Items.STONE,2);
+        var arrivals=new ArrayList<Vec3>();
+        sim.journal.observe=(event,data)->{
+            if(event.equals("zone_transit_leg")){safeLeg(data);arrivals.add(point(data.get("to")));}
+        };
+        sim.execute();
+        check(!arrivals.isEmpty() && collisions==0 && sim.zonePlacements.size()==2,"sparse transit failed");
+        var end=arrivals.getLast();
+        check(Math.hypot(end.x-128.5,end.z-4.5)<7,"unnecessary trip to the centre before the corner: "+end);
+    }
+    private static void sparseSupply(int limit,boolean shared)throws Throwable{
+        var sim=setup("sparse_shared_supply",limit);
+        sim.buildStore=shared;
+        for(int zone=0;zone<9;zone++)for(int x=28;x<32;x++)foot(new BlockPos(zone*64+x,LOW,29));
+        sim.execute();
+        System.out.println("SPARSE_SUPPLY shared="+shared+" posts="+sim.withdrawPosts+" quotes="+sim.quotes+" items="+sim.delivered+" ticks="+time);
+        check(sim.withdrawPosts==(shared?1:3) && sim.quotes==(shared?2:7) && sim.orders.size()==sim.withdrawPosts && sim.delivered==36 && sim.debited==36
+            && collisions==0 && GhastInventory.counts(false).getOrDefault(Items.STONE,0L)==0,"incorrect small-zone receipt or preview count");
+    }
+    private static void checkQuoteMatch(){
+        var quote=com.google.gson.JsonParser.parseString("{\"withdrawRequestVersion\":1,\"requests\":[],\"shortages\":[],\"shortage\":[]}").getAsJsonObject();
+        String key="minecraft:stone|"+"a".repeat(40);
+        var row=new com.google.gson.JsonObject();row.addProperty("itemKey",key);row.addProperty("amount",64);
+        var requests=quote.getAsJsonArray("requests");requests.add(row);
+        check(GhastStock.sameRequest(quote,Map.of(key,64L)),"exact shared preview was discarded");
+        check(!GhastStock.sameRequest(quote,Map.of(key,63L)) && !GhastStock.sameRequest(quote,Map.of(key,64L,"other",1L)),
+            "partial order reused an inexact preview");
+        requests.add(row.deepCopy());
+        check(!GhastStock.sameRequest(quote,Map.of(key,64L)),"duplicate preview row reused");
+        requests.remove(1);quote.getAsJsonArray("shortages").add(row);
+        check(!GhastStock.sameRequest(quote,Map.of(key,64L)),"short preview reused");
     }
     // Y89: 20 funded actions, eight interleaved gaps, zero to five empty slots, and two large future zones.
     private static void shortCurrentBatch(int limit,int pickUp,int empty)throws Throwable{

@@ -36,6 +36,7 @@ public final class BuildSimEngine {
     final List<Placement> zonePlacements=new ArrayList<>();
     final SimInventory inventory;
     int quotes;
+    public boolean buildStore;
     Consumer<JsonObject> preview=reply->{};
     final Set<BlockPos> inFlight=new HashSet<>();
     private record Withdrawal(String target,JsonArray lines,JsonObject status){}
@@ -139,6 +140,7 @@ public final class BuildSimEngine {
                     var item=value.getAsJsonObject();String id=item.has("item")?item.get("item").getAsString():item.get("itemKey").getAsString().split("\\|")[0];
                     var row=new JsonObject();row.addProperty("itemId",id);row.add("amount",item.get("amount"));if(item.has("itemKey"))row.add("itemKey",item.get("itemKey"));requested.add(row.deepCopy());
                     row.addProperty("requestItemId",id);row.addProperty("itemKey",id+"|"+"a".repeat(40));row.addProperty("nbtJson","null");row.addProperty("metaJson","{\"metadata\":0,\"components\":[]}");rows.add(row);
+                    if(buildStore)requested.get(requested.size()-1).getAsJsonObject().add("itemKey",row.get("itemKey"));
                 }
                 reply.add("requests",requested);reply.add("allocated",requested.deepCopy());reply.add("allocations",rows);
                 reply.add("shortages",new JsonArray());reply.add("shortage",new JsonArray());
@@ -283,7 +285,7 @@ public final class BuildSimEngine {
             if(!canInteract(clicked) || mc.level.isOutsideBuildHeight(pos) || !stillCarried(held) || !ItemStack.isSameItemSameComponents(inventory.slots.getItem(heldSlot),held))return;
             var placed=serverPlacement(block,held,hand,hit,pos);
             if(placed==null)return;
-            if(scenario.equals("zone_layer")||scenario.equals("zone_cross_supply")||scenario.equals("zone_short_batch")||scenario.equals("zone_wall_retry")){
+            if(scenario.equals("zone_layer")||scenario.equals("zone_cross_supply")||scenario.equals("zone_short_batch")||scenario.equals("zone_wall_retry")||scenario.equals("zone_sparse_corner")){
                 check(run.activeZone!=null && run.activeZone.contains(pos),"placed outside the active zone: "+pos);
                 zonePlacements.add(new Placement((int)time,pos,held.getItem()));
             }

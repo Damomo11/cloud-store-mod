@@ -1,6 +1,7 @@
 package dev.cloudflight;
 import com.google.gson.*;import java.util.*;import java.util.function.Consumer;
 public final class HubWarehouse {
+    public boolean privateMode(){return false;}
     public void craft(String item,long amount,String name,String requestId){
         java.util.UUID.fromString(requestId); craft(item,amount);
     }
