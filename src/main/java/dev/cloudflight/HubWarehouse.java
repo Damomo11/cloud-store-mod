@@ -6,6 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 
@@ -44,7 +45,7 @@ public final class HubWarehouse {
         if (!canSwitchWarehouse()) throw new IllegalStateException("请先登录官方云仓");
         if (dev.cloudflight.building.GhastBuilder.warehouseBusy())
             throw new IllegalStateException("请先结束施工与自动续建，并在原仓核对未完成的订单");
-        if (buildOwnedRequests || !craftPending.isEmpty() || ownActiveTask() || waitingForPickupTask || !cart.isEmpty()
+        if (buildOwnedRequests || !craftPending.isEmpty() || ownActiveTask() || areaVisits != null || waitingForPickupTask || !cart.isEmpty()
             || (busy() && !signingIn) || System.currentTimeMillis() < deliveryUntil)
             throw new IllegalStateException("请先结束建造、交接和待处理订单并清空取货清单");
         var selected = preferences();
@@ -68,6 +69,10 @@ public final class HubWarehouse {
     private long deliveryUntil;
     private String deliveryOrder = "";
     private ReturnVisit returnVisit;
+    private WarehouseArea.Visits areaVisits;
+    private BooleanSupplier areaInRange;
+    private TeleportRequests.Request checkedAreaRequest;
+    private String pendingDeposit = "";
     private boolean waitingForPickupTask;
     private long quotaUsed = -1, quotaTotal = -1;
     private boolean busy, loggedIn, admin, challenge, watch;
@@ -106,6 +111,8 @@ public final class HubWarehouse {
             if(detailTask!=null)detailTask.cancel(true);loadingDetails.clear();detailRetry.clear();
             fleetRecipient = pickupBot = ""; fleetReplyUntil = 0;
             connection = current; generation++; busy = inventoryRequest = false; loggedIn = admin = challenge = watch = false;
+            clearAreaVisits();
+            pendingDeposit = "";
             buildOwnedRequests=false;
             inventoryDirty = readUnavailable = waitingForPickupTask = false; nextPoll = lastInventoryRequest = stockAt = 0;
             items = List.of(); cache.clear(); cart.clear(); me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
@@ -134,11 +141,16 @@ public final class HubWarehouse {
         if (api != null && !busy && !loggedIn && !challenge && autoLoginPending && System.currentTimeMillis() >= nextLoginAttempt) {
             autoLoginPending = false; beginLogin(); return;
         }
+        if (loggedIn && areaVisits != null && !busy() && !areaInRange.getAsBoolean()) {
+            stopArea();
+            app.notifyUser("已离开选区外 20 格的等候范围，正在停止搬运");
+            return;
+        }
         if (cartCraft != null && !cartCraft.preview() && !cartCraft.done()) {
             if (!busy) cartCraft.tick(System.currentTimeMillis());
             return;
         }
-        if (api == null || busy || (!watch && !challenge && !inventoryDirty && craftPending.isEmpty() && System.currentTimeMillis() > deliveryUntil
+        if (api == null || busy || (!watch && !challenge && !inventoryDirty && pendingDeposit.isEmpty() && areaVisits == null && craftPending.isEmpty() && System.currentTimeMillis() > deliveryUntil
                 && (returnVisit == null || System.currentTimeMillis() > returnVisit.until())) || System.currentTimeMillis() < nextPoll) return;
         nextPoll = System.currentTimeMillis() + pollInterval();
         if (challenge) {
@@ -374,11 +386,14 @@ public final class HubWarehouse {
     }
     public void logout() {
         requireFreeCart();
+        if (areaRunning()) throw new IllegalStateException("请先停止选区存货，再退出登录");
         call(client -> {
             try { return client.request("/api/logout", new JsonObject()); }
             catch (HubCloudApi.Rejected error) { if (!error.unauthorized) throw error; return new JsonObject(); }
         }, result -> {
             forgetSession(); autoLoginPending = signingIn = false;
+            pendingDeposit = "";
+            clearAreaVisits();
             readUnavailable = liveStock = false; stockAt = 0; pickupBot = "";
             generation++; api = privateMode() && buildStore.paired() ? buildStore.client() : new HubCloudApi(preferences().endpoint); loggedIn = admin = challenge = false;
             items = List.of(); cache.clear(); cart.clear(); cartCraft = null; me = new JsonObject(); lastPlan = null; lastInfoJson = null; lastInfoKind = "";
@@ -408,7 +423,7 @@ public final class HubWarehouse {
         saveSession(api.session());
         status = privateMode() ? "建造共享仓 · " + (HubCloudApi.flag(result,"ready") ? "已启用" : HubCloudApi.text(result,"reason","待命")) : "云仓已登录";
         me = result; waitingForPickupTask = false; admin = !privateMode() && HubCloudApi.flag(user, "isAdmin");
-        if (privateMode()) { acceptPrivateCraft(result); updateDelivery(result); }
+        if (privateMode()) { acceptPrivateCraft(result); updateDelivery(result); observeDeposit(result); }
         if (!craftPending.isEmpty() && ownActiveTask()) {
             JsonObject active = me.getAsJsonObject("active");
             String assigned = HubCloudApi.text(active, "botName", "");
@@ -444,7 +459,7 @@ public final class HubWarehouse {
     }
     private long pollInterval() {
         if (challenge) return 1000;
-        if (privateMode() && (ownActiveTask() || !craftPending.isEmpty() || System.currentTimeMillis() < deliveryUntil)) return 1500;
+        if (privateMode() && (ownActiveTask() || areaVisits != null || !pendingDeposit.isEmpty() || !craftPending.isEmpty() || System.currentTimeMillis() < deliveryUntil)) return 1500;
         return ownActiveTask() || !craftPending.isEmpty() || System.currentTimeMillis() < deliveryUntil ? TASK_POLL_MS : IDLE_POLL_MS;
     }
     private void poll() {
@@ -889,6 +904,116 @@ public final class HubWarehouse {
             trackDelivery(body,result);
         });
     }
+
+    public boolean areaRunning() {
+        if (!privateMode()) return false;
+        if (areaVisits != null) return true;
+        if (!ownActiveTask()) return false;
+        var active = me.getAsJsonObject("active");
+        return "area-deposit".equals(HubCloudApi.text(active,"type","")) && !"needs_review".equals(HubCloudApi.text(active,"phase",""));
+    }
+
+    private void requireAreaStart() throws Exception {
+        requireLogin();
+        requireFreeCart();
+        if (!privateMode() || HubCloudApi.number(me,"areaDepositVersion",0) < 1)
+            throw new IllegalStateException("请切换至支持选区存货的建造共享仓并刷新");
+        if (areaRunning() || ownActiveTask() || buildOwnedRequests || dev.cloudflight.building.GhastBuilder.warehouseBusy())
+            throw new IllegalStateException("请先结束当前施工或仓库任务");
+    }
+
+    public void previewArea(WarehouseArea area, Consumer<WarehouseArea.Approval> ready, Consumer<String> failure) throws Exception {
+        requireAreaStart();
+        String request = UUID.randomUUID().toString();
+        var body = area.body(owner,request);
+        call(client -> client.request("/api/action/area-deposit/preview",body), result -> {
+            String token = HubCloudApi.text(result,"confirmation","");
+            if (token.isEmpty() || !body.get("area").equals(result.get("area"))) {
+                failure.accept("服务端未核对选区，请重新选择");
+                return;
+            }
+            ready.accept(new WarehouseArea.Approval(area,request,token));
+        }, failure);
+    }
+
+    public void confirmArea(WarehouseArea.Approval approval, WarehouseArea current, BooleanSupplier inRange) throws Exception {
+        requireAreaStart();
+        if (!approval.area().equals(current)) throw new IllegalStateException("投影选区已变化，请重新选取并确认");
+        if (!inRange.getAsBoolean()) throw new IllegalStateException("请站在选区外，离最近边界不超过 20 格");
+        var body = current.body(owner,approval.requestId());
+        body.addProperty("confirmation",approval.token());
+        call(client -> client.request("/api/action/area-deposit",body), result -> {
+            if (result.has("ownActive")) me.add("active",result.get("ownActive"));
+            status = HubCloudApi.text(result,"message","选区存货已提交");
+            nextPoll = 0;
+        }, error -> { nextPoll = 0; watch = true; });
+        // Arm only this locally confirmed order, including the interval while
+        // the HTTP response is in flight. Never resubmit on a network error.
+        areaVisits = new WarehouseArea.Visits(approval,self,bot);
+        areaInRange = inRange;
+        pendingDeposit = approval.requestId();
+        nextPoll = 0;
+        revision++;
+    }
+
+    public void stopArea() {
+        if (!loggedIn || !areaRunning()) throw new IllegalStateException("没有进行中的选区存货任务");
+        String id = areaVisits != null ? areaVisits.approval.requestId() : HubCloudApi.text(me.getAsJsonObject("active"),"requestId","");
+        var body = new JsonObject();
+        body.addProperty("ownerUuid",owner);
+        body.addProperty("requestId",id);
+        call(client -> client.request("/api/action/area-deposit/stop",body), result -> {
+            if (result.has("ownActive")) me.add("active",result.get("ownActive"));
+            status = HubCloudApi.text(result,"message","已请求停止选区存货");
+            nextPoll = 0;
+        }, error -> { nextPoll = 0; watch = true; });
+        clearAreaVisits();
+        pendingDeposit = id;
+        revision++;
+    }
+
+    private void clearAreaVisits() {
+        areaVisits = null;
+        areaInRange = null;
+        checkedAreaRequest = null;
+    }
+
+    boolean holdAreaRequest(TeleportRequests.Request request) {
+        if (!loggedIn || !areaRunning() || request.direction() != TeleportRequests.Direction.COME
+                || !bot.equalsIgnoreCase(request.player())) return false;
+        if (areaVisits != null && areaInRange.getAsBoolean()) {
+            areaVisits.hold(request,System.currentTimeMillis());
+            nextPoll = 0;
+        }
+        return true;
+    }
+
+    TeleportRequests.Request takeAreaRequest() {
+        var request = checkedAreaRequest;
+        checkedAreaRequest = null;
+        return request != null && loggedIn && areaVisits != null && areaInRange.getAsBoolean() ? request : null;
+    }
+
+    private void observeDeposit(JsonObject result) {
+        var active = ownActiveTask() ? result.getAsJsonObject("active") : null;
+        if (areaVisits != null) {
+            if (active == null || !areaVisits.approval.requestId().equals(HubCloudApi.text(active,"requestId",""))
+                    || "needs_review".equals(HubCloudApi.text(active,"phase","")) || HubCloudApi.flag(active,"stopping")) clearAreaVisits();
+            else checkedAreaRequest = areaVisits.take(active,System.currentTimeMillis());
+        }
+        if (pendingDeposit.isEmpty()) return;
+        var last = result.get("lastDeposit");
+        if (last != null && last.isJsonObject() && pendingDeposit.equals(HubCloudApi.text(last.getAsJsonObject(),"requestId",""))) {
+            String message = HubCloudApi.text(last.getAsJsonObject(),"message","");
+            if (!message.isBlank()) {
+                replies.addFirst(message);
+                while (replies.size() > 40) replies.removeLast();
+                status = message;
+                app.notifyUser(message);
+            }
+            pendingDeposit = "";
+        } else if (active == null || !pendingDeposit.equals(HubCloudApi.text(active,"requestId",""))) pendingDeposit = "";
+    }
     public void information(String kind) {
         requireLogin();
         String route = switch (kind) {
@@ -1096,6 +1221,9 @@ public final class HubWarehouse {
         if (!privateMode()) return;
         returnVisit = null;
         deliveryOrder = HubCloudApi.text(body,"requestId","");
+        if (result.has("withdrawal") && result.get("withdrawal").isJsonObject()
+                && Set.of("deposit","withdraw-deposit").contains(HubCloudApi.text(result.getAsJsonObject("withdrawal"),"kind","")))
+            pendingDeposit = deliveryOrder;
         // Waiting behind other users can exceed the ordinary two-minute invitation window.
         if (ownActiveTask() && "queued".equals(HubCloudApi.text(me.getAsJsonObject("active"),"phase","")))
             deliveryUntil = System.currentTimeMillis()+1800000;

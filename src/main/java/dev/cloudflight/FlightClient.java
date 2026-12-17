@@ -134,6 +134,8 @@ public final class FlightClient implements ClientModInitializer {
             uiState.resetForConnectionChange();
         }
         warehouse.tick();
+        var areaRequest = warehouse.takeAreaRequest();
+        if (areaRequest != null) acceptTeleport(areaRequest, true);
         records.tick();
         construction.tick();
         projectSync.tick();
@@ -186,16 +188,22 @@ public final class FlightClient implements ClientModInitializer {
             return Optional.empty();
         }, Style.EMPTY);
         var request = TeleportRequests.parse(message.getString(), commands);
-        if (request == null) return;
+        if (request == null || warehouse.holdAreaRequest(request)) return;
+        acceptTeleport(request, false);
+    }
+    private void acceptTeleport(TeleportRequests.Request request, boolean area) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null || client.level == null || client.getConnection() == null || !general.warning().isEmpty()) return;
         var rule = general.settings(serverScope()).rule(request.direction());
+        if (area && rule.blocked(request.player())) return;
         boolean forRepair = repair.expects(request, monotonicMillis()) && !rule.blocked(request.player());
-        boolean forDelivery = warehouse.expectsDelivery(request) && !rule.blocked(request.player());
+        boolean forDelivery = area || (warehouse.expectsDelivery(request) && !rule.blocked(request.player()));
         if (forRepair || forDelivery) rule = new GeneralData.Rule(true, GeneralData.Mode.WHITELIST, java.util.List.of(GeneralData.playerId(request.player())), rule.blacklist());
         if (!teleports.shouldAccept(request, rule, System.currentTimeMillis())) return;
         if (request.direction() == TeleportRequests.Direction.TRAVEL) stop();
         client.getConnection().sendCommand(request.command());
         if (forRepair) repair.accepted(request.player(), monotonicMillis());
-        if (forDelivery) warehouse.acceptedDelivery();
+        if (forDelivery && !area) warehouse.acceptedDelivery();
         notifyUser("已自动同意 " + request.player() + (request.direction() == TeleportRequests.Direction.COME ? " 传送到你的位置" : " 请求你传送过去"));
     }
     public FlightOptions options() { return data.options(); }

@@ -65,8 +65,77 @@ public final class WarehouseReceiptTest {
         cloud.message("[FixtureBot ➥ FixturePlayer] 仓库里已有足够目标物品，无需继续合成。");
         check(cloud.craftPending().isEmpty(),"already sufficient receipt must end waiting");
         set(cloud,"craftPending","minecraft:stone ×64");task(cloud,"FixturePlayer","craft","NanKinz1");
+        areaVisits(cloud);
         mc.connection=null;cloud.tick();
         check(get(cloud,"craftBot").equals(""),"disconnect revokes assignment");
-        System.out.println("Passed "+checks+" assigned craft receipt and sender isolation checks");
+        System.out.println("Passed "+checks+" craft, deposit, area visit and sender isolation checks");
+    }
+
+    private static void areaVisits(HubWarehouse cloud)throws Exception {
+        String id = "approved-area", actor = "FixturePlayer", courier = "FixtureBot";
+        var site = new WarehouseArea.Corner(2,64,5);
+        var area = new WarehouseArea("minecraft:overworld",java.util.List.of(new WarehouseArea.Region(site,site)));
+        var approval = new WarehouseArea.Approval(area,id,"confirmed");
+        var visits = new WarehouseArea.Visits(approval,actor,courier);
+        cloud.preferences().useBuildStore = true;
+        set(cloud,"api",HubCloudApi.sharedWarehouse(HubCloudApi.DEFAULT_ENDPOINT,"cs_sid=fixture"));
+        set(cloud,"bot",courier);
+        set(cloud,"areaVisits",visits);
+        set(cloud,"pendingDeposit",id);
+        var present = new java.util.concurrent.atomic.AtomicBoolean(true);
+        set(cloud,"areaInRange",(java.util.function.BooleanSupplier) present::get);
+        var invitation = new TeleportRequests.Request(courier,TeleportRequests.Direction.COME,"tsl tpa accept test-one");
+        check(!cloud.holdAreaRequest(new TeleportRequests.Request("OtherBot",invitation.direction(),invitation.command())),"unrelated sender");
+        check(!cloud.holdAreaRequest(new TeleportRequests.Request(courier,TeleportRequests.Direction.TRAVEL,invitation.command())),"reverse travel");
+        check(cloud.holdAreaRequest(invitation) && cloud.takeAreaRequest()==null,"hold before fresh order evidence");
+        var active = JsonParser.parseString("""
+            {"type":"area-deposit","username":"FixturePlayer","targetUsername":"FixturePlayer","botName":"FixtureBot",
+             "requestId":"approved-area","phase":"queued","trip":1}
+            """).getAsJsonObject();
+        var me = JsonParser.parseString("""
+            {"loggedIn":true,"user":{"username":"FixturePlayer"},"owners":[],"botName":"FixtureBot","areaDepositVersion":1}
+            """).getAsJsonObject();
+        var accept = HubWarehouse.class.getDeclaredMethod("acceptMe",JsonObject.class);
+        accept.setAccessible(true);
+        me.add("active",active);
+        accept.invoke(cloud,me);
+        check(cloud.takeAreaRequest()==null,"queued never authorizes a teleport");
+        active.addProperty("phase","tpa");
+        accept.invoke(cloud,me);
+        check(invitation.equals(cloud.takeAreaRequest()) && cloud.takeAreaRequest()==null,"accept once after fresh evidence");
+        cloud.holdAreaRequest(invitation);
+        accept.invoke(cloud,me);
+        check(cloud.takeAreaRequest()==null,"one invitation per trip");
+        active.addProperty("trip",2);
+        var second = new TeleportRequests.Request(courier,invitation.direction(),"tsl tpa accept test-two");
+        cloud.holdAreaRequest(second);
+        accept.invoke(cloud,me);
+        check(second.equals(cloud.takeAreaRequest()),"second visit under same consent");
+        active.addProperty("trip",3);
+        cloud.holdAreaRequest(second);
+        accept.invoke(cloud,me);
+        present.set(false);
+        check(cloud.takeAreaRequest()==null,"outside the waiting area at dispatch");
+        present.set(true);
+        for (String field:java.util.List.of("type","username","targetUsername","botName","requestId","phase")) {
+            var mismatch = active.deepCopy();
+            mismatch.addProperty("trip",4);
+            mismatch.addProperty(field,"wrong");
+            visits.hold(second,100);
+            check(visits.take(mismatch,101)==null,"ignore inconsistent "+field);
+        }
+        active.addProperty("trip",4);
+        visits.hold(second,100);
+        check(visits.take(active,13000)==null,"expired request");
+        var last = new JsonObject();
+        last.addProperty("requestId",id);
+        last.addProperty("message","已存入 123 件");
+        me.add("active",JsonNull.INSTANCE);
+        me.add("lastDeposit",last);
+        int old = cloud.replies().size();
+        accept.invoke(cloud,me);
+        accept.invoke(cloud,me);
+        check(cloud.replies().size()==old+1 && cloud.replies().getFirst().equals("已存入 123 件"),"authentic receipt exactly once");
+        check(!cloud.areaRunning() && !cloud.holdAreaRequest(invitation),"finished order revokes consent");
     }
 }

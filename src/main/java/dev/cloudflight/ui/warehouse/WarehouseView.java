@@ -154,10 +154,22 @@ public final class WarehouseView implements HubView {
         }
 
         // Put Warehouse Picker on Row 1 whenever >= 86px remains; only wrap to Row 2 on ultra-narrow widths
-        boolean wrapPicker = (rightCursor - sx - 4) < 86;
+        int areaWidth = cloud.privateMode() ? 62 : 0;
+        boolean wrapPicker = (rightCursor - sx - 4) < 86 + areaWidth;
         toolbarHeight = wrapPicker ? 45 : 23;
         pickerY = topBarY + (wrapPicker ? 22 : 0);
         if (wrapPicker) { sx = cx; rightCursor = cx + cw; }
+        if (cloud.privateMode()) {
+            boolean moving = cloud.areaRunning();
+            rightCursor -= areaWidth;
+            HubButton area = shell.button(moving ? "停止搬运" : "选取存货",rightCursor+3,pickerY,areaWidth-3,19,
+                moving ? HubButton.Variant.DANGER : HubButton.Variant.SECONDARY,() -> runCloud(() -> {
+                    if (moving) cloud.stopArea();
+                    else AreaDepositModal.open(shell);
+                }));
+            area.tooltip(moving ? "停止继续取货和传送，机器人会把已经取出的物品带回共享仓。" : AreaDepositModal.HELP);
+            mutationButtons.add(area);
+        }
         int midAvail = Math.max(60, rightCursor - sx - 4);
         int quotaReserve = midAvail >= 200 ? 96 : (midAvail >= 148 ? 52 : 0);
         int pickerW = Math.min(182, Math.max(74, midAvail - quotaReserve));

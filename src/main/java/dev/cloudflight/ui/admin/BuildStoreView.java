@@ -139,14 +139,17 @@ final class BuildStoreView implements HubView {
         pos+=col;
         switch (str(row,"status")) {
             case "queued" -> {
-                action("prioritize","置顶",pos,bottom,col-2,task,List.of("withdraw","withdraw-deposit","deposit","craft").contains(str(row,"kind")),"优先执行此单",false);
-                action("cancel","取消",pos+col,bottom,col-2,task,true,"取消尚未开始的 #" + task,true);
+                action("prioritize","置顶",pos,bottom,col-2,task,List.of("withdraw","withdraw-deposit","deposit","area-deposit","craft").contains(str(row,"kind")),"优先执行此单",false);
+                boolean area = "area-deposit".equals(str(row,"kind"));
+                action("cancel",area?"停止搬运":"取消",pos+col,bottom,col-2,task,true,area?"结束选区搬运，已入库的货物保留":"取消尚未开始的 #" + task,true);
             }
             case "needs_review" -> {
                 action("resolved","未交付",pos,bottom,col-2,task,inspected,"复核回仓后确认未交付，不会自动补发",true);
                 action("received","已实收",pos+col,bottom,col-2,task,inspected && str(row,"kind").startsWith("withdraw"),"已核对原单逐项实收",true);
             }
             case "running" -> {
+                if ("area-deposit".equals(str(row,"kind")))
+                    action("cancel","停止搬运",pos,bottom,col-2,task,true,"停止继续取货，将已取物品安全回仓",true);
                 if (List.of("calibrating","scanning").contains(str(row,"phase")))
                     action("stopScan","停止盘点",pos,bottom,col-2,task,true,"盘点停止后需重新扫描",true);
             }
