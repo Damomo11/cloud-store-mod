@@ -65,7 +65,7 @@ public final class WarehouseDetailModal implements ModalDialog {
         if(item!=null){var latest=cloud.itemByKey(item.key());if(latest!=null)item=latest;cloud.ensureDetails(item);}
         this.shell=shell;lastRevision=cloud.revision();lastReceipt=cloud.craftReceiptSequence();
         int contentTop = y + 8;
-        if (item != null && !item.virtual()) {
+        if (item != null && !item.virtual() && !cloud.privateMode()) {
             shell.editBox("item-alias", "设置个人搜索别名（1-64字）", aliasInput, x + 10, contentTop, w - 96, 20, 64, v -> aliasInput = v);
             HubButton saveAlias = shell.button("保存别名", x + w - 80, contentTop, 70, 20, HubButton.Variant.PRIMARY, () -> {
                 try {
@@ -161,7 +161,7 @@ public final class WarehouseDetailModal implements ModalDialog {
     public void render(GuiGraphicsExtractor g, int mx, int my, float partialTick, int x, int y, int w, int h) {
         Font font = Minecraft.getInstance().font;
         int contentTop = y + 8;
-        if (item != null && !item.virtual()) {
+        if (item != null && !item.virtual() && !cloud.privateMode()) {
             contentTop += 28;
         } else if (item == null && (!cloud.craftPending().isEmpty()||!cloud.craftProblem().isEmpty())) {
             HubTheme.text(g, font, (cloud.craftProblem().isEmpty()?"等待回执："+cloud.craftPending():"合成异常，详见下方回执"), x + 10, contentTop + 6, w - 116, HubTheme.WARN);

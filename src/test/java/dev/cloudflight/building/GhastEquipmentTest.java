@@ -21,6 +21,14 @@ public final class GhastEquipmentTest {
         check(!GhastEquipment.onTop(player(x,y,mount.maxZ+.03),true,mount),"insufficient support at the south edge");
         check(!GhastEquipment.onTop(player(x,y,mount.minZ-.03),true,mount),"insufficient support at the north edge");
         check(!GhastEquipment.onTop(player(x+3,y,z+3),true,mount),"nearby ground must not count as back contact");
+        for(double height:new double[]{1,1.4}){
+            var narrow=new AABB(-.5,0,-.5,.5,height,.5);
+            check(GhastEquipment.onTop(player(0,height,0),true,narrow),"narrow mount center");
+            check(GhastEquipment.onTop(player(.501,height,-.49),true,narrow),"supported at narrow rim");
+            check(!GhastEquipment.onTop(player(.53,height,0),true,narrow),"outside narrow rim");
+            check(!GhastEquipment.onTop(player(0,height-.6,0),false,narrow),"seat is not a standing player");
+            check(!GhastEquipment.onTop(player(0,height,0),false,narrow),"airborne at top height");
+        }
         System.out.println("Passed grounded ghast-back contact regression and unsupported-position rejection");
     }
 }

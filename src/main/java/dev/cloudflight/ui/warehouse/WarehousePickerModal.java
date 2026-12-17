@@ -47,7 +47,8 @@ public final class WarehousePickerModal implements ModalDialog {
         for (int i = 0; i < rowsPerPage && start + i < options.size(); i++) {
             HubWarehouse.OwnerOption opt = options.get(start + i);
             int ry = y + 10 + i * 28;
-            boolean current = opt.uuid().equals(cloud.owner());
+            boolean service = opt.uuid().isEmpty();
+            boolean current = !service && opt.uuid().equals(cloud.owner());
             HubButton pick = shell.button(
                 opt.label(),
                 x + 10,
@@ -56,13 +57,22 @@ public final class WarehousePickerModal implements ModalDialog {
                 24,
                 current ? HubButton.Variant.PRIMARY : HubButton.Variant.SECONDARY,
                 () -> {
-                    cloud.selectOwner(opt.uuid());
-                    shell.closeModal();
+                    try {
+                        if (service) cloud.switchWarehouse();
+                        else cloud.selectOwner(opt.uuid());
+                        shell.closeModal();
+                    } catch (Exception e) {
+                        shell.showMessage(dev.cloudflight.FlightClient.message(e), true);
+                    }
                 }
             );
-            pick.icon(new ItemStack(Items.SHULKER_BOX));
-            pick.active = !cloud.cartCraftActive();
-            if (opt.isDefault()) {
+            pick.icon(new ItemStack(service ? Items.BARREL : Items.SHULKER_BOX));
+            pick.active = !cloud.cartCraftActive() && !cloud.busy();
+            if (service) {
+                pick.badge(cloud.privateMode() ? "切换" : "共享", HubTheme.ACCENT_BG, HubTheme.ACCENT);
+                pick.tooltip(cloud.privateMode() ? "返回个人和组织仓库，原默认仓库不变"
+                    : "Muyuoa · 所有登录玩家共用库存。存入后其他人也可取用。仅限本人收货。");
+            } else if (opt.isDefault()) {
                 pick.badge("默认", HubTheme.SUCCESS_BG, HubTheme.SUCCESS);
             } else if (current) {
                 pick.badge("当前", HubTheme.CARD_ALT, HubTheme.ACCENT);

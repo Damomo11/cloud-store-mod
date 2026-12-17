@@ -19,7 +19,7 @@ public final class AdminView implements HubView {
     private final BuildStoreView store;
     private boolean fleetSelected, showingStore;
     private boolean privateTab() {
-        return (cloud.buildStore().paired() || cloud.privateMode()) && !(fleetSelected && cloud.admin());
+        return cloud.buildStore().paired() && !(fleetSelected && cloud.admin());
     }
     private String selected = "", command = "";
     private int page, lastRevision;
@@ -75,7 +75,7 @@ public final class AdminView implements HubView {
         showingStore = privateTab();
         if (showingStore) { store.init(host, x, y, w, h); return; }
         if (!cloud.admin()) return;
-        if (cloud.buildStore().paired()) host.button("建造私仓", x + 50, y + 4, 58, 18, HubButton.Variant.SECONDARY,
+        if (cloud.buildStore().paired()) host.button("建造共享仓", x + 50, y + 4, 58, 18, HubButton.Variant.SECONDARY,
             () -> { fleetSelected = false; shell.rebuildPreservingFocus(); });
         int size = pageSize(h), left = leftWidth(w);
         var rows = rows();

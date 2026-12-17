@@ -30,7 +30,7 @@ public final class HubBuildStore {
                     Files.getPosixFilePermissions(path).stream().anyMatch(p -> !p.name().startsWith("OWNER_")))
                 throw new IOException("配对密钥必须仅本人可读");
             client = HubCloudApi.privateWarehouse(Files.readString(path).strip());
-        } catch (RuntimeException | IOException failure) { error = "建造私仓配对文件无法读取，请检查文件权限"; }
+        } catch (RuntimeException | IOException failure) { error = "建造共享仓配对文件无法读取，请检查文件权限"; }
     }
     HubCloudApi client() { return client; }
     public boolean paired() { return client != null; }
@@ -80,7 +80,7 @@ public final class HubBuildStore {
                 if (data == null) { message = ""; return; }
                 if (route.equals("evidence")) { evidence = data; return; }
                 if (!data.has("bot") || !data.get("bot").isJsonObject() || !data.has("queue") || !data.get("queue").isJsonArray()) {
-                    error = "私仓状态不完整，请刷新"; return;
+                    error = "共享仓状态不完整，请刷新"; return;
                 }
                 snapshot = data; updated = now;
                 if (route.equals("action")) { message = "操作已受理，请查看任务结果"; evidence = null; }

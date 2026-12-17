@@ -282,11 +282,15 @@ public final class SimClient {
         set(rider,"attributes",new AttributeMap(Player.createAttributes().build()));rider.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(6.5);
         set(ghast,"attributes",new AttributeMap(HappyGhast.createAttributes().build()));set(ghast,"equipment",new EntityEquipment());
         set(ghast,"uuid",new UUID(0,1));set(ghast,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:happy_ghast")));set(rider,"type",BuiltInRegistries.ENTITY_TYPE.getValue(net.minecraft.resources.Identifier.parse("minecraft:player")));set(rider,"foodData",new FoodData());
-        var vanilla=ghast.getType().getDimensions();ghast.getAttribute(Attributes.SCALE).setBaseValue(1.4f/vanilla.width());mountSize=ghast.getDimensions(Pose.STANDING);
-        set(ghast,"dimensions",mountSize);set(rider,"dimensions",rider.getType().getDimensions());
+        mountWidth(1.4f);set(rider,"dimensions",rider.getType().getDimensions());
         set(ghast,"passengers",com.google.common.collect.ImmutableList.of(rider));
         var method=HappyGhast.class.getDeclaredMethod("getRiddenInput",Player.class,Vec3.class);method.setAccessible(true);ridden=MethodHandles.lookup().unreflect(method);
         BuildTime.clock=()->1700000000000L+time*50;
+    }
+    static void mountWidth(float width){
+        ghast.getAttribute(Attributes.SCALE).setBaseValue(width/ghast.getType().getDimensions().width());
+        mountSize=ghast.getDimensions(Pose.STANDING);
+        set(ghast,"dimensions",mountSize);
     }
     static void reset(Vec3 start){
         time=0;shift=false;inputPackets=collisions=0;health=20;bounds=null;unloaded.clear();blocks.clear();blueprint.clear();

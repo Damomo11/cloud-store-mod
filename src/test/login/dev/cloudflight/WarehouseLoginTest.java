@@ -126,6 +126,7 @@ public final class WarehouseLoginTest {
             check(warehouse.preferences().endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT),"actual login still used the stopped HTTPS entry");
             check(MC.connection.commands.size()==1&&!warehouse.preferences().sessionCookie.isEmpty()&&!warehouse.preferences().sessionCookie.equals("cs_sid=legacy_must_not_be_forwarded"),"migrated HTTP entry did not complete a fresh game-identity challenge");
             check(warehouse.recordsSession()!=null,"new official entry lost construction archive authentication");
+            checkSharedStore(warehouse);
             var fixture=new HubCloudApi(HubCloudApi.DEFAULT_ENDPOINT);
             fixture.request("/api/control/normal",null);
             warehouse.configure(HubCloudApi.DOMAIN_ENDPOINT,"FixtureBot");awaitReady(warehouse);
@@ -150,6 +151,68 @@ public final class WarehouseLoginTest {
             check(warehouse.preferences().endpoint.equals(HubCloudApi.DEFAULT_ENDPOINT) && MC.connection.commands.size()==1,
                 "new login did not recover from a gateway failure before a challenge was sent");
         }finally{java.net.ProxySelector.setDefault(previous);}
+    }
+    private static void checkSharedStore(HubWarehouse warehouse) throws Exception {
+        var first=warehouse.ownerOptions().getFirst();
+        check(first.uuid().isEmpty() && first.label().equals("建造共享仓") && !first.isDefault(),"shared store missing from official picker");
+        check(!warehouse.buildStore().paired(),"fixture unexpectedly has an OP key");
+        String cookie=warehouse.preferences().sessionCookie, original=warehouse.defaultOwner();
+        try {
+            HubCloudApi.sharedWarehouse(endpoint,cookie);
+            throw new AssertionError("a third-party session could reach the shared service");
+        } catch(IllegalArgumentException expected) { checks++; }
+        dev.cloudflight.building.GhastBuilder.busy=true;
+        try {
+            warehouse.switchWarehouse();
+            throw new AssertionError("switched stores during construction");
+        } catch(IllegalStateException expected) { checks++; }
+        finally { dev.cloudflight.building.GhastBuilder.busy=false; }
+        // Keep the authenticated official proxy session. Never send fixture credentials to a live host.
+        var server=MC.server;MC.server=null;
+        try {
+            warehouse.switchWarehouse();
+            var shared=(HubCloudApi)get(warehouse,"api");
+            check(warehouse.privateMode() && shared.shared() && !warehouse.opAccess(),"switch granted OP or missed shared mode");
+            check(warehouse.items().isEmpty() && !warehouse.liveStock(),"official inventory leaked across the switch");
+            check(cookie.equals(shared.session()),"lost the verified player session");
+            check(warehouse.ownerOptions().getFirst().label().equals("返回原云仓"),"missing exit while shared service is offline");
+            checkSharedQueue(warehouse);
+            for (String route : new String[]{"/api/op/status","/api/../api/op/action","/api/../../other"}) {
+                try { shared.request(route,null); throw new AssertionError("unscoped shared request "+route); }
+                catch(java.io.IOException expected) { check(!(expected instanceof HubCloudApi.Unreachable),"unexpected external request"); }
+            }
+            warehouse.switchWarehouse();
+            check(!warehouse.privateMode() && cookie.equals(warehouse.preferences().sessionCookie),"switch back changed original credentials");
+        } finally { MC.server=server; }
+        reconnect(warehouse);awaitReady(warehouse);
+        check(original.equals(warehouse.defaultOwner()) && MC.connection.commands.isEmpty(),"default warehouse or login changed");
+    }
+    private static void checkSharedQueue(HubWarehouse hub) throws Exception {
+        var body=JsonParser.parseString("{\"requestId\":\"shared-order-01\"}").getAsJsonObject();
+        var task=JsonParser.parseString("""
+            {"username":"FixturePlayer","targetUsername":"FixturePlayer","botName":"Muyuoa",
+             "requestId":"shared-order-01","phase":"queued","type":"withdraw-deposit"}
+            """).getAsJsonObject();
+        var reply=new com.google.gson.JsonObject();
+        reply.add("ownActive",task);reply.add("active",task);
+        set(hub,"loggedIn",true);
+        var track=HubWarehouse.class.getDeclaredMethod("trackDelivery",body.getClass(),reply.getClass());track.setAccessible(true);
+        var update=HubWarehouse.class.getDeclaredMethod("updateDelivery",reply.getClass());update.setAccessible(true);
+        track.invoke(hub,body,reply);
+        check((long)get(hub,"deliveryUntil")>System.currentTimeMillis()+120000,"order lost invitation before leaving queue");
+        task.addProperty("phase","tpa");update.invoke(hub,reply);
+        var tpa=new TeleportRequests.Request("Muyuoa",TeleportRequests.Direction.COME,"tsl tpa accept fixture");
+        check(hub.expectsDelivery(tpa) && (long)get(hub,"deliveryUntil")<=System.currentTimeMillis()+120000,"dispatch timer did not narrow");
+        task.addProperty("requestId","unrelated");
+        check(!hub.expectsDelivery(tpa),"other order accepted");
+        task.addProperty("requestId","shared-order-01");hub.acceptedDelivery();
+        check(!hub.expectsDelivery(tpa),"first invitation replayed");
+        task.add("progress",JsonParser.parseString("{\"leg\":\"return\"}"));update.invoke(hub,reply);
+        check(hub.expectsDelivery(tpa),"verified return invitation ignored");
+        hub.acceptedDelivery();
+        check(!hub.expectsDelivery(tpa),"third invitation accepted");
+        reply.add("ownActive",com.google.gson.JsonNull.INSTANCE);update.invoke(hub,reply);
+        check(hub.activeTaskMessage().isEmpty(),"completed order held the warehouse switch");
     }
     public static void main(String[] args) throws Exception {
         endpoint = args[0];

@@ -573,6 +573,9 @@ def handler(archive, identity):
                     return self.reply(200, {"ok": True, "service": "tsl-build-records", "schema": SCHEMA})
                 authorization = self.headers.get("Authorization", "")
                 user = identity.shared_user(authorization) if url.path == "/shared-buildings" else identity.verify(authorization)
+                if self.command == "GET" and url.path == "/identity":
+                    # The construction warehouse needs only the verified player, never OP or QQ data.
+                    return self.reply(200, {"ok": True, "username": user["username"], "uuid": user["uuid"]})
                 stage = url.path if url.path in {"/events", "/checkpoints", "/summary", "/export", "/project-export", "/shared-buildings"} else "unknown_route"
                 query = parse_qs(url.query)
                 if self.command == "GET" and url.path == "/shared-buildings":

@@ -16,6 +16,11 @@ final class SimObstaclePassTest {
     static void run(int limit)throws Throwable{
         gallery(limit,85.3,1,4);
         gallery(limit,81.3,3,5);
+        mountWidth(1f);
+        try {
+            gallery(limit,85.3,1,4);
+            gallery(limit,81.3,3,5);
+        } finally {mountWidth(1.4f);}
         remaining(limit);
     }
     private static void gallery(int limit,double initial,int min,int max)throws Throwable{

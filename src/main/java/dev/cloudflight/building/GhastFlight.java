@@ -462,6 +462,17 @@ public final class GhastFlight {
     public void dismount() {
         input(false,true);
     }
+    /** A one-block back leaves only 0.2 blocks on each side of a centered player.
+     * Hold still and sneak only after the bound mount and ground contact were verified. */
+    boolean steadyOnBack(HappyGhast ghast) {
+        var box=ghast.getBoundingBox();
+        var feet=mc.player.getBoundingBox();
+        boolean narrow=box.getXsize()<feet.getXsize()*2 || box.getZsize()<feet.getZsize()*2;
+        if(!narrow || mc.player.isPassenger())return false;
+        activeWaypoint=null;
+        input(false,true);
+        return true;
+    }
     public void mount(HappyGhast ghast) {
         release();
         var hand=mc.player.getOffhandItem().isEmpty()?InteractionHand.OFF_HAND:InteractionHand.MAIN_HAND;

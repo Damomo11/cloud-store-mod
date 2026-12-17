@@ -25,6 +25,13 @@ public final class GhastFlightTest {
             "safe clearance omitted the current riding seat or the higher back stance");
         var crouched=new AABB(-.3,1.4,-.3,.3,2.9,.3);
         check(GhastFlight.riderSpace(crouched,mount).maxY>=3.2,"temporary crouching allowed a passage with no standing headroom");
+        var small=new AABB(-.5,0,-.5,.5,1,.5);
+        var observedSeat=new AABB(-.58149619,.4,.01838296,.01850381,2.2,.61838296);
+        var smallSpace=GhastFlight.riderSpace(observedSeat,small);
+        check(smallSpace.maxZ>=observedSeat.maxZ && smallSpace.minX<=observedSeat.minX,"one-block ghast omitted the overhanging rider");
+        check(Math.abs(smallSpace.maxY-2.8)<1e-6,"one-block ghast must use real back height and full standing headroom");
+        var tall=new AABB(-.5,0,-.5,.5,1.4,.5);
+        check(GhastFlight.riderSpace(observedSeat,tall).maxY>=3.2,"horizontal scale changed standing height");
         check(!GhastFlight.printHeight(84.68,85.8),"printer must remain gated while rising through the new layer");
         check(GhastFlight.printHeight(85.75,85.8),"printing should resume as the safe work plane is reached, before full-stop arrival");
         check(GhastFlight.printHeight(92.159737176,92.3),"a route arrival14cm below the work plane must not circle forever outside the print gate");

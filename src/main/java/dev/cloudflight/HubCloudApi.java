@@ -26,6 +26,14 @@ public final class HubCloudApi {
     }
     static final String BUILD_ENDPOINT = "https://101.42.109.219/build-store";
     private String buildKey = "";
+    private boolean shared;
+    static HubCloudApi sharedWarehouse(String official, String session) {
+        if (!officialEndpoint(official) || session.isEmpty()) throw new IllegalArgumentException("请先登录官方云仓");
+        var client = new HubCloudApi(BUILD_ENDPOINT, Duration.ofSeconds(15));
+        client.session(session);
+        client.shared = true;
+        return client;
+    }
     static HubCloudApi privateWarehouse(String key) {
         if (!key.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("建造私仓凭据无效");
         var client = new HubCloudApi(BUILD_ENDPOINT, Duration.ofSeconds(12));
@@ -46,6 +54,7 @@ public final class HubCloudApi {
         base = endpoint(endpoint); this.timeout = timeout; this.restockEndpoint = restockEndpoint;
     }
     String session() { return session; }
+    boolean shared() { return shared; }
     void session(String cookie) {
         if (!buildKey.isEmpty() && !cookie.isEmpty()) throw new IllegalArgumentException("私仓不能使用公共会话");
         if (!cookie.isEmpty() && !cookie.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) throw new IllegalArgumentException("无效的云仓会话");
@@ -106,10 +115,12 @@ public final class HubCloudApi {
     private JsonObject exchange(URI target, JsonObject body, boolean warehouse) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(target).timeout(timeout).header("Accept", "application/json").header("Accept-Encoding", "gzip");
         boolean paired = !buildKey.isEmpty();
-        if (paired) {
+        if (paired || shared) {
             if (!warehouse || !target.normalize().toString().startsWith(BUILD_ENDPOINT + "/api/"))
                 throw new IOException("私仓凭据只能用于已绑定的建造仓接口");
-            request.header("Authorization", "Bearer " + buildKey);
+            if (shared && (session.isEmpty() || target.normalize().getPath().startsWith("/build-store/api/op/")))
+                throw new IOException("建造共享仓仅允许本人存取与合成");
+            request.header("Authorization", "Bearer " + (paired ? buildKey : session));
         } else if (!session.isEmpty()) request.header(warehouse ? "Cookie" : "Authorization", warehouse ? session : "Bearer " + session);
         if (body == null) request.GET();
         else request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
@@ -134,7 +145,7 @@ public final class HubCloudApi {
         try (InputStream stream = bodyStream) {
             byte[] bytes = stream.readNBytes(12_000_001);
             if (bytes.length > 12_000_000) throw new IOException("云仓响应过大");
-            for (String cookie : warehouse && !paired ? response.headers().allValues("set-cookie") : java.util.List.<String>of()) {
+            for (String cookie : warehouse && !paired && !shared ? response.headers().allValues("set-cookie") : java.util.List.<String>of()) {
                 String first = cookie.split(";", 2)[0].strip();
                 if (first.matches("cs_sid=[A-Za-z0-9_-]{1,256}")) session = first;
             }

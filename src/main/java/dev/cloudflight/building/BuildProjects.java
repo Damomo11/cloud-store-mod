@@ -183,7 +183,13 @@ public final class BuildProjects {
         condition(rows,p.scope().equals(scope())&&p.dimension().equals(FlightClient.instance().dimension()),"服务器与维度",p.dimension());
         condition(rows,gear.driver()||p.unresolvedOrder()&&gear.onBack()&&p.mount().equals(String.valueOf(gear.mount())),"乐魂位置",gear.pose());
         condition(rows,gear.harness(),"挽具附魔","安宁 I · 稚形 III");condition(rows,gear.chest(),"胸部装备","延展 IV 胸甲或鞘翅");condition(rows,mc.player.blockInteractionRange()>=6.49,"实际交互距离",String.format(Locale.ROOT,"%.2f / 6.50 格",mc.player.blockInteractionRange()));
-        if(mc.player.getVehicle() instanceof net.minecraft.world.entity.animal.happyghast.HappyGhast g){condition(rows,g.isNoAi(),"乐魂稳定状态","乐魂 AI 已关闭");condition(rows,g.getBoundingBox().getXsize()<=2.1&&g.getBoundingBox().getZsize()<=2.1,"乐魂体型","宽度不超过 2.1 格");condition(rows,g.isAlive()&&!g.isOnFire()&&!g.isInWall(),"乐魂安全","生命值 "+g.getHealth()+" / "+g.getMaxHealth());}
+        if(mc.player.getVehicle() instanceof net.minecraft.world.entity.animal.happyghast.HappyGhast g){
+            condition(rows,g.isNoAi(),"乐魂稳定状态","乐魂 AI 已关闭");
+            var box=g.getBoundingBox();
+            condition(rows,box.getXsize()<=2.1&&box.getZsize()<=2.1,"乐魂体型",
+                String.format(Locale.ROOT,"背顶 %.2f × %.2f 格 · 高 %.2f 格",box.getXsize(),box.getZsize(),box.getYsize()));
+            condition(rows,g.isAlive()&&!g.isOnFire()&&!g.isInWall(),"乐魂安全","生命值 "+g.getHealth()+" / "+g.getMaxHealth());
+        }
         condition(rows,mc.player.getHealth()>=10&&mc.player.getFoodData().getFoodLevel()>6&&!mc.player.isInWall(),"角色安全","生命值 "+mc.player.getHealth()+" · 饥饿值 "+mc.player.getFoodData().getFoodLevel()+(mc.player.isInWall()?" · 头部与方块重叠":""));condition(rows,mc.player.containerMenu==mc.player.inventoryMenu&&mc.player.containerMenu.getCarried().isEmpty(),"背包窗口与光标","关闭容器，鼠标上无物品");
         int slots=(data().firstStart(id)?GhastInventory.emptySlots():GhastInventory.workingSlots(materialItems(p))),required=GhastMaterialWindow.startSlots(materialItems(p).size());condition(rows,p.unresolvedOrder()||slots>=required,"建材空间",slots+" / "+required+" 格 · "+(data().firstStart(id)?"首次需空格":"恢复计入散装建材，盒子不计入"));
         condition(rows,cloud.loggedIn(),"云仓登录",cloud.loggedIn()?"已登录":"请登录云仓");condition(rows,!cloud.owner().isBlank()&&cloud.owner().equals(cloud.defaultOwner()),"默认仓库","使用当前默认仓库");condition(rows,!FlightClient.instance().flying()&&!FlightClient.instance().repairing(),"其他自动任务","飞行和修装备已停止");condition(rows,cloud.craftPending().isEmpty(),"云仓合成回执","原合成回执已核对");return List.copyOf(rows);

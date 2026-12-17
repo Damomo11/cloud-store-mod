@@ -626,16 +626,18 @@ final class BuildSupplyCoordinator {
             if(!MC.level.noCollision(MC.player,session.flight.riderSpace(ghast)))throw new IllegalStateException("乐魂背顶头顶空间不足，无法安全下鞍，请先移至开阔位置");
             session.localTimeout(160,"下鞍后未能站在乐魂背顶",false);session.flight.dismount();return;
         }
-        session.flight.release();
-        if(GhastBuilder.onBack()) { if(++session.stable>=8) {
+        if(GhastBuilder.onBack()) {
+            if(!session.flight.steadyOnBack(ghast))session.flight.release();
+            if(++session.stable<8)return;
             boolean preflight=supply!=null && supply.preflight();
             if(!preflight && supplyPosition==null) {
                 supplyPosition=ghast.position();supplyLayer=session.layer;
                 session.recordLocal("supply_anchor",Map.of("layer",session.layer,"position",List.of(supplyPosition.x,supplyPosition.y,supplyPosition.z),"stop",site.nextStopIndex()));
             }
+            if(preflight)session.flight.coast();
             session.transition(preflight?"preflight":"supply","背顶站稳，核对当前用料");
-        } }
-        else { session.stable=0;session.localTimeout(160,"下鞍后未能站在乐魂背顶",false); }
+        }
+        else { session.flight.release();session.stable=0;session.localTimeout(160,"下鞍后未能站在乐魂背顶",false); }
     }
     void checkMaterials() throws Exception {
         if(waitForMaterialWork())return;
@@ -644,9 +646,11 @@ final class BuildSupplyCoordinator {
         if(supply.ready()){supply=null;session.transition("choose","全部用料已核实，规划当前层");}
     }
     void service(GhastEquipment equipment) throws Exception {
-        if(waitForMaterialWork())return;
         if(!equipment.onBack() || !session.mountId.equals(equipment.mount()))throw new IllegalStateException("补货必须站在本任务乐魂背顶");
+        if(waitForMaterialWork())return;
+        boolean sneaking=session.flight.steadyOnBack(session.mount());
         supply();
+        if(sneaking && !session.phase().equals("supply"))session.flight.coast();
     }
     private boolean waitForMaterialWork(){
         if(!BuildProjects.materialOwnsRobot()||supply!=null&&supply.pending())return false;

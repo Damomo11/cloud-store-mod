@@ -95,6 +95,7 @@ public final class WarehouseView implements HubView {
         this.scrollGrid = null;
         this.lastRevision = cloud.revision();
         this.lastSearch = state.warehouseSearch;
+        if (cloud.privateMode()) state.warehouseInfoKind = "流水";
         catalog.ensureLoaded();
 
         if (!cloud.canBrowse()) {
@@ -130,7 +131,7 @@ public final class WarehouseView implements HubView {
 
         int depW = tightTabs ? 32 : 38;
         HubButton depositBtn = shell.button("存货", rightCursor - depW, topBarY, depW, 19, HubButton.Variant.SECONDARY, () -> runCloud(cloud::deposit));
-        depositBtn.tooltip("呼叫云仓机器人来收取你身上的物品");
+        depositBtn.tooltip(cloud.privateMode() ? "呼叫 Muyuoa 收货。存入共享仓后所有登录玩家都可取用。" : "呼叫云仓机器人来收取你身上的物品");
         mutationButtons.add(depositBtn);
         rightCursor -= depW + 3;
 
@@ -164,6 +165,7 @@ public final class WarehouseView implements HubView {
             () -> shell.openModal(new WarehousePickerModal(cloud)));
         if (pickerW >= 96) picker.icon(new ItemStack(Items.SHULKER_BOX));
         picker.chevron(true);
+        if (cloud.privateMode()) picker.tooltip("建造共享仓 · 库存供所有登录玩家使用。点击可返回原云仓。");
         if (pickerW >= 136 && cloud.owner().equals(cloud.defaultOwner()) && !cloud.owner().isEmpty()) {
             picker.badge("默认", HubTheme.ACCENT_BG, HubTheme.ACCENT);
         }
@@ -209,8 +211,12 @@ public final class WarehouseView implements HubView {
         loginButton = loginBtn;
         mutationButtons.add(loginBtn);
 
-        shell.button("修改云仓服务器地址", cx + 14, cy + cardH - (compact ? 25 : 40), cardW - 28, 20, HubButton.Variant.GHOST,
-            () -> shell.openSettingsTab(HubSessionState.SettingsSubTab.CLOUD));
+        shell.button(cloud.canSwitchWarehouse() ? (cloud.privateMode() ? "返回原云仓" : "建造共享仓") : "修改云仓服务器地址",
+            cx + 14, cy + cardH - (compact ? 25 : 40), cardW - 28, 20, HubButton.Variant.GHOST,
+            () -> {
+                if (cloud.canSwitchWarehouse()) runCloud(cloud::switchWarehouse);
+                else shell.openSettingsTab(HubSessionState.SettingsSubTab.CLOUD);
+            });
     }
 
     private void initStockAndCraft(int x, int y, int w, int h) {
@@ -408,7 +414,7 @@ public final class WarehouseView implements HubView {
         long perBox = WarehouseQuantity.perBox(stackSize);
 
         int topBtnY = y + (inspectorCompact ? 4 : 5);
-        shell.button("补", x + w - 70, topBtnY, 20, 17, HubButton.Variant.GHOST,
+        if (!cloud.privateMode()) shell.button("补", x + w - 70, topBtnY, 20, 17, HubButton.Variant.GHOST,
             () -> openRestock(selected, null, "item")).tooltip("提醒补货：发送至 QQ 群 1036983671，数量可留空");
         HubButton favBtn = shell.button(cloud.favorite(selected) ? "★" : "☆", x + w - 48, topBtnY, 20, 17,
             cloud.favorite(selected) ? HubButton.Variant.PRIMARY : HubButton.Variant.GHOST,
@@ -495,12 +501,12 @@ public final class WarehouseView implements HubView {
         } else {
             long shortage = Math.max(0, total - selected.amount());
             String craftLabel = !zeroStock && shortage > 0 ? "合成缺口 (" + HubTheme.compactCount(shortage) + ")" : iw < 190 ? "云端合成" : "云端合成此物品";
-            inspectorCraftBtn = shell.button(craftLabel, ix, secondY, iw - remW - 4, actH, HubButton.Variant.SECONDARY,
+            inspectorCraftBtn = shell.button(craftLabel, ix, secondY, cloud.privateMode() ? iw : iw - remW - 4, actH, HubButton.Variant.SECONDARY,
                 () -> submitCraft(selected, stackSize, currentRequestedTotal(stackSize) > selected.amount()));
             inspectorCraftBtn.tooltip("需求超过库存时合成缺口，未超出时按设定数量合成 " + selected.id());
             mutationButtons.add(inspectorCraftBtn);
         }
-        shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, secondY, remW, actH,
+        if (!cloud.privateMode()) shell.button(iw < 190 ? "补货" : "提醒补货", ix + iw - remW, secondY, remW, actH,
             HubButton.Variant.GHOST, () -> {
                 long missing = Math.max(0, currentRequestedTotal(stackSize) - selected.amount());
                 openRestock(selected, missing == 0 ? null : missing, "craft");
@@ -553,11 +559,15 @@ public final class WarehouseView implements HubView {
     }
 
     private String returnHint() {
-        return cloud.privateMode() ? "私仓分两次传送。先拾取货物，等机器人再次到达并显示「收取余料」后再交货。"
+        return cloud.privateMode() ? "共享仓分两次传送。先拾取货物，等机器人再次到达并显示「收取余料」后再交货。"
             : "取完清单物品后顺便让机器人存货（仅支持本人）";
     }
 
     private void initDelegateInput(int x, int y, int w, int h) {
+        if (cloud.privateMode()) {
+            shell.button("共享库存 · 仅本人收货", x, y, w, h, HubButton.Variant.GHOST, () -> {}).active = false;
+            return;
+        }
         delegateInput = shell.editBox("wh-delegate-recipient", "代取玩家 ID", cloud.delegateRecipient(), x, y, w, h, 16, value -> {
             if (HubWarehouse.validPlayerIdInput(value)) {
                 try { cloud.setDelegateRecipient(value); }
@@ -613,6 +623,7 @@ public final class WarehouseView implements HubView {
     }
 
     private void initDelegateButton(int x, int y, int h) {
+        if (cloud.privateMode()) return;
         delegateButton = shell.button("代取", x, y, DELEGATE_BUTTON_WIDTH, h, HubButton.Variant.SECONDARY,
             () -> runCloud(() -> cloud.withdrawFor(delegateInput.getValue())));
         delegateButton.tooltip(cloud.botPickup() ? "私聊机器人取货并传送到所填的玩家 ID" : "按当前清单取货并传送到所填的玩家 ID");
@@ -886,7 +897,7 @@ public final class WarehouseView implements HubView {
                 });
                 craftShortage.tooltip("向默认仓库发起 !合成 " + s.itemId() + " " + s.missing());
                 mutationButtons.add(craftShortage);
-                shell.button("补货", rightX + rightW - 88, sy + 3, 38, 18, HubButton.Variant.GHOST,
+                if (!cloud.privateMode()) shell.button("补货", rightX + rightW - 88, sy + 3, 38, 18, HubButton.Variant.GHOST,
                     () -> shell.openModal(new RestockReminderModal(cloud, s.itemId(), s.name(), "", s.missing(), "shortage")))
                     .tooltip("向 QQ 群提醒补货，缺少数量可以修改或留空");
             }
@@ -895,7 +906,7 @@ public final class WarehouseView implements HubView {
     }
 
     private void initInfo(int x, int y, int w, int h) {
-        String[] kinds = {"流水", "组织仓库", "订阅", "在线玩家"};
+        String[] kinds = cloud.privateMode() ? new String[]{"流水"} : new String[]{"流水", "组织仓库", "订阅", "在线玩家"};
         infoBarWrapped = w < 430;
         if (infoBarWrapped) {
             int kw = (w - 9) / 4;

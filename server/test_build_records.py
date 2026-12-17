@@ -172,6 +172,13 @@ class RecordsTest(unittest.TestCase):
                 urllib.request.urlopen(endpoint + "/summary")
             self.assertEqual(rejected.exception.code, 403)
             rejected.exception.close()
+            with self.assertRaises(urllib.error.HTTPError) as rejected:
+                urllib.request.urlopen(endpoint + "/identity")
+            self.assertEqual(rejected.exception.code, 403)
+            rejected.exception.close()
+            identity = urllib.request.Request(endpoint + "/identity?player=AnotherUser", headers={"Authorization": "Bearer fixture"})
+            with urllib.request.urlopen(identity) as response:
+                self.assertEqual(json.load(response), {"ok": True, "username": user["username"], "uuid": user["uuid"]})
             for expected in (3, 0):
                 request = urllib.request.Request(endpoint + "/events", json.dumps(self.body).encode(), {"Authorization": "Bearer fixture", "Content-Type": "application/json"})
                 with urllib.request.urlopen(request) as response:

@@ -335,8 +335,10 @@ public final class BuildSimEngine {
     boolean interactions(){return scenario.equals("tricky_blocks") || scenario.equals("executor_interactions");}
     boolean recovery(){return scenario.equals("stateless_recovery");}
     boolean storm(){return recovery() || scenario.equals("fault_storm")||scenario.equals("fuzz");}
+    boolean narrowSupplyGuard;
     void tick()throws Throwable{
         time++;rider.tickCount++;drain();mc.gameMode.tick();
+        if(run.phase().equals("supply") && rider.getVehicle()==null && serverInputSneaking())narrowSupplyGuard=true;
         if(machine.state()==GhastBuildMachine.State.CRUISE && injected<0){
             if(scenario.equals("wounded")){health-=1;injected=time;}
             if(scenario.equals("escaped_order")){set(run.stock,"supply",original(863));injected=time;}
@@ -508,7 +510,16 @@ public final class BuildSimEngine {
         if(args[0].equals("zone_policy"))return;
         for(String name:args[0].equals("all")?List.of("normal","tricky_blocks","executor_interactions","stateless_recovery","fault_storm","supply_refill","redline_l3","fuzz"):List.of(args[0]))switch(name){
             case "redline_l3" -> {for(String red:List.of("zero_863","wounded","escaped_order"))play(red,1,limit);}
-            case "supply_refill" -> {play(name,1,limit);play("partial_629",1,limit);}
+            case "supply_refill" -> {
+                check(!play(name,1,limit).narrowSupplyGuard,"normal back unnecessarily held sneak");
+                play("partial_629",1,limit);
+                mountWidth(1f);
+                try {
+                    var small=play(name,1,limit);
+                    check(small.narrowSupplyGuard && !shift && !rider.input.keyPresses.shift(),"narrow supply posture missing or stuck");
+                    System.out.println("1x1 ghast refill, remount and complete PASS");
+                } finally {mountWidth(1.4f);}
+            }
             case "fuzz" -> {for(int seed=1;seed<=Integer.parseInt(args[1]);seed++)play(name,seed,limit);}
             default -> play(name,1,limit);
         }
