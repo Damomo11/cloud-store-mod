@@ -5,7 +5,6 @@ import static dev.cloudflight.building.BuildFaultLevel.*;
 import com.google.gson.JsonParser;
 import dev.cloudflight.building.*;
 import dev.cloudflight.building.GhastBuildMachine.State;
-import java.nio.file.Files;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -27,10 +26,15 @@ final class GhastFaultControlTest {
     }
     static long events(String type,BuildFaultLevel level)throws Exception{
         journal.flush();
-        try(var lines=Files.lines(journal.directory().resolve("events.jsonl"))){
-            return lines.map(line->JsonParser.parseString(line).getAsJsonObject()).filter(event->type.equals(event.get("type").getAsString()))
-                .peek(event->check(event.get("faultLevel").getAsString().equals(level.name()),"wrong fault level: "+event)).count();
-        }
+        long[] count={0};
+        JournalEvents.read(journal.directory(),0,row->{
+            if(type.equals(row.type())){
+                var event=JsonParser.parseString(row.data()).getAsJsonObject();
+                check(event.get("faultLevel").getAsString().equals(level.name()),"wrong fault level: "+event);count[0]++;
+            }
+            return true;
+        });
+        return count[0];
     }
     static void anchor()throws Exception{
         var run=run(Map.of(other,stone),false,State.CHOOSE);call(run,"transition","back","fixture");call(run,"transition","supply","fixture");

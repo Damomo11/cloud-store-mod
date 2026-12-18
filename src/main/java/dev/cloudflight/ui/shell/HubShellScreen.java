@@ -13,6 +13,7 @@ import dev.cloudflight.ui.settings.UpdateNoticeModal;
 import dev.cloudflight.ui.theme.HubTheme;
 import dev.cloudflight.ui.warehouse.WarehouseView;
 import dev.cloudflight.ui.widget.HubButton;
+import dev.cloudflight.ui.widget.HubDropdown;
 import dev.cloudflight.ui.widget.ModalDialog;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -25,6 +26,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -47,6 +49,7 @@ public final class HubShellScreen extends Screen {
     private int modalX, modalY, modalW, modalH;
 
     private ModalDialog modal;
+    private HubDropdown dropdown;
     private boolean releaseNoticeOffered;
     private String bannerText = "";
     private boolean bannerError = false;
@@ -134,6 +137,7 @@ public final class HubShellScreen extends Screen {
     }
 
     public void openModal(ModalDialog dialog) {
+        dropdown = null;
         if (this.modal != null) this.modal.onDismiss();
         this.modal = dialog;
         rebuildWidgets();
@@ -156,6 +160,11 @@ public final class HubShellScreen extends Screen {
 
     public boolean hasModal() {
         return modal != null;
+    }
+
+    public void openDropdown(HubDropdown menu) {
+        setFocused(null);
+        dropdown = menu;
     }
 
     public <T extends AbstractWidget> T widget(T w) {
@@ -198,6 +207,7 @@ public final class HubShellScreen extends Screen {
 
     @Override
     protected void init() {
+        dropdown = null;
         int marginX = width < 640 ? 4 : 10;
         int marginY = height < 340 ? 4 : 8;
         shellW = Math.min(960, width - marginX * 2);
@@ -329,7 +339,7 @@ public final class HubShellScreen extends Screen {
             return;
         }
         if (modal != null) modal.tick();
-        else currentView().tick();
+        else if (dropdown == null) currentView().tick();
     }
 
     @Override
@@ -373,8 +383,10 @@ public final class HubShellScreen extends Screen {
         HubTheme.text(g, font, status, shellX + 19, fy + 7, Math.max(40, shellW - rightReserve - 24), isErr ? HubTheme.WARN : HubTheme.MUTED);
 
         if (modal == null) {
-            currentView().render(g, mx, my, partialTick, viewX, viewY, viewW, viewH);
-            super.extractRenderState(g, mx, my, partialTick);
+            int px = dropdown == null ? mx : -1, py = dropdown == null ? my : -1;
+            currentView().render(g, px, py, partialTick, viewX, viewY, viewW, viewH);
+            super.extractRenderState(g, px, py, partialTick);
+            if (dropdown != null) dropdown.render(g, mx, my, partialTick);
         } else {
             g.fill(shellX + 1, shellY + TOP_BAR_H, shellX + shellW - 1, fy, HubTheme.MODAL_SCRIM);
             HubTheme.panel(g, modalX, modalY, modalW, modalH, HubTheme.CARD, HubTheme.BORDER_HOVER);
@@ -402,7 +414,21 @@ public final class HubShellScreen extends Screen {
     }
 
     @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (dropdown == null) {
+            boolean handled = super.mouseClicked(event, doubleClick);
+            if (dropdown != null) setFocused(null);
+            return handled;
+        }
+        var action = dropdown.click(event.x(), event.y(), event.button());
+        dropdown = null;
+        if (action != null) action.run();
+        return true;
+    }
+
+    @Override
     public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        if (dropdown != null) return true;
         if (modal != null) {
             if (modal.mouseScrolled(mx, my, horizontal, vertical)) return true;
             return super.mouseScrolled(mx, my, horizontal, vertical);
@@ -427,6 +453,14 @@ public final class HubShellScreen extends Screen {
             }
             return super.keyPressed(event);
         }
+        if (dropdown != null) {
+            var action = dropdown.key(event.key());
+            if (action != null) {
+                dropdown = null;
+                action.run();
+            }
+            return true;
+        }
         if (currentView().keyPressed(event)) return true;
         return super.keyPressed(event);
     }
@@ -444,6 +478,10 @@ public final class HubShellScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (dropdown != null) {
+            dropdown = null;
+            return;
+        }
         if (modal != null) {
             closeModal();
             return;

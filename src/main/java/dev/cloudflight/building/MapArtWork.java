@@ -44,7 +44,7 @@ final class MapArtWork {
     boolean prepare(Level level){
         if(path!=null)return true;if(loading==null)load();if(!loading.isDone())return false;
         try{
-            bind(loading.join(),level.getMinY(),level.getHeight(),p->level.getWorldBorder().isWithinBounds(p),BuildProjects.projectRoot(project).resolve("map-progress.sqlite"));
+            bind(loading.join(),level.getMinY(),level.getHeight(),p->level.getWorldBorder().isWithinBounds(p),BuildProjects.projectRoot(project).resolve(MapArtProgress.FILE));
             int cursor=progress.cursor;
             for(var c=path.next(Math.max(0,cursor-128));c!=null && c.rank()<=cursor+128;c=path.next(c.rank()+1)){
                 var p=position(c.x(),c.y(),c.z());if(level.hasChunkAt(p)){echo(p,level.getBlockState(p));echo(p.above(),level.getBlockState(p.above()));}

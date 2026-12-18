@@ -1,18 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "flight_console",
-  "version": "0.10.126",
+  "version": "0.10.127-beta.1",
   "name": "TSL Hub",
   "authors": [
     "Muyu"
   ],
   "description": "云端仓库取货与合成、可扩展日常助手（传送/修装备/自动飞行测试中）及自动更新。",
   "environment": "client",
-  "jars": [
-    {
-      "file": "META-INF/jars/sqlite-jdbc-3.49.1.0.jar"
-    }
-  ],
   "entrypoints": {
     "client": [
       "dev.cloudflight.FlightClient"

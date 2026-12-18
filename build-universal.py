@@ -79,7 +79,7 @@ tasks.register('writeClasspath') { doLast { file('compile-classpath.txt').text=s
 
 def native(game,source,version,source_sha):
     spec=importlib.util.spec_from_file_location('hub_deps',ROOT/'build-dependencies.py');deps=importlib.util.module_from_spec(spec);spec.loader.exec_module(deps)
-    jars=deps.prepare(ROOT,PRISM,game)+[ROOT/'build/deps/sqlite-jdbc-3.49.1.0.jar']
+    jars=deps.prepare(ROOT,PRISM,game)
     cp=':'.join(map(str,jars));work=WORK/'native'/game;src=work/'src';classes=work/'classes'
     shutil.rmtree(src,ignore_errors=True);shutil.rmtree(classes,ignore_errors=True)
     shutil.copytree(source/'src/main',src)
@@ -107,43 +107,61 @@ def native(game,source,version,source_sha):
     return game,path
 
 
+def packed(files):
+    buffer=io.BytesIO()
+    with zipfile.ZipFile(buffer,'w') as jar:
+        for name,data in sorted(files.items()):
+            jar.writestr(zipfile.ZipInfo(name),data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+    return buffer.getvalue()
+
+
 def package(modules,source,version,source_sha):
-    metadata=json.loads((source/'src/main/resources/fabric.mod.json').read_text())
-    shared={}
-    for p in (source/'src/main/resources/assets').rglob('*'):
-        if p.is_file():shared[p.relative_to(source/'src/main/resources').as_posix()]=p.read_bytes()
-    entries=[];index={}
-    for i,game in enumerate(TARGETS,1):
-        buffer=io.BytesIO()
-        with zipfile.ZipFile(modules[game]) as original,zipfile.ZipFile(buffer,'w',zipfile.ZIP_DEFLATED) as target:
-            for entry in original.infolist():
-                name=entry.filename;data=original.read(entry)
-                if name.startswith('META-INF/jars/') or (name in shared and data==shared[name]):continue
-                if name=='fabric.mod.json':
-                    meta=json.loads(data);meta['id']='flight_console_runtime';meta['version']=version+'.'+str(i);meta['name']='TSL Hub runtime '+game;meta['custom']={'modmenu':{'parent':'flight_console','badges':['library']}};data=json.dumps(meta).encode()
-                target.writestr(name,data)
-        name='META-INF/jars/tsl-hub-runtime-'+game+'.jar';data=buffer.getvalue();entries.append((name,data));index[game]={'file':name,'sha256':hashlib.sha256(data).hexdigest()}
+    resources=source/'src/main/resources'
+    metadata=json.loads((resources/'fabric.mod.json').read_text())
+    outer={p.relative_to(resources).as_posix():p.read_bytes() for p in (resources/'assets').rglob('*') if p.is_file()}
+    fabric='fabric.mod.json'
+    child={'modmenu':{'parent':'flight_console','badges':['library']}}
+    entries={};index={}
+    # Keep Java levels and naming schemes separate. Only byte-identical classes
+    # shared by every target in a family are eligible. Mixins stay with their config.
+    for family,prefix in enumerate(('1.','26.'),1):
+        games=[g for g in TARGETS if g.startswith(prefix)]
+        originals={}
+        for game in games:
+            with zipfile.ZipFile(modules[game]) as original:
+                if len(set(original.namelist()))!=len(original.namelist()):raise ValueError('Duplicate module entry: '+game)
+                files={entry.filename:original.read(entry) for entry in original.infolist() if not entry.is_dir()}
+                if any(name.endswith('.jar') for name in files):raise ValueError('Unexpected nested library: '+game)
+                originals[game]={name:data for name,data in files.items() if outer.get(name)!=data}
+        common={name:data for name,data in originals[games[0]].items()
+                if name.endswith('.class') and '/mixin/' not in name and all(files.get(name)==data for files in originals.values())}
+        if not common:raise ValueError('No shared classes for '+prefix)
+        common_version=version+'.'+str(family)
+        common_meta={'schemaVersion':1,'id':'flight_console_common','version':common_version,
+                     'name':'TSL Hub common','environment':'client','custom':child,
+                     'depends':{**metadata['depends'],'minecraft':games,'java':'>=21' if family==1 else '>=25'}}
+        common_name=f'META-INF/jars/tsl-hub-common-{family}.jar'
+        entries[common_name]=packed({fabric:json.dumps(common_meta).encode(),**common})
+        digest=hashlib.sha256(entries[common_name]).hexdigest()
+        print(f'{len(common)} identical classes shared by {len(games)} targets ({prefix}x)',flush=True)
+        for game,original in originals.items():
+            runtime={name:data for name,data in original.items() if name not in common}
+            if set(runtime)&set(common) or {**runtime,**common}!=original:raise ValueError('Lossy class split: '+game)
+            meta=json.loads(runtime[fabric])
+            meta.update(id='flight_console_runtime',version=version+'.'+str(TARGETS.index(game)+1),name='TSL Hub runtime '+game,custom=child)
+            meta['depends']['flight_console_common']='='+common_version
+            runtime[fabric]=json.dumps(meta).encode()
+            name=f'META-INF/jars/tsl-hub-runtime-{game}.jar'
+            entries[name]=packed(runtime)
+            index[game]={'file':name,'sha256':hashlib.sha256(entries[name]).hexdigest(),'common':common_name,'commonSha256':digest}
+    index={game:index[game] for game in TARGETS}
     metadata.pop('entrypoints',None);metadata.pop('mixins',None)
     metadata['depends'].update({'minecraft':TARGETS,'java':'>=21','flight_console_runtime':'*'})
-    sqlite=ROOT/'build/deps/sqlite-jdbc-3.49.1.0.jar'
-    metadata['jars']=[{'file':name} for name,_ in entries]+[{'file':'META-INF/jars/'+sqlite.name}]
+    metadata['jars']=[{'file':name} for name in entries]
+    outer[fabric]=json.dumps(metadata,ensure_ascii=False,indent=2).encode()
+    outer['assets/flight_console/runtime-index.json']=json.dumps(index,indent=2).encode()
     dist=ROOT/'dist'/f'TSLHub-{version}-MC1.21.x-26.3-Universal.jar';dist.parent.mkdir(exist_ok=True)
-    with zipfile.ZipFile(dist,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('fabric.mod.json',json.dumps(metadata,ensure_ascii=False,indent=2))
-        for name,data in shared.items():z.writestr(name,data)
-        for name,data in entries:z.writestr(name,data)
-        z.writestr('assets/flight_console/runtime-index.json',json.dumps(index,indent=2))
-        z.write(sqlite,'META-INF/jars/'+sqlite.name)
-    # One-time bridge for previously installed strict, single-game update validators.
-    for game in ('26.1.2','26.3'):
-        path=ROOT/'dist'/f'muyu-hub-{version}-compat+mc{game}.jar'
-        with zipfile.ZipFile(modules[game]) as original,zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
-            for entry in original.infolist():
-                data=original.read(entry)
-                if entry.filename=='fabric.mod.json':
-                    meta=json.loads(data);meta['version']=version+'-compat';meta['jars']=[{'file':'META-INF/jars/'+sqlite.name}];data=json.dumps(meta).encode()
-                z.writestr(entry.filename,data)
-            z.write(sqlite,'META-INF/jars/'+sqlite.name)
+    dist.write_bytes(packed({**outer,**entries}))
     receipt={'version':version,'minecraft':TARGETS,'sourceSha256':source_sha,'jar':str(dist),'sha256':hashlib.sha256(dist.read_bytes()).hexdigest(),'bytes':dist.stat().st_size,'modules':index}
     (WORK/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print(json.dumps({k:v for k,v in receipt.items() if k!='modules'},ensure_ascii=False),flush=True)

@@ -53,7 +53,7 @@ final class AreaDepositModal implements ModalDialog {
             var manager = data.getMethod("getSelectionManager").invoke(null);
             return read(manager.getClass().getMethod("getCurrentSelection").invoke(manager),app.dimension());
         } catch (ClassNotFoundException absent) {
-            throw new IllegalStateException("选取存货需要安装投影模组 Litematica，无需打印机");
+            throw new IllegalStateException("选区存货需要安装投影模组 Litematica，无需打印机");
         } catch (ReflectiveOperationException | LinkageError | ClassCastException invalid) {
             throw new IllegalStateException("无法读取投影选区，请检查投影模组版本和两个角点");
         }
@@ -72,7 +72,7 @@ final class AreaDepositModal implements ModalDialog {
         shell.openModal(modal);
     }
 
-    @Override public String title() { return "选取存货 · 确认搬运范围"; }
+    @Override public String title() { return "选区存货 · 确认搬运范围"; }
     @Override public int preferredWidth() { return 392; }
     @Override public int preferredHeight() { return 204; }
 

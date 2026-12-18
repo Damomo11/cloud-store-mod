@@ -75,7 +75,7 @@ public final class AdminView implements HubView {
         showingStore = privateTab();
         if (showingStore) { store.init(host, x, y, w, h); return; }
         if (!cloud.admin()) return;
-        if (cloud.buildStore().paired()) host.button("建造共享仓", x + 50, y + 4, 58, 18, HubButton.Variant.SECONDARY,
+        if (cloud.buildStore().paired()) host.button("建造仓库", x + 50, y + 4, 58, 18, HubButton.Variant.SECONDARY,
             () -> { fleetSelected = false; shell.rebuildPreservingFocus(); });
         int size = pageSize(h), left = leftWidth(w);
         var rows = rows();

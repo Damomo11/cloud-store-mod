@@ -2,6 +2,8 @@ package dev.cloudflight.ui.warehouse;
 
 import dev.cloudflight.FlightData.Point;
 import dev.cloudflight.WarehouseArea;
+import dev.cloudflight.ui.widget.HubDropdown;
+import com.mojang.blaze3d.platform.InputConstants;
 import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.Box;
 import net.minecraft.core.BlockPos;
@@ -11,6 +13,20 @@ public final class AreaDepositModalTest {
     public static void main(String[] args) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
+        int[] actions={0,0};
+        var menu=new HubDropdown(110,10,90,
+            new HubDropdown.Choice("普通存货","普通存货",()->actions[0]++),
+            new HubDropdown.Choice("选区存货",AreaDepositModal.HELP,()->actions[1]++));
+        check(menu.click(20,10,0)==null && menu.click(50,32,0)==null && menu.click(50,34,1)==null);
+        check(menu.key(InputConstants.KEY_RETURN)==null);
+        menu.key(InputConstants.KEY_ESCAPE).run();
+        check(actions[0]==0&&actions[1]==0);
+        menu.click(50,20,0).run();check(actions[0]==1&&actions[1]==0);
+        menu.click(50,42,0).run();check(actions[0]==1&&actions[1]==1);
+        check(menu.key(InputConstants.KEY_UP)==null);
+        menu.key(InputConstants.KEY_RETURN).run();check(actions[1]==2);
+        check(menu.key(InputConstants.KEY_DOWN)==null);
+        menu.key(InputConstants.KEY_SPACE).run();check(actions[0]==2);
         var selected = new AreaSelection();
         selected.setName("cargo");
         selected.setExplicitOrigin(BlockPos.ZERO);

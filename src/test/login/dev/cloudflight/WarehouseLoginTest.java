@@ -154,9 +154,13 @@ public final class WarehouseLoginTest {
     }
     private static void checkSharedStore(HubWarehouse warehouse) throws Exception {
         var first=warehouse.ownerOptions().getFirst();
-        check(first.uuid().isEmpty() && first.label().equals("建造共享仓") && !first.isDefault(),"shared store missing from official picker");
+        check(first.platform() && first.uuid().isEmpty() && first.label().equals("建造仓库") && !first.isDefault(),"platform store missing from official picker");
+        var choices=warehouse.ownerOptions();
+        check(choices.stream().filter(HubWarehouse.OwnerOption::platform).count()==1,"duplicate platform warehouse");
         check(!warehouse.buildStore().paired(),"fixture unexpectedly has an OP key");
         String cookie=warehouse.preferences().sessionCookie, original=warehouse.defaultOwner();
+        var profile=((com.google.gson.JsonObject)get(warehouse,"me")).deepCopy();
+        var organization=choices.stream().filter(o->o.uuid().equals("vault:demo")).findFirst().orElseThrow();
         try {
             HubCloudApi.sharedWarehouse(endpoint,cookie);
             throw new AssertionError("a third-party session could reach the shared service");
@@ -170,18 +174,35 @@ public final class WarehouseLoginTest {
         // Keep the authenticated official proxy session. Never send fixture credentials to a live host.
         var server=MC.server;MC.server=null;
         try {
-            warehouse.switchWarehouse();
+            warehouse.chooseWarehouse(first);
             var shared=(HubCloudApi)get(warehouse,"api");
             check(warehouse.privateMode() && shared.shared() && !warehouse.opAccess(),"switch granted OP or missed shared mode");
             check(warehouse.items().isEmpty() && !warehouse.liveStock(),"official inventory leaked across the switch");
             check(cookie.equals(shared.session()),"lost the verified player session");
-            check(warehouse.ownerOptions().getFirst().label().equals("返回原云仓"),"missing exit while shared service is offline");
+            check(warehouse.ownerOptions().equals(choices)&&warehouse.ownerLabel().equals("建造仓库"),"platform must keep the same warehouse list offline");
+            warehouse.chooseWarehouse(first);
+            check(warehouse.privateMode(),"choosing the current platform should keep it selected");
             checkSharedQueue(warehouse);
             for (String route : new String[]{"/api/op/status","/api/../api/op/action","/api/../../other"}) {
                 try { shared.request(route,null); throw new AssertionError("unscoped shared request "+route); }
                 catch(java.io.IOException expected) { check(!(expected instanceof HubCloudApi.Unreachable),"unexpected external request"); }
             }
-            warehouse.switchWarehouse();
+            set(warehouse,"pendingDeposit","pending-receipt");
+            try { warehouse.chooseWarehouse(organization); throw new AssertionError("switched before deposit receipt"); }
+            catch(IllegalStateException expected){checks++;}
+            set(warehouse,"pendingDeposit","");
+            warehouse.chooseWarehouse(organization);
+            var accept=HubWarehouse.class.getDeclaredMethod("acceptMe",com.google.gson.JsonObject.class);accept.setAccessible(true);
+            accept.invoke(warehouse,profile);
+            check(organization.uuid().equals(warehouse.owner()) && original.equals(warehouse.defaultOwner()),"picker ignored non-default public target");
+            warehouse.chooseWarehouse(first);
+            warehouse.chooseWarehouse(organization);
+            var reduced=profile.deepCopy();
+            reduced.getAsJsonArray("owners").remove(1);
+            accept.invoke(warehouse,reduced);
+            check(original.equals(warehouse.owner()) && !warehouse.ownerOptions().contains(organization),"revoked cached owner remained accessible");
+            try { warehouse.chooseWarehouse(organization); throw new AssertionError("stale warehouse choice was accepted"); }
+            catch(IllegalStateException expected){checks++;}
             check(!warehouse.privateMode() && cookie.equals(warehouse.preferences().sessionCookie),"switch back changed original credentials");
         } finally { MC.server=server; }
         reconnect(warehouse);awaitReady(warehouse);

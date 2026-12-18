@@ -11,14 +11,34 @@ if hashlib.sha256(jar.read_bytes()).hexdigest()!=receipt['sha256']:raise ValueEr
 with zipfile.ZipFile(jar) as z:
  meta=json.loads(z.read('fabric.mod.json'));index=json.loads(z.read('assets/flight_console/runtime-index.json'))
  if meta['depends']['minecraft']!=TARGETS or set(index)!=set(TARGETS):raise ValueError('Incomplete target matrix')
+ paths={row[k] for row in index.values() for k in ('file','common')}
+ if (index!=receipt['modules'] or len(paths)!=len(TARGETS)+2 or len(z.namelist())!=len(set(z.namelist()))
+     or paths!={p for p in z.namelist() if p.endswith('.jar')} or paths!={r['file'] for r in meta['jars']}):
+  raise ValueError('Unexpected or missing nested module')
+ def module(row,key,digest):
+  blob=z.read(row[key])
+  if hashlib.sha256(blob).hexdigest()!=row[digest]:raise ValueError('Module digest mismatch')
+  with zipfile.ZipFile(io.BytesIO(blob)) as m:
+   if len(m.namelist())!=len(set(m.namelist())):raise ValueError('Duplicate module entries')
+   return {n:m.read(n) for n in m.namelist()}
  for i,game in enumerate(TARGETS,1):
-  data=z.read(index[game]['file'])
-  if hashlib.sha256(data).hexdigest()!=index[game]['sha256']:raise ValueError('Module digest mismatch')
-  with zipfile.ZipFile(io.BytesIO(data)) as m:
-   metadata=json.loads(m.read('fabric.mod.json'));stamp=json.loads(m.read('assets/flight_console/build-target.json'))
-   if metadata['depends']['minecraft']!=game or metadata['version']!=receipt['version']+'.'+str(i) or stamp!={'minecraft':game,'version':receipt['version'],'sourceSha256':receipt['sourceSha256']}:raise ValueError('Wrong or stale module '+game)
-   for name in m.namelist():
-    if name.endswith('.class') and int.from_bytes(m.read(name)[6:8],'big')>(65 if game.startswith('1.') else 69):raise ValueError('Unsupported Java bytecode: '+game+'/'+name)
+  runtime=module(index[game],'file','sha256')
+  common=module(index[game],'common','commonSha256')
+  metadata=json.loads(runtime['fabric.mod.json']);stamp=json.loads(runtime['assets/flight_console/build-target.json'])
+  shared=json.loads(common['fabric.mod.json'])
+  prefix,number=('1.','1') if game.startswith('1.') else ('26.','2')
+  release=receipt['version']+'.'+number
+  if (metadata['id']!='flight_console_runtime' or metadata['depends']['minecraft']!=game or metadata['version']!=receipt['version']+'.'+str(i)
+      or stamp!={'minecraft':game,'version':receipt['version'],'sourceSha256':receipt['sourceSha256']}):
+   raise ValueError('Wrong or stale module '+game)
+  if (shared['id']!='flight_console_common' or shared['version']!=release or metadata['depends']['flight_console_common']!='='+release
+      or shared['depends']['minecraft']!=[g for g in TARGETS if g.startswith(prefix)] or set(runtime)&set(common)!={'fabric.mod.json'}
+      or any('/mixin/' in name for name in common) or 'mixins' in shared or 'entrypoints' in shared):
+   raise ValueError('Incompatible common module '+game)
+  for name,data in {**common,**runtime}.items():
+   if name.endswith('.jar') or name.endswith('.class') and any(tag in data for tag in (b'jdbc:sqlite:',b'org.sqlite.JDBC',b'java/sql/')):
+    raise ValueError('Unexpected library dependency: '+game+'/'+name)
+   if name.endswith('.class') and int.from_bytes(data[6:8],'big')>(65 if game.startswith('1.') else 69):raise ValueError('Unsupported Java bytecode: '+game+'/'+name)
 
 def check(game):
  work=WORK/'smoke'/game/('printer' if args.printer else 'core');mods=work/'mods';shutil.rmtree(mods,ignore_errors=True);mods.mkdir(parents=True)

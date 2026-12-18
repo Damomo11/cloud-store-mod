@@ -3,7 +3,7 @@ package dev.cloudflight;
 import com.google.gson.*;
 import dev.cloudflight.building.BuildProjectHistory;
 import java.nio.file.*;
-import java.sql.*;
+import dev.cloudflight.building.LegacyJournalTest;
 import java.util.*;
 import java.util.zip.ZipFile;
 
@@ -16,10 +16,8 @@ public final class BuildProjectHistoryTest {
         Files.writeString(a.resolve("events.jsonl"),String.join("\n",events.stream().map(JsonObject::toString).toList())+"\n");
         var next=List.of(event(40,"phase",",\"phase\":\"print\""),event(42,"blocks_confirmed",",\"positions\":[\"1,66,2\"]"),event(45,"completed",""));
         Files.writeString(b.resolve("events.jsonl"),String.join("\n",next.stream().map(JsonObject::toString).toList())+"\n");
-        Class.forName("org.sqlite.JDBC");
-        try(var c=DriverManager.getConnection("jdbc:sqlite:"+a.resolve("index.sqlite"));var s=c.createStatement()){
-            s.execute("PRAGMA journal_mode=WAL");s.execute("CREATE TABLE events(sequence INTEGER PRIMARY KEY,at TEXT,type TEXT,data TEXT)");
-            int index=0;for(var row:events)try(var p=c.prepareStatement("INSERT INTO events VALUES(?,?,?,?)")){p.setInt(1,++index);p.setString(2,row.get("at").getAsString());p.setString(3,row.get("type").getAsString());p.setString(4,row.toString());p.executeUpdate();}
+        LegacyJournalTest.fixture(a);
+        {
             var stats=BuildProjectHistory.read(List.of(a,b));
             check(stats.get("activeMillis").getAsLong()==13000,"active time must exclude 10s pause and 22s between runs");
             check(stats.get("pausedMillis").getAsLong()==10000,"pause duration mismatch");
@@ -29,12 +27,13 @@ public final class BuildProjectHistoryTest {
         }
         var damaged=BuildProjectHistory.read(List.of(a,root.resolve("missing")));check(damaged.getAsJsonArray("warnings").size()==1&&damaged.get("activeMillis").getAsLong()==8000,"missing old logs must leave visible partial statistics");
         Path projectEvents=root.resolve("project-events.jsonl");Files.writeString(projectEvents,event(50,"material_queue_stopped",",\"message\":\"pending\",\"cookie\":\"secret-cookie\"")+"\n");
-        check(BuildProjectHistory.recent(List.of(a,b),projectEvents,2).getFirst().get("type").getAsString().equals("material_queue_stopped"),"project and run events must share chronological ordering");
+        check(BuildProjectHistory.read(List.of(a,b),projectEvents,2).recent().getFirst().get("type").getAsString().equals("material_queue_stopped"),"project and run events must share chronological ordering");
         // A real historical run had a truncated JSONL tail while its transaction index was intact.
         Files.writeString(a.resolve("events.jsonl"),"{truncated\n",StandardOpenOption.APPEND);
         var metadata=JsonParser.parseString("{\"authorization\":\"secret-auth\",\"nested\":[{\"session_cookie\":\"secret-login\"}],\"projectId\":\"a\"}").getAsJsonObject();
         var exported=BuildProjectHistory.export(root.resolve("report.zip"),metadata,List.of(a,b),projectEvents);
         try(var zip=new ZipFile(exported.toFile())){for(var entry:Collections.list(zip.entries())){String text=new String(zip.getInputStream(entry).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);check(!text.contains("secret-"),"credentials leaked to exported report");}check(zip.getEntry("runs/1-a/events.jsonl")!=null&&zip.getEntry("runs/2-b/events.jsonl")!=null,"full per-run streams missing");check(zip.stream().noneMatch(e->e.getName().contains("sqlite")),"live SQLite/WAL must not be copied");String recovered=new String(zip.getInputStream(zip.getEntry("runs/1-a/events.jsonl")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);check(recovered.lines().count()==events.size()&&!recovered.contains("truncated"),"transaction index must recover complete events from a truncated text log");}
+        LegacyJournalTest.checkRecovery(a);
         Files.writeString(projectEvents,"{broken\n");try{BuildProjectHistory.export(root.resolve("bad.zip"),metadata,List.of(a),projectEvents);throw new AssertionError("corrupt export reported success");}catch(JsonParseException expected){}
         check(!Files.exists(root.resolve("bad.zip")),"failed export left a partial archive");
         var measured=root.resolve("measured");Files.createDirectories(measured);

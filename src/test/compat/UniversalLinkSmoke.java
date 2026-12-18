@@ -6,19 +6,37 @@ public final class UniversalLinkSmoke {
   ClassLoader loader=new Knot(EnvType.CLIENT).init(args);var fabric=FabricLoader.getInstance();
   String game=fabric.getModContainer("minecraft").orElseThrow().getMetadata().getVersion().getFriendlyString();
   var runtime=fabric.getModContainer("flight_console_runtime").orElseThrow();
+  var roots=new ArrayList<>(runtime.getRootPaths());
+  String commonVersion="exploded";
+  if(Boolean.getBoolean("tslhub.explodedTest")){
+   // The backend fixtures compile a single directory via fabric.addMods.
+   if(roots.size()!=1 || !Files.isDirectory(roots.getFirst()) || System.getProperty("fabric.addMods")==null
+      || fabric.isModLoaded("flight_console") || fabric.isModLoaded("flight_console_common"))
+    throw new AssertionError("Expected only the direct test classes");
+  }else{
+   var common=fabric.getModContainer("flight_console_common").orElseThrow();
+   String version=fabric.getModContainer("flight_console").orElseThrow().getMetadata().getVersion().getFriendlyString();
+   commonVersion=common.getMetadata().getVersion().getFriendlyString();
+   if(!commonVersion.equals(version+(game.startsWith("1.")?".1":".2")))
+    throw new AssertionError("Wrong common module for "+game);
+   roots.addAll(common.getRootPaths());
+  }
+  var classes=new HashSet<String>();
   String selected=(String)Class.forName("dev.cloudflight.BuildTarget",true,loader).getField("MINECRAFT").get(null);
   if(!game.equals(selected))throw new AssertionError("Wrong runtime: "+selected+" in "+game);
   String source=(String)Class.forName("dev.cloudflight.BuildTarget",true,loader).getField("UPDATE_SOURCE").get(null);
   if(!source.equals("https://101.42.109.219/tsl-hub/universal/latest.json"))throw new AssertionError("Runtime uses another update server: "+game);
   int count=0;
-  for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight"))) {
+  for(Path root:roots)try(var paths=Files.walk(root.resolve("dev/cloudflight"))) {
    for(Path file:paths.filter(p->p.toString().endsWith(".class")).toList()) {
     String name=root.relativize(file).toString().replace('/','.');name=name.substring(0,name.length()-6);
+    if(!classes.add(name))throw new AssertionError("Duplicate runtime class: "+name);
     if(name.contains(".freecam.")||name.contains("FreecamFeature")||name.contains("Freecam")&&name.contains(".mixin."))throw new AssertionError("Removed freecam class packaged: "+name);
     if(name.contains(".mixin.")||name.contains(".building."))continue;
     Class<?> type=Class.forName(name,false,loader);type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();count++;
    }
   }
+  if(game.startsWith("26."))journal(loader);
   if(count<100)throw new AssertionError("Incomplete runtime: "+count);
   java.util.function.Function<String,Class<?>> nativeClass=name->{try {
    if(game.startsWith("1.")) {
@@ -91,7 +109,7 @@ public final class UniversalLinkSmoke {
    if(Arrays.stream(handler.getDeclaredMethods()).noneMatch(m->m.getName().contains("workMaterials")))throw new AssertionError("Printer action inputs did not reach the coordinator");
    for(String name:List.of("handler.handlers.GuiHandler","handler.ClientPlayerTickHandler","printer.PrintTaskController","printer.PrintOrderController","enums.BlockPrintState"))
     Class.forName("me.aleksilassila.litematica.printer."+name,false,loader).getDeclaredMethods();
-   for(Path root:runtime.getRootPaths())try(var paths=Files.walk(root.resolve("dev/cloudflight/building"))) {
+   for(Path root:roots)try(var paths=Files.walk(root.resolve("dev/cloudflight/building"))) {
     for(Path file:paths.filter(p->p.toString().endsWith(".class")).toList()) {
      String name=root.relativize(file).toString().replace('/','.');name=name.substring(0,name.length()-6);
      Class<?> type=Class.forName(name,false,loader);type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();
@@ -109,7 +127,21 @@ public final class UniversalLinkSmoke {
     Class.forName("dev.cloudflight.building.BuildObserverInputTest",true,loader).getMethod("main",String[].class).invoke(null,(Object)new String[0]);
    }
   } else if(printerSupported)throw new AssertionError("Unsupported printer incorrectly enabled");
-  System.out.println("UNIVERSAL_LINK_OK game="+game+" printerInstalled="+printerInstalled+" runtime="+runtime.getMetadata().getVersion()+" classes="+count+"; no Minecraft client started");System.exit(0);
+  System.out.println("UNIVERSAL_LINK_OK game="+game+" printerInstalled="+printerInstalled+" runtime="+runtime.getMetadata().getVersion()+" common="+commonVersion+" classes="+count+"; no Minecraft client started");System.exit(0);
+ }
+ static void journal(ClassLoader loader)throws Exception{
+  var type=Class.forName("dev.cloudflight.building.GhastBuildJournal",true,loader);
+  Path dir=Files.createTempDirectory(Path.of("."),"journal-");
+  var journal=type.getConstructor(Path.class).newInstance(dir);
+  try{
+   type.getMethod("event",String.class,Map.class).invoke(journal,"probe",Map.of("count",1));
+   type.getMethod("checkpoint",Map.class,List.class).invoke(journal,Map.of("phase","test"),List.of());
+  }finally{type.getMethod("close").invoke(journal);}
+  Path run=(Path)type.getMethod("directory").invoke(journal);
+  if(!type.getMethod("failure").invoke(journal).equals("")||!Files.exists(run.resolve("checkpoint.json"))
+     ||Files.size(run.resolve("events.tsl"))==0||Files.size(run.resolve("events.idx"))==0||Files.exists(run.resolve("index.sqlite")))
+   throw new AssertionError("Packaged journal failed");
+  try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}
  }
  // macOS skips this call during grabMouse. Exercise the Windows focus path explicitly.
  static void manualFocus(ClassLoader loader)throws Exception {

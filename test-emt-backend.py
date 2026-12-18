@@ -75,7 +75,7 @@ def check(game):
         launch('universal-link-without-optional', 'OptionalModsLink')
         for jar in optional:
             shutil.copy2(jar, mods / jar.name)
-        launch('universal-link', 'UniversalLinkSmoke')
+        launch('universal-link', 'UniversalLinkSmoke', ['-Dtslhub.explodedTest=true'])
         fixtures = work / 'fixtures'
         cases = tests / 'compat' / ('NativeBackendTest.java' if game == '26.2' else 'EmtBackendTest.java')
         ports = [path for path in sorted((tests / 'sim').rglob('*.java')) if path.name != 'DataManager.java']

@@ -3,7 +3,6 @@ package dev.cloudflight.building;
 import com.google.gson.*;
 import java.io.*;
 import java.nio.file.*;
-import java.sql.*;
 import java.time.*;
 import java.util.*;
 import java.util.zip.*;
@@ -14,7 +13,12 @@ public final class BuildProjectHistory {
     private static final Set<String> DETAIL=Set.of("phase","paused","completed","blocks_confirmed","withdraw_intent","delivery_verified","partial_delivery_closed","failure","cloud_error","continuous_special_stop","printer_protocol_rejected","projection_restored","sample","usage_interval","state_transition","supply_cycle_finished_v1");
     private static final Set<String> INCIDENT=Set.of("failure","paused","cloud_error","delivery_failed","placement_attempt_limit","print_stalled","projection_restored","final_waypoint_print","completed","retry_notice");
     private BuildProjectHistory() {}
+    public record Report(JsonObject metrics,List<JsonObject> recent) {}
     public static JsonObject read(List<Path> journals)throws Exception {
+        return read(journals,null,0).metrics();
+    }
+    public static Report read(List<Path> journals,Path projectEvents,int limit)throws Exception {
+        var incidents=new ArrayList<JsonObject>();
         var phases=new LinkedHashMap<String,Long>();var counts=new LinkedHashMap<String,Long>();var unique=new HashSet<String>();var mapBits=new BitSet();var layerCounts=new TreeMap<Integer,Long>();var warnings=new JsonArray();
         long[] confirmed={0},refillUnits={0},refillMillis={0},unobserved={0};double[] minimumHealth={Double.POSITIVE_INFINITY};int runs=0;
         var versions=new LinkedHashSet<String>();JsonObject lastFailure=new JsonObject();
@@ -22,7 +26,12 @@ public final class BuildProjectHistory {
             var timeline=new ArrayList<JsonObject>();final long[] first={Long.MAX_VALUE},last={0};
             var measured=new LinkedHashMap<String,Long>();
             try {
+                var tail=new ArrayDeque<JsonObject>();
                 visit(journal,(at,type,row)->{
+                    if(limit>0&&INCIDENT.contains(type)){
+                        tail.addLast(row);
+                        if(tail.size()>limit)tail.removeFirst();
+                    }
                     long time=Instant.parse(at).toEpochMilli();first[0]=Math.min(first[0],time);last[0]=Math.max(last[0],time);counts.merge(type,1L,Long::sum);
                     if(row==null)return;
                     if(Set.of("phase","paused","completed").contains(type)){var point=new JsonObject();point.addProperty("at",time);point.addProperty("phase",row.has("phase")?row.get("phase").getAsString():type);timeline.add(point);}
@@ -46,6 +55,7 @@ public final class BuildProjectHistory {
                     }
                     if(type.equals("failure")){lastFailure.entrySet().clear();for(var e:row.entrySet())lastFailure.add(e.getKey(),e.getValue().deepCopy());}
                 });
+                incidents.addAll(tail);
                 if(last[0]>0){
                     runs++;
                     if(!measured.isEmpty()){
@@ -67,33 +77,20 @@ public final class BuildProjectHistory {
         result.addProperty("unobservedMillis",unobserved[0]);result.addProperty("stateTransitions",counts.getOrDefault("state_transition",0L));result.addProperty("supplyCycles",counts.getOrDefault("supply_cycle_finished_v1",0L));
         if(Double.isFinite(minimumHealth[0]))result.addProperty("minimumPlayerHealth",minimumHealth[0]);
         result.addProperty("timeDefinition","新日志优先使用单调时钟记录的实际施工区间，排除暂停、离线及超过30秒的未观测间隔；旧日志按状态时间线估算。时间包含核料、移动、打印、整理和补货，不代表无人干预验收。");
-        return result;
+        return new Report(result,recent(incidents,projectEvents,limit));
     }
     private interface EventConsumer {void accept(String at,String type,JsonObject row)throws Exception;}
     private static void visit(Path journal,EventConsumer consumer)throws Exception {
-        Path db=journal.resolve("index.sqlite");
-        if(Files.isRegularFile(db)){
-            Class.forName("org.sqlite.JDBC");
-            try(var connection=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var statement=connection.createStatement();var rows=statement.executeQuery("SELECT at,type,data FROM events ORDER BY sequence")){
-                while(rows.next()){String type=rows.getString(2);boolean detail=DETAIL.contains(type)||type.equals("started");consumer.accept(rows.getString(1),type,detail?JsonParser.parseString(rows.getString(3)).getAsJsonObject():null);}
-            }
-        }else{
-            try(var input=Files.newBufferedReader(journal.resolve("events.jsonl"))){String line;while((line=input.readLine())!=null){if(line.isBlank())continue;var row=JsonParser.parseString(line).getAsJsonObject();consumer.accept(row.get("at").getAsString(),row.get("type").getAsString(),row);}}
-        }
+        JournalEvents.read(journal,0,event->{
+            String type=event.type();
+            boolean detail=DETAIL.contains(type)||type.equals("started")||INCIDENT.contains(type);
+            consumer.accept(event.at(),type,detail?dev.cloudflight.BuildCloudEvents.journalRow(event.data(),event.at()):null);
+            return true;
+        });
     }
-    public static List<JsonObject> recent(List<Path> journals,Path projectEvents,int limit)throws Exception {
-        var result=new ArrayList<JsonObject>();
-        for(var journal:journals){
-            Path db=journal.resolve("index.sqlite");
-            if(Files.isRegularFile(db)){
-                try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var s=c.createStatement();var rows=s.executeQuery("SELECT type,data FROM events WHERE type IN ('failure','paused','cloud_error','delivery_failed','placement_attempt_limit','print_stalled','projection_restored','final_waypoint_print','completed','retry_notice') ORDER BY sequence DESC LIMIT 80")){
-                    while(rows.next())result.add(JsonParser.parseString(rows.getString(2)).getAsJsonObject());
-                }
-            }else if(Files.isRegularFile(journal.resolve("events.jsonl"))){
-                var tail=new ArrayDeque<JsonObject>();try(var input=Files.newBufferedReader(journal.resolve("events.jsonl"))){String line;while((line=input.readLine())!=null){var row=JsonParser.parseString(line).getAsJsonObject();if(INCIDENT.contains(row.get("type").getAsString())){tail.addLast(row);if(tail.size()>80)tail.removeFirst();}}}result.addAll(tail);
-            }
-        }
-        if(Files.isRegularFile(projectEvents)){var tail=new ArrayDeque<JsonObject>();try(var input=Files.newBufferedReader(projectEvents)){String line;while((line=input.readLine())!=null){if(line.isBlank())continue;tail.addLast(JsonParser.parseString(line).getAsJsonObject());if(tail.size()>160)tail.removeFirst();}}result.addAll(tail);}
+    private static List<JsonObject> recent(List<JsonObject> result,Path projectEvents,int limit)throws Exception {
+        if(limit<=0)return List.of();
+        if(Files.isRegularFile(projectEvents)){var tail=new ArrayDeque<JsonObject>();try(var input=Files.newBufferedReader(projectEvents)){String line;while((line=input.readLine())!=null){if(line.isBlank())continue;tail.addLast(JsonParser.parseString(line).getAsJsonObject());if(tail.size()>limit)tail.removeFirst();}}result.addAll(tail);}
         result.sort(Comparator.comparing(row->row.get("at").getAsString(),Comparator.reverseOrder()));
         return List.copyOf(result.subList(0,Math.min(limit,result.size())));
     }
@@ -118,24 +115,34 @@ public final class BuildProjectHistory {
                     }
                 }
                 if(Files.isRegularFile(projectEvents))addJson(zip,projectEvents,"project-events.jsonl",true);
-                var mapProgress=projectEvents.resolveSibling("map-progress.sqlite");
-                if(Files.isRegularFile(mapProgress))exportMapProgress(zip,mapProgress);
+                Path mapProgress=projectEvents.resolveSibling(MapArtProgress.FILE);
+                if(MapArtProgress.exists(mapProgress))exportMapProgress(zip,mapProgress);
                 int index=0;for(var journal:journals){String prefix="runs/"+(++index)+"-"+journal.getFileName()+"/";
                     exportEvents(zip,journal,prefix+"events.jsonl");
                     exportDebug(zip,journal,prefix);
                     if(Files.isRegularFile(journal.resolve("checkpoint.json")))exportCheckpoint(zip,journal,prefix+"checkpoint.json");
-                    if(Files.isRegularFile(journal.resolve("inventory.json")))addJson(zip,journal.resolve("inventory.json"),prefix+"inventory.json",false);
-                    // The JSON event stream is complete and can rebuild the query index; never copy an open SQLite/WAL pair.
+                    if(!Files.isRegularFile(journal.resolve("events.idx"))&&Files.isRegularFile(journal.resolve("inventory.json")))
+                        addJson(zip,journal.resolve("inventory.json"),prefix+"inventory.json",false);
                     Path source=journal.resolve("projection.litematic");if(Files.isRegularFile(source)){zip.putNextEntry(new ZipEntry(prefix+"projection.litematic"));Files.copy(source,zip);zip.closeEntry();}
                 }
-                zip.putNextEntry(new ZipEntry("export-notes.txt"));zip.write("事件优先从 SQLite 的已提交只读快照导出为 JSONL；没有索引时使用原 JSONL。原始日志与索引均保留在客户端，未复制运行中的 SQLite/WAL 文件。未提交或被截断的原始 JSONL 尾段不作为完整事件导出。登录凭证字段已移除。".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
+                zip.putNextEntry(new ZipEntry("export-notes.txt"));zip.write("施工事件从已提交的数据块或旧版数据库导出为 JSONL。保留历史工程和原始记录，未复制运行中的数据库文件。登录凭证字段已移除。".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
             }
             Files.move(temporary,destination,StandardCopyOption.ATOMIC_MOVE);return destination;
         }finally{Files.deleteIfExists(temporary);}
     }
     private static void exportCheckpoint(ZipOutputStream zip,Path journal,String name)throws Exception{
-        var checkpoint=GhastBuildJournal.readCheckpoint(journal,null);var ledger=checkpoint.getAsJsonObject("deferredWork");
-        if(ledger==null||!ledger.has("ledgerRevision")){addJson(zip,journal.resolve("checkpoint.json"),name,false);return;}
+        JsonObject checkpoint;
+        if(Files.isRegularFile(journal.resolve("events.idx"))){
+            var evidence=GhastBuildJournal.evidence(journal);
+            checkpoint=evidence.state();
+            addValue(zip,name.substring(0,name.lastIndexOf('/')+1)+"inventory.json",evidence.inventory());
+        }else{
+            checkpoint=GhastBuildJournal.readCheckpoint(journal,null);
+            var old=checkpoint.getAsJsonObject("deferredWork");
+            if(old==null||!old.has("ledgerRevision")){addJson(zip,journal.resolve("checkpoint.json"),name,false);return;}
+        }
+        var ledger=checkpoint.getAsJsonObject("deferredWork");
+        if(ledger==null||!ledger.has("ledgerRevision")){addValue(zip,name,checkpoint);return;}
         // Expand precisely the committed revision referenced by this checkpoint into the portable archive.
         zip.putNextEntry(new ZipEntry(name));
         var json=GSON.newJsonWriter(new OutputStreamWriter(zip,java.nio.charset.StandardCharsets.UTF_8));json.beginObject();
@@ -143,26 +150,21 @@ public final class BuildProjectHistory {
             json.name(field.getKey());
             if(!field.getKey().equals("deferredWork")){GSON.toJson(redact(field.getValue()),json);continue;}
             json.beginObject();
-            for(var h:ledger.entrySet())if(!Set.of("ledgerRevision","count").contains(h.getKey())){json.name(h.getKey());GSON.toJson(h.getValue(),json);}
+            for(var h:ledger.entrySet())if(!Set.of("ledgerRevision","ledgerFormat","count").contains(h.getKey())){json.name(h.getKey());GSON.toJson(h.getValue(),json);}
             json.name("entries").beginArray();GhastBuildJournal.visitLedger(journal,ledger,row->GSON.toJson(row.json(),json));json.endArray().endObject();
         }
         json.endObject();json.flush();zip.closeEntry();
     }
     private static void exportMapProgress(ZipOutputStream zip,Path file)throws Exception{
-        try(var db=DriverManager.getConnection("jdbc:sqlite:"+file.toUri()+"?mode=ro");var stmt=db.createStatement()){
-            db.setAutoCommit(false);zip.putNextEntry(new ZipEntry("map-progress.json"));
-            var json=GSON.newJsonWriter(new OutputStreamWriter(zip,java.nio.charset.StandardCharsets.UTF_8));json.beginObject();
-            try(var r=stmt.executeQuery("SELECT identity,cursor FROM map_state WHERE id=1")){
-                if(!r.next())throw new SQLException("地图画进度缺少工程标识");
-                json.name("identity").value(r.getString(1)).name("cursor").value(r.getInt(2));
-            }
-            json.name("pages").beginArray();
-            try(var r=stmt.executeQuery("SELECT page,confirmed,retained FROM map_pages ORDER BY page")){
-                while(r.next())json.beginObject().name("page").value(r.getInt(1)).name("confirmed").value(Base64.getEncoder().encodeToString(r.getBytes(2)))
-                    .name("retained").value(Base64.getEncoder().encodeToString(r.getBytes(3))).endObject();
-            }
-            json.endArray().endObject();json.flush();zip.closeEntry();db.commit();
+        var snapshot=MapArtProgress.read(file);
+        zip.putNextEntry(new ZipEntry("map-progress.json"));
+        var json=GSON.newJsonWriter(new OutputStreamWriter(zip,java.nio.charset.StandardCharsets.UTF_8));json.beginObject();
+        json.name("identity").value(snapshot.identity()).name("cursor").value(snapshot.cursor()).name("pages").beginArray();
+        for(var p:snapshot.pages().values()){
+            json.beginObject().name("page").value(p.number()).name("confirmed").value(Base64.getEncoder().encodeToString(p.confirmed()))
+                .name("retained").value(Base64.getEncoder().encodeToString(p.retained())).endObject();
         }
+        json.endArray().endObject();json.flush();zip.closeEntry();
     }
     private static void exportDebug(ZipOutputStream zip,Path journal,String prefix)throws IOException{
         try(var files=Files.list(journal)){
@@ -180,11 +182,16 @@ public final class BuildProjectHistory {
         }
     }
     private static void exportEvents(ZipOutputStream zip,Path journal,String name)throws Exception {
-        Path db=journal.resolve("index.sqlite");if(!Files.isRegularFile(db)){if(Files.isRegularFile(journal.resolve("events.jsonl")))addJson(zip,journal.resolve("events.jsonl"),name,true);return;}
-        Class.forName("org.sqlite.JDBC");zip.putNextEntry(new ZipEntry(name));
-        try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var s=c.createStatement();var rows=s.executeQuery("SELECT data,at FROM events ORDER BY sequence")){
-            while(rows.next())zip.write((GSON.toJson(redact(dev.cloudflight.BuildCloudEvents.journalRow(rows.getString(1),rows.getString(2))))+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        }zip.closeEntry();
+        if(!JournalEvents.present(journal))return;
+        zip.putNextEntry(new ZipEntry(name));
+        JournalEvents.read(journal,0,event->{
+            var value=dev.cloudflight.BuildCloudEvents.journalRow(event.data(),event.at());
+            zip.write((GSON.toJson(redact(value))+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));return true;
+        });
+        zip.closeEntry();
+    }
+    private static void addValue(ZipOutputStream zip,String name,JsonElement value)throws IOException{
+        zip.putNextEntry(new ZipEntry(name));zip.write(GSON.toJson(redact(value)).getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
     }
     private static void addJson(ZipOutputStream zip,Path source,String name,boolean lines)throws Exception {
         zip.putNextEntry(new ZipEntry(name));

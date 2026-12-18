@@ -56,12 +56,20 @@ for channel in (('beta',) if beta else ('beta','universal','26.1.2','26.3')):
   if channel=='beta':
    index=json.loads(jar.read('assets/flight_console/runtime-index.json'))
    if set(index)!=set(games):raise RuntimeError('Missing version module')
+   paths={row[key] for row in index.values() for key in ('file','common')}
+   if len(paths)!=len(games)+2 or paths!={e['file'] for e in meta['jars']} or paths!={p for p in jar.namelist() if p.endswith('.jar')}:raise RuntimeError('Invalid nested module list')
    for game in games:
+    common=jar.read(index[game]['common'])
+    if hashlib.sha256(common).hexdigest()!=index[game]['commonSha256']:raise RuntimeError('Common checksum mismatch')
+    prefix,suffix=('1.','.1') if game.startswith('1.') else ('26.','.2')
+    with zipfile.ZipFile(io.BytesIO(common)) as shared:
+     lib=json.loads(shared.read('fabric.mod.json'))
+     if lib['id']!='flight_console_common' or lib['version']!=version+suffix or lib['depends']['minecraft']!=[g for g in games if g.startswith(prefix)]:raise RuntimeError('Wrong common target')
     data=jar.read(index[game]['file'])
     if hashlib.sha256(data).hexdigest()!=index[game]['sha256']:raise RuntimeError('Module checksum mismatch')
     with zipfile.ZipFile(io.BytesIO(data)) as runtime:
      inner=json.loads(runtime.read('fabric.mod.json'))
-     if inner['id']!='flight_console_runtime' or inner['depends']['minecraft']!=game:raise RuntimeError('Wrong module target')
+     if inner['id']!='flight_console_runtime' or inner['depends']['minecraft']!=game or inner['depends']['flight_console_common']!='='+lib['version']:raise RuntimeError('Wrong module target')
 release=root/'releases'/(version+('-beta-' if beta else '-universal-')+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
 if any(p.is_symlink() for p in previous.rglob('*')):raise RuntimeError('Unexpected previous release symlink')
 def copy_release_file(source,destination):

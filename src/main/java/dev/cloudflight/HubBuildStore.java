@@ -30,7 +30,7 @@ public final class HubBuildStore {
                     Files.getPosixFilePermissions(path).stream().anyMatch(p -> !p.name().startsWith("OWNER_")))
                 throw new IOException("配对密钥必须仅本人可读");
             client = HubCloudApi.privateWarehouse(Files.readString(path).strip());
-        } catch (RuntimeException | IOException failure) { error = "建造共享仓配对文件无法读取，请检查文件权限"; }
+        } catch (RuntimeException | IOException failure) { error = "建造仓库配对文件无法读取，请检查文件权限"; }
     }
     HubCloudApi client() { return client; }
     public boolean paired() { return client != null; }

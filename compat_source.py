@@ -107,6 +107,7 @@ def prepare(source_root, game, output, classpath, mapping, release_version='0.10
                 s=re.sub(name+r'\(LegacyMouseEvent event(?:, boolean doubleClick)?\) \{',name+'(double mouseX,double mouseY) { var event=new dev.cloudflight.compat.LegacyMouseEvent(mouseX,mouseY);',s)
             s=s.replace('onDrag(LegacyMouseEvent event, double dx, double dy) {','onDrag(double mouseX,double mouseY,double dx,double dy) { var event=new dev.cloudflight.compat.LegacyMouseEvent(mouseX,mouseY);')
             if path.name=='HubShellScreen.java':
+                s=s.replace('mouseClicked(LegacyMouseEvent event, boolean doubleClick) {','mouseClicked(double mouseX, double mouseY, int button) {').replace('super.mouseClicked(event, doubleClick)','super.mouseClicked(mouseX, mouseY, button)').replace('dropdown.click(event.x(), event.y(), event.button())','dropdown.click(mouseX, mouseY, button)')
                 s=s.replace('keyPressed(LegacyKeyEvent event) {','keyPressed(int keyCode,int scanCode,int modifiers) { var event=new dev.cloudflight.compat.LegacyKeyEvent(keyCode,scanCode,modifiers);').replace('super.keyPressed(event)','super.keyPressed(keyCode,scanCode,modifiers)')
         if path.name=='WarehouseView.java' and not symbols.method('com.mojang.authlib.GameProfile','name'):
             s=s.replace('getProfile().name()', 'getProfile().getName()')

@@ -5,7 +5,7 @@ import dev.cloudflight.building.BuildProjectData;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.sql.*;
+import dev.cloudflight.building.JournalEvents;
 import java.util.*;
 
 /** Durable manifest and acknowledged cursors. Existing committed journals are the upload queue. */
@@ -76,11 +76,11 @@ public final class BuildCloudArchive {
             JsonObject meta=metadata(entry);String key=meta.toString();
             for(String run:project.journals()){
                 Path directory=Path.of(run),base=root.resolve("build-runs").resolve(scope);
-                if(!Files.isDirectory(directory)||!Files.isRegularFile(directory.resolve("index.sqlite"))&&!Files.isRegularFile(directory.resolve("events.jsonl"))){missing.put(run,"本地施工日志缺失，已有云端档案保留 · "+project.name()+" · "+directory.getFileName());continue;}
+                if(!Files.isDirectory(directory)||!JournalEvents.present(directory)){missing.put(run,"本地施工日志缺失，已有云端档案保留 · "+project.name()+" · "+directory.getFileName());continue;}
                 missing.remove(run);
                 if(!directory.toRealPath().startsWith(base.toRealPath()))throw new IOException("施工记录路径超出当前玩家范围");
                 String source=source(project,directory.getFileName().toString());long cursor=state.cursors.getOrDefault(source,0L);
-                String stamp=stamp(directory.resolve("index.sqlite"))+stamp(directory.resolve("index.sqlite-wal"))+stamp(directory.resolve("events.jsonl"))+cursor;
+                String stamp=stamp(directory.resolve("events.idx"))+stamp(directory.resolve("index.sqlite"))+stamp(directory.resolve("index.sqlite-wal"))+stamp(directory.resolve("events.jsonl"))+cursor;
                 if(stamp.equals(emptyScans.get(source)))continue;
                 JsonArray events=read(directory,cursor);
                 if(!events.isEmpty())return batch(project.id(),player,meta,key,source,events);
@@ -120,22 +120,15 @@ public final class BuildCloudArchive {
         long through=events.isEmpty()?0:events.get(events.size()-1).getAsJsonObject().get("sequence").getAsLong();return new Batch(body,id,key,source,through);
     }
     private static JsonArray read(Path directory,long cursor)throws Exception {
-        var events=new JsonArray();Path db=directory.resolve("index.sqlite");int bytes=0;
-        if(Files.isRegularFile(db)){
-            Class.forName("org.sqlite.JDBC");
-            try(var c=DriverManager.getConnection("jdbc:sqlite:"+db.toUri()+"?mode=ro");var q=c.prepareStatement("SELECT data,at FROM events WHERE sequence>? ORDER BY sequence LIMIT 400")){
-                q.setLong(1,cursor);try(var rows=q.executeQuery()){while(rows.next()){
-                    var row=BuildCloudEvents.event(BuildCloudEvents.journalRow(rows.getString(1),rows.getString(2)));int size=row.toString().getBytes(StandardCharsets.UTF_8).length;
-                    if(!events.isEmpty()&&bytes+size>200_000)break;events.add(row);bytes+=size;
-                }}
-            }
-        }else{
-            try(var input=Files.newBufferedReader(directory.resolve("events.jsonl"))){String line;while((line=input.readLine())!=null){
-                if(line.isBlank())continue;var row=JsonParser.parseString(line).getAsJsonObject();if(row.get("sequence").getAsLong()<=cursor)continue;
-                var event=BuildCloudEvents.event(row);int size=event.toString().getBytes(StandardCharsets.UTF_8).length;
-                if(events.size()>=400||!events.isEmpty()&&bytes+size>200_000)break;events.add(event);bytes+=size;
-            }}
-        }
+        var events=new JsonArray();int[] bytes={0};
+        JournalEvents.read(directory,cursor,e->{
+            var row=BuildCloudEvents.event(BuildCloudEvents.journalRow(e.data(),e.at()));
+            if(row.get("sequence").getAsLong()!=e.sequence())throw new IOException("施工事件序号与索引不一致");
+            int size=row.toString().getBytes(StandardCharsets.UTF_8).length;
+            if(!events.isEmpty()&&bytes[0]+size>200_000)return false;
+            events.add(row);bytes[0]+=size;
+            return events.size()<400;
+        });
         return events;
     }
     public void acknowledge(Batch batch,JsonObject response)throws IOException {

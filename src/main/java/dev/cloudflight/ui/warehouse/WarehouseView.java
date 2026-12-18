@@ -11,6 +11,7 @@ import dev.cloudflight.ui.shell.HubView;
 import dev.cloudflight.ui.theme.HubTheme;
 import dev.cloudflight.ui.widget.CompactSlider;
 import dev.cloudflight.ui.widget.HubButton;
+import dev.cloudflight.ui.widget.HubDropdown;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -129,9 +130,18 @@ public final class WarehouseView implements HubView {
         mutationButtons.add(refreshBtn);
         rightCursor -= refW + 3;
 
-        int depW = tightTabs ? 32 : 38;
-        HubButton depositBtn = shell.button("存货", rightCursor - depW, topBarY, depW, 19, HubButton.Variant.SECONDARY, () -> runCloud(cloud::deposit));
-        depositBtn.tooltip(cloud.privateMode() ? "呼叫 Muyuoa 收货。存入共享仓后所有登录玩家都可取用。" : "呼叫云仓机器人来收取你身上的物品");
+        boolean shared = cloud.privateMode(), moving = shared && cloud.areaRunning();
+        int depW = moving ? 60 : shared ? 48 : tightTabs ? 32 : 38;
+        int depositRight = rightCursor;
+        HubButton depositBtn = shell.button(moving ? "停止搬运" : "存货", rightCursor - depW, topBarY, depW, 19,
+            moving ? HubButton.Variant.DANGER : HubButton.Variant.SECONDARY, () -> {
+                if (moving) runCloud(cloud::stopArea);
+                else if (!shared) runCloud(cloud::deposit);
+                else shell.openDropdown(depositMenu(depositRight, topBarY + 21));
+            });
+        depositBtn.chevron(shared && !moving);
+        depositBtn.tooltip(moving ? "停止继续取货和传送，机器人会把已经取出的物品带回共享仓。"
+            : shared ? "选择普通存货或使用投影模组选区存货" : "呼叫云仓机器人来收取你身上的物品");
         mutationButtons.add(depositBtn);
         rightCursor -= depW + 3;
 
@@ -154,31 +164,21 @@ public final class WarehouseView implements HubView {
         }
 
         // Put Warehouse Picker on Row 1 whenever >= 86px remains; only wrap to Row 2 on ultra-narrow widths
-        int areaWidth = cloud.privateMode() ? 62 : 0;
-        boolean wrapPicker = (rightCursor - sx - 4) < 86 + areaWidth;
+        boolean wrapPicker = (rightCursor - sx - 4) < 86;
         toolbarHeight = wrapPicker ? 45 : 23;
         pickerY = topBarY + (wrapPicker ? 22 : 0);
         if (wrapPicker) { sx = cx; rightCursor = cx + cw; }
-        if (cloud.privateMode()) {
-            boolean moving = cloud.areaRunning();
-            rightCursor -= areaWidth;
-            HubButton area = shell.button(moving ? "停止搬运" : "选取存货",rightCursor+3,pickerY,areaWidth-3,19,
-                moving ? HubButton.Variant.DANGER : HubButton.Variant.SECONDARY,() -> runCloud(() -> {
-                    if (moving) cloud.stopArea();
-                    else AreaDepositModal.open(shell);
-                }));
-            area.tooltip(moving ? "停止继续取货和传送，机器人会把已经取出的物品带回共享仓。" : AreaDepositModal.HELP);
-            mutationButtons.add(area);
-        }
         int midAvail = Math.max(60, rightCursor - sx - 4);
         int quotaReserve = midAvail >= 200 ? 96 : (midAvail >= 148 ? 52 : 0);
         int pickerW = Math.min(182, Math.max(74, midAvail - quotaReserve));
         HubButton picker = shell.button(cloud.ownerLabel(), sx, pickerY, pickerW, 19, HubButton.Variant.SECONDARY,
             () -> shell.openModal(new WarehousePickerModal(cloud)));
-        if (pickerW >= 96) picker.icon(new ItemStack(Items.SHULKER_BOX));
+        if (pickerW >= 96) picker.icon(new ItemStack(shared ? Items.BARREL : Items.SHULKER_BOX));
         picker.chevron(true);
-        if (cloud.privateMode()) picker.tooltip("建造共享仓 · 库存供所有登录玩家使用。点击可返回原云仓。");
-        if (pickerW >= 136 && cloud.owner().equals(cloud.defaultOwner()) && !cloud.owner().isEmpty()) {
+        if (cloud.privateMode()) {
+            picker.tooltip("建造仓库 · 平台仓库，所有登录玩家共用库存。");
+            if (pickerW >= 136) picker.badge("平台仓库", HubTheme.ACCENT_BG, HubTheme.ACCENT);
+        } else if (pickerW >= 136 && cloud.owner().equals(cloud.defaultOwner()) && !cloud.owner().isEmpty()) {
             picker.badge("默认", HubTheme.ACCENT_BG, HubTheme.ACCENT);
         }
         quotaX = sx + pickerW + 6;
@@ -193,6 +193,21 @@ public final class WarehouseView implements HubView {
             case INFO -> initInfo(cx, bodyY, cw, bodyH);
         }
         updateMutationButtons();
+    }
+
+    private HubDropdown depositMenu(int right, int top) {
+        String owner = cloud.owner();
+        return new HubDropdown(right, top, 92,
+            new HubDropdown.Choice("普通存货", "呼叫 Muyuoa 收货。存入共享仓后所有登录玩家都可取用。", () -> runDeposit(owner, cloud::deposit)),
+            new HubDropdown.Choice("选区存货", AreaDepositModal.HELP, () -> runDeposit(owner, () -> AreaDepositModal.open(shell))));
+    }
+
+    private void runDeposit(String owner, ThrowingAction action) {
+        runCloud(() -> {
+            if (!cloud.loggedIn() || !cloud.privateMode() || !owner.equals(cloud.owner()) || cloud.areaRunning())
+                throw new IllegalStateException("仓库状态已更新，请重新选择存货方式");
+            action.run();
+        });
     }
 
     private int addSubTab(String label, HubSessionState.WarehouseSubTab tab, int x, int y, int w) {
@@ -223,10 +238,10 @@ public final class WarehouseView implements HubView {
         loginButton = loginBtn;
         mutationButtons.add(loginBtn);
 
-        shell.button(cloud.canSwitchWarehouse() ? (cloud.privateMode() ? "返回原云仓" : "建造共享仓") : "修改云仓服务器地址",
+        shell.button(cloud.canSwitchWarehouse() ? "选择仓库" : "修改云仓服务器地址",
             cx + 14, cy + cardH - (compact ? 25 : 40), cardW - 28, 20, HubButton.Variant.GHOST,
             () -> {
-                if (cloud.canSwitchWarehouse()) runCloud(cloud::switchWarehouse);
+                if (cloud.canSwitchWarehouse()) shell.openModal(new WarehousePickerModal(cloud));
                 else shell.openSettingsTab(HubSessionState.SettingsSubTab.CLOUD);
             });
     }

@@ -14,35 +14,40 @@ import dev.cloudflight.GhastPlacementTest;
 public final class MapArtPipelineTest {
     static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
     static void failedPageWrite(Path dir)throws Exception{
-        var file=dir.resolve("retry.sqlite");var progress=new MapArtProgress(file,"map",10000);
+        var store=dir.resolve("map-store");var parked=dir.resolve("parked");
+        var file=store.resolve(MapArtProgress.FILE);var progress=new MapArtProgress(file,"map",10000);
         progress.observe(0,true);progress.save();
-        try(var db=java.sql.DriverManager.getConnection("jdbc:sqlite:"+file);var sql=db.createStatement()){
-            sql.execute("CREATE TRIGGER fail_page BEFORE INSERT ON map_pages WHEN NEW.page=1 BEGIN SELECT RAISE(ABORT,'test write failure'); END");
-            progress.observe(1,true);progress.retain(8193);progress.cursor=100;
-            var failed=progress.pending();
-            try{failed.run();throw new AssertionError("fault did not abort transaction");}catch(java.sql.SQLException expected){}
-            var disk=new MapArtProgress(file,"map",10000);
-            check(disk.cursor==0&&disk.confirmed()==1&&disk.retained()==0,"partial transaction became visible");
-            sql.execute("DROP TRIGGER fail_page");
-            var retry=progress.pending();check(retry!=null,"immediate retry forgot the dirty pages");
-            progress.observe(2,true);progress.observe(8192,true);progress.cursor=200;
-            retry.run();
+        var stale=new MapArtProgress(file,"map",10000);
+        progress.observe(1,true);progress.retain(8193);progress.cursor=100;
+        var failed=progress.pending();
+        Files.move(store,parked);Files.createFile(store);
+        try{failed.run();throw new AssertionError("fault did not abort transaction");}catch(java.io.IOException expected){}
+        finally{Files.delete(store);Files.move(parked,store);}
+        var disk=new MapArtProgress(file,"map",10000);
+        check(disk.cursor==0&&disk.confirmed()==1&&disk.retained()==0,"partial transaction became visible");
+        var retry=progress.pending();check(retry!=null,"immediate retry forgot the dirty pages");
+        progress.observe(2,true);progress.observe(8192,true);progress.cursor=200;
+        retry.run();
+        disk=new MapArtProgress(file,"map",10000);
+        check(disk.cursor==100&&disk.known(1)&&disk.skipped(8193),"retry lost the original pages or frontier");
+        progress.save();failed.run();
+        disk=new MapArtProgress(file,"map",10000);
+        check(disk.cursor==200&&disk.confirmed()==4&&disk.known(2)&&disk.known(8192)&&disk.skipped(8193)&&progress.pending()==null,"stale write or acknowledgement erased newer pages");
+        stale.observe(5,true);
+        try{stale.save();throw new AssertionError("stale writer replaced a newer snapshot");}catch(java.io.IOException expected){}
+        var journal=new GhastBuildJournal(dir.resolve("map-recovery"));
+        try{
+            Files.move(store,parked);Files.createFile(store);
+            progress.observe(8193,true);
+            try{journal.flushMapProgress(progress);throw new AssertionError("completion ignored failed final map write");}
+            catch(IllegalStateException expected){check(expected.getMessage().contains("地图画进度写入失败"),"wrong failure category");}
+            finally{Files.delete(store);Files.move(parked,store);}
+            journal.flushMapProgress(progress);
             disk=new MapArtProgress(file,"map",10000);
-            check(disk.cursor==100&&disk.known(1)&&disk.skipped(8193),"retry lost the original pages or frontier");
-            progress.save();failed.run();
-            disk=new MapArtProgress(file,"map",10000);
-            check(disk.cursor==200&&disk.confirmed()==4&&disk.known(2)&&disk.known(8192)&&disk.skipped(8193)&&progress.pending()==null,"stale write or acknowledgement erased newer pages");
-            var journal=new GhastBuildJournal(dir.resolve("map-recovery"));
-            try{
-                sql.execute("CREATE TRIGGER fail_finish BEFORE UPDATE ON map_state BEGIN SELECT RAISE(ABORT,'test final save failure'); END");
-                progress.observe(8193,true);
-                try{journal.flushMapProgress(progress);throw new AssertionError("completion ignored failed final map write");}
-                catch(IllegalStateException expected){check(expected.getMessage().contains("地图画进度写入失败"),"wrong failure category");}
-                sql.execute("DROP TRIGGER fail_finish");journal.flushMapProgress(progress);
-                disk=new MapArtProgress(file,"map",10000);
-                check(journal.failure().isEmpty()&&disk.known(8193)&&disk.retained()==0,"restored storage still blocked resume or lost final update");
-            }finally{journal.close();}
-        }
+            check(journal.failure().isEmpty()&&disk.known(8193)&&disk.retained()==0,"restored storage still blocked resume or lost final update");
+        }finally{journal.close();}
+        var bad=Files.readAllBytes(file);bad[bad.length-6]^=1;Files.write(file,bad);
+        try{new MapArtProgress(file,"map",10000);throw new AssertionError("corrupted map snapshot loaded");}catch(java.io.IOException expected){}
     }
     static void mutableScanCheckpoint(Path base)throws Exception{
         var work=new GhastDeferredWork();
@@ -70,7 +75,7 @@ public final class MapArtPipelineTest {
             var a=journal.ledger(work);var first=new BlockPos(0,62,0);
             journal.checkpoint(Map.of("deferredWork",a,"unresolvedOrder",true,"order","original"),List.of());
             journal.flush();check(journal.failure().isEmpty(),"original checkpoint "+journal.failure());
-            // The SQLite writer can commit the next revision before the checkpoint rename.
+            // The ledger writer can commit the next revision before the checkpoint rename.
             work.resolved(first);work.defer(new BlockPos(-1,62,0),"stone","new position",false);
             var b=journal.ledger(work);journal.flush();
             var header=GhastBuildJournal.readCheckpoint(journal.directory(),null);
@@ -81,7 +86,7 @@ public final class MapArtPipelineTest {
             check(latest.size()==100001&&!latest.excluded(first)&&latest.excluded(new BlockPos(-1,62,0)),"delta delete/add lost");
             var zone=BuildZoneGrid.ZoneId.of(first);
             check(old.retainedIn(62,zone)==64 && latest.retainedIn(62,zone)==63
-                && latest.retainedIn(62,new BuildZoneGrid.ZoneId(-1,0))==1,"zone counts lost across SQLite revisions");
+                && latest.retainedIn(62,new BuildZoneGrid.ZoneId(-1,0))==1,"zone counts lost across ledger revisions");
             check(Files.size(journal.directory().resolve("checkpoint.json"))<1024,"large backlog in checkpoint");
             var zipPath=BuildProjectHistory.export(base.resolve("portable.zip"),new JsonObject(),List.of(journal.directory()),base.resolveSibling("events.jsonl"));
             try(var zip=new java.util.zip.ZipFile(zipPath.toFile())){
@@ -109,7 +114,7 @@ public final class MapArtPipelineTest {
         check(GhastBuildJournal.readCheckpoint(legacy,null).get("order").getAsString().equals("original"),"legacy original-only check");
         var recovered=new GhastDeferredWork[1];GhastBuildJournal.readCheckpoint(legacy,recovered);
         check(recovered[0].size()==100001 && recovered[0].completedThrough()==60,"legacy overflow");
-        System.out.println("Recovered 100001 deferred positions and the original order from both a >32 MiB legacy checkpoint and two SQLite revisions");
+        System.out.println("Recovered 100001 deferred positions and the original order from both a >32 MiB legacy checkpoint and two ledger revisions");
     }
     public static void main(String[] args)throws Exception{
         SharedConstants.tryDetectVersion();Bootstrap.bootStrap();
@@ -119,7 +124,7 @@ public final class MapArtPipelineTest {
         placement.addProperty("rotation","CLOCKWISE_90");placement.addProperty("mirror","FRONT_BACK");placement.addProperty("schematic",dir.resolve("fixture.litematic").toString());
         placement.addProperty("buildingType","MAP_ART");placement.add("origin",new Gson().toJsonTree(List.of(200,64,-200)));
         var project=data.create("地图画","a".repeat(24)+"/"+UUID.randomUUID(),"minecraft:overworld","signed transform",placement,args[1],"");
-        var map=new MapArtWork(project);Path db=dir.resolve("map-progress.sqlite");
+        var map=new MapArtWork(project);Path db=dir.resolve(MapArtProgress.FILE);
         try{map.bind(route,0,63,p->true,db);throw new AssertionError("height guard");}catch(IllegalArgumentException correct){check(correct.getMessage().contains("上界超出"),"height diagnostic");}
         map.bind(route,-64,384,p->true,db);
         var factory=GhastPlacementTest.class.getDeclaredMethod("world");factory.setAccessible(true);var level=(ClientLevel)factory.invoke(null);

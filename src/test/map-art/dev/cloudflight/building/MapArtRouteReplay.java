@@ -19,7 +19,7 @@ public final class MapArtRouteReplay {
         placement.addProperty("schematic",file.toString());placement.addProperty("buildingType","MAP_ART");
         placement.add("origin",new Gson().toJsonTree(List.of(0,0,0)));
         var project=data.create(file.getFileName().toString(),"b".repeat(24)+"/"+UUID.randomUUID(),"minecraft:overworld","sample",placement,hash,"");
-        var map=new MapArtWork(project);map.bind(new MapArtPath(source),-64,640,p->true,file.resolveSibling(project.id()+".sqlite"));
+        var map=new MapArtWork(project);map.bind(new MapArtPath(source),-64,640,p->true,file.resolveSibling(project.id()+".tsl"));
         double reach=6.2,eyes=2.2,travel=0;int stands=0;Vec3 from=new Vec3(.5,source.bottom(0,0)+2.25,.5);
         if(strip){
             while(!map.finished()){

@@ -35,17 +35,6 @@ def source_fingerprint():
 
 source_sha = source_fingerprint()
 metadata = json.loads((root / 'src/main/resources/fabric.mod.json').read_text())
-sqlite = root / 'build/deps/sqlite-jdbc-3.49.1.0.jar'
-sqlite.parent.mkdir(parents=True, exist_ok=True)
-if not sqlite.is_file():
-    for mod in mods.glob('moar-*.jar'):
-        with zipfile.ZipFile(mod) as archive:
-            nested = 'META-INF/jars/' + sqlite.name
-            if nested in archive.namelist():
-                sqlite.write_bytes(archive.read(nested))
-                break
-if not sqlite.is_file():
-    parser.error('Missing sqlite-jdbc-3.49.1.0.jar for the bundled construction journal')
 
 
 def dependencies(target):
@@ -82,7 +71,7 @@ def dependencies(target):
 
 
 def build(target):
-    jars = dependencies(target) + [sqlite]
+    jars = dependencies(target)
     classpath = ':'.join(str(path) for path in jars)
     work = root / ('build' if target == '26.3' else 'build/26.1.2')
     work.mkdir(parents=True, exist_ok=True)
@@ -128,7 +117,6 @@ def build(target):
         for path in sorted(classes.rglob('*')):
             if path.is_file():
                 archive.write(path, path.relative_to(classes))
-        archive.write(sqlite, 'META-INF/jars/' + sqlite.name)
     print(dist, flush=True)
     if args.install:
         existing = install(dist, mods, root / 'build/install-backups')

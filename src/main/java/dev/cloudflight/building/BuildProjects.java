@@ -735,7 +735,7 @@ public final class BuildProjects {
         var owner=data();List<Path> paths;try{paths=journals(p);}catch(RuntimeException e){historyStatus.put(id,e.getMessage());return;}
         loading.add(id);historyStatus.put(id,"正在汇总历次施工日志…");Path events=projectRoot(p).resolve("project-events.jsonl");
         readers.execute(()->{try{
-            var metrics=BuildProjectHistory.read(paths);var entries=BuildProjectHistory.recent(paths,events,120);
+            var report=BuildProjectHistory.read(paths,events,120);var metrics=report.metrics();var entries=report.recent();
             Minecraft.getInstance().execute(()->{
                 loading.remove(id);if(data()!=owner || owner.get(id)==null)return;
                 if(!owner.get(id).journals().equals(p.journals())){requestHistory(id,true);return;}

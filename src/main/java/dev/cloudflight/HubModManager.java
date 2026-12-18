@@ -42,7 +42,7 @@ public final class HubModManager {
 
     public static final List<String> BUILDING = List.of("malilib", "litematica", "litematica-printer");
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
-    private static final Set<String> PROTECTED = Set.of("flight_console", "flight_console_runtime", "fabricloader", "minecraft", "java");
+    private static final Set<String> PROTECTED = Set.of("flight_console", "flight_console_runtime", "flight_console_common", "fabricloader", "minecraft", "java");
     private static final Pattern EMT_BUILD = Pattern.compile("[^+]+-EMT\\+([0-9]{1,8})\\.mc([0-9.]+)(?:fix([0-9]{1,8}))?");
     private final String game;
     private final Path directory, mods, plan, errorFile;

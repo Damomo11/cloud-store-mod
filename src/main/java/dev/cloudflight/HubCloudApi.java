@@ -119,7 +119,7 @@ public final class HubCloudApi {
             if (!warehouse || !target.normalize().toString().startsWith(BUILD_ENDPOINT + "/api/"))
                 throw new IOException("私仓凭据只能用于已绑定的建造仓接口");
             if (shared && (session.isEmpty() || target.normalize().getPath().startsWith("/build-store/api/op/")))
-                throw new IOException("建造共享仓仅允许本人存取与合成");
+                throw new IOException("建造仓库仅允许本人存取与合成");
             request.header("Authorization", "Bearer " + (paired ? buildKey : session));
         } else if (!session.isEmpty()) request.header(warehouse ? "Cookie" : "Authorization", warehouse ? session : "Bearer " + session);
         if (body == null) request.GET();

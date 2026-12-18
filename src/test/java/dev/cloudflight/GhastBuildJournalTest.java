@@ -2,7 +2,8 @@ package dev.cloudflight;
 
 import dev.cloudflight.building.GhastBuildJournal;
 import java.nio.file.*;
-import java.sql.*;
+import com.google.gson.*;
+import dev.cloudflight.building.JournalEvents;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -49,26 +50,51 @@ public final class GhastBuildJournalTest {
         journal.checkpoint(Map.of("phase","disconnected","pending",false),null);
         journal.flush();
         if(!journal.failure().isEmpty())throw new AssertionError(journal.failure());
-        var events=Files.readAllLines(journal.directory().resolve("events.jsonl"));
-        if(events.size()!=160)throw new AssertionError("missing JSON events");
-        try(var db=DriverManager.getConnection("jdbc:sqlite:"+journal.directory().resolve("index.sqlite"));
-            var statement=db.createStatement()) {
-            try(var rows=statement.executeQuery("SELECT count(*),min(sequence),max(sequence) FROM events")) {
-                rows.next();
-                if(rows.getInt(1)!=160 || rows.getInt(2)!=1 || rows.getInt(3)!=160)throw new AssertionError("event index differs");
-            }
-            try(var rows=statement.executeQuery("SELECT slot,data FROM inventory")) {
-                if(!rows.next() || rows.getInt(1)!=9 || !rows.getString(2).contains("32") || rows.next())
-                    throw new AssertionError("inventory snapshot was not replaced atomically");
-            }
-            try(var rows=statement.executeQuery("SELECT data FROM checkpoint")) {
-                if(!rows.next() || !rows.getString(1).contains("disconnected"))throw new AssertionError("checkpoint stale");
-            }
+        var dir=journal.directory();
+        var values=new HashSet<Integer>();long[] count={0};
+        JournalEvents.read(dir,0,event->{
+            var row=JsonParser.parseString(event.data()).getAsJsonObject();
+            if(event.sequence()!=++count[0]||row.get("sequence").getAsLong()!=event.sequence()
+                ||!event.at().equals(row.get("at").getAsString())||!values.add(row.get("value").getAsInt()))
+                throw new AssertionError("event lost, duplicated or out of order");
+            return true;
+        });
+        if(count[0]!=160||values.size()!=160)throw new AssertionError("missing concurrent events");
+        for(int after:new int[]{0,1,127,128,129,159,160}){
+            var found=new ArrayList<Long>();
+            JournalEvents.read(dir,after,e->{found.add(e.sequence());return found.size()<4;});
+            if(!found.equals(java.util.stream.LongStream.rangeClosed(after+1,Math.min(160,after+4)).boxed().toList()))
+                throw new AssertionError("wrong cursor "+after);
         }
-        if(!Files.readString(root.resolve("latest-job")).equals(journal.directory().getFileName().toString()))
-            throw new AssertionError("recovery pointer stale");
-        if(!Files.readString(journal.directory().resolve("inventory.json")).contains("32"))
-            throw new AssertionError("disconnection erased last inventory snapshot");
-        System.out.println("Passed concurrent event durability, SQLite parity, inventory preservation on disconnect and recovery pointer checks");
+        var saved=JsonParser.parseString(Files.readString(dir.resolve("checkpoint.json"))).getAsJsonObject();
+        var inventory=saved.getAsJsonArray("_inventory");
+        if(inventory.size()!=1||inventory.get(0).getAsJsonObject().get("slot").getAsInt()!=9
+             ||inventory.get(0).getAsJsonObject().get("count").getAsInt()!=32||!"disconnected".equals(saved.get("phase").getAsString()))
+            throw new AssertionError("disconnection erased the last committed inventory or checkpoint");
+        if(!Files.readString(dir.resolve("checkpoint.previous.json")).contains("print")
+            ||!Files.readString(root.resolve("latest-job")).equals(dir.getFileName().toString()))throw new AssertionError("recovery pointer stale");
+        if(Files.exists(dir.resolve("index.sqlite"))||Files.exists(dir.resolve("events.jsonl"))||Files.exists(dir.resolve("inventory.json")))
+            throw new AssertionError("duplicate journal created");
+        journal.event("after_flush",Map.of("data","中文".repeat(60000)));journal.close();
+        var runs=dev.cloudflight.building.BuildProjectHistory.export(root.resolve("full.zip"),new JsonObject(),List.of(dir),root.resolve("missing"));
+        try(var zip=new java.util.zip.ZipFile(runs.toFile())){
+            String prefix="runs/1-"+dir.getFileName()+"/";
+            if(!new String(zip.getInputStream(zip.getEntry(prefix+"inventory.json")).readAllBytes()).contains("32")
+                ||new String(zip.getInputStream(zip.getEntry(prefix+"checkpoint.json")).readAllBytes()).contains("_inventory")
+                ||new String(zip.getInputStream(zip.getEntry(prefix+"events.jsonl")).readAllBytes()).lines().count()!=161)
+                throw new AssertionError("portable log export omitted or duplicated records");
+        }
+        // Unpublished data and a torn final index entry are never committed.
+        Files.write(dir.resolve("events.idx"),new byte[39],StandardOpenOption.APPEND);
+        Files.write(dir.resolve("events.tsl"),new byte[37],StandardOpenOption.APPEND);
+        count[0]=0;JournalEvents.read(dir,0,e->{count[0]++;return true;});
+        if(count[0]!=161)throw new AssertionError("tail recovery changed published rows");
+        for(String name:List.of("events.tsl","events.idx")){
+            var file=dir.resolve(name);var bytes=Files.readAllBytes(file);
+            bytes[20]^=1;Files.write(file,bytes);
+            try{JournalEvents.read(dir,0,e->{throw new AssertionError("unverified row exposed");});throw new AssertionError("data corruption was ignored");}
+            catch(java.io.IOException expected){}finally{bytes[20]^=1;Files.write(file,bytes);}
+        }
+        System.out.println("Passed concurrent journal, acknowledged cursors, atomic snapshots, portable exports and damaged block checks");
     }
 }

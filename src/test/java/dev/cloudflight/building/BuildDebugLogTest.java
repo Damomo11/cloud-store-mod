@@ -14,7 +14,9 @@ public final class BuildDebugLogTest {
         journal.event("zone_transit_continued",Map.of("at",List.of(1,2,3),"sequence",99));
         journal.flush();
         if(Files.exists(dir.resolve("debug-000001.jsonl.gz")))throw new AssertionError("trace without opt-in");
-        var event=JsonParser.parseString(Files.readString(dir.resolve("events.jsonl"))).getAsJsonObject();
+        var events=new ArrayList<JournalEvents.Event>();
+        JournalEvents.read(dir,0,events::add);
+        var event=JsonParser.parseString(events.getFirst().data()).getAsJsonObject();
         var time=event.get("at").getAsString();
         java.time.Instant.parse(time);
         if(event.get("sequence").getAsInt()!=1)throw new AssertionError("sequence clobbered");

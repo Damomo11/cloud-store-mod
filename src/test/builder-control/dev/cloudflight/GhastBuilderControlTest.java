@@ -486,7 +486,7 @@ public final class GhastBuilderControlTest {
         }
         check(placed==539&&refills==8&&(int)get(whole,"layer")==241&&state(whole)==State.ARM&&ledger(whole).entries().isEmpty(),"whole layer: placed="+placed+" receipts="+refills+" layer="+get(whole,"layer")+" phase="+state(whole)+" remaining="+current(whole).size()+" steps="+steps);
         journal.flush();check(journal.failure().isEmpty(),journal.failure());
-        String events=Files.readString(journal.directory().resolve("events.jsonl"));check(!events.contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");
+        JournalEvents.read(journal.directory(),0,e->{check(!e.data().contains("state_transition_rejected"),"full coordinator replay contained a rejected transition");return true;});
         System.out.println("Passed actual coordinator replay: all route exits, same-layer support/refill, ranged versus native covered targets, unloaded targets, bounded/individual/later echoes, honest HUD and539 in-reach normal placements with8 refill cycles before Y241");
     }
     static void cachedRetryMaterials()throws Exception{

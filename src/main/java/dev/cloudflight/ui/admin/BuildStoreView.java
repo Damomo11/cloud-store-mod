@@ -52,7 +52,7 @@ final class BuildStoreView implements HubView {
     private void switchStore() {
         try {
             cloud.switchWarehouse();
-            shell.showMessage(cloud.privateMode() ? "已切至建造共享仓" : "已切至公共仓",false);
+            shell.showMessage(cloud.privateMode() ? "已切至建造仓库" : "已切至公共仓",false);
             rebuild();
         } catch (Exception e) { shell.showMessage(FlightClient.message(e),true); }
     }
@@ -92,7 +92,7 @@ final class BuildStoreView implements HubView {
             shell.button(label,x + 5 + i * width,y + 4,width - 2,18,i == tab ? PRIMARY : GHOST,() -> select(target));
         }
         if (publicAdmin) shell.button("公仓管理",x + w - 129,y + 4,47,18,GHOST,fleet);
-        shell.button(cloud.privateMode() ? "返回原云仓" : "切到共享仓",x + w - 79,y + 4,74,18,
+        shell.button(cloud.privateMode() ? "个人与组织仓" : "切到建造仓库",x + w - 79,y + 4,74,18,
             cloud.privateMode() ? SECONDARY : PRIMARY,this::switchStore).active = cloud.privateMode() || store.fresh();
         if (tab < 2) tasks(x,y,w,h);
         else if (tab == 2) controls(x,y,w,h);
@@ -208,16 +208,16 @@ final class BuildStoreView implements HubView {
     }
     @Override public String statusText() {
         if (!store.error().isEmpty()) return store.error();
-        if (!store.paired()) return "本机没有该角色的共享仓配对，请返回原云仓";
-        if (store.busy()) return "正在读取建造共享仓…";
-        if (!store.fresh()) return "等待建造共享仓响应";
-        return (cloud.privateMode()?"正在使用建造共享仓":"正在使用公共仓") + " · " +
+        if (!store.paired()) return "本机没有该角色的共享仓配对，请选择个人或组织仓库";
+        if (store.busy()) return "正在读取建造仓库…";
+        if (!store.fresh()) return "等待建造仓库响应";
+        return (cloud.privateMode()?"正在使用建造仓库":"正在使用公共仓") + " · " +
             (store.message().isEmpty() ? "仅本机配对角色可管理共享仓" : store.message());
     }
     @Override public boolean statusError() { return !store.error().isEmpty(); }
     @Override public void render(GuiGraphicsExtractor g,int mx,int my,float delta,int x,int y,int w,int h) {
         var font = Minecraft.getInstance().font;
-        String title = text(bot,"name","").isEmpty() ? "建造共享仓" : str(bot,"name");
+        String title = text(bot,"name","").isEmpty() ? "建造仓库" : str(bot,"name");
         String note = title + " · " + (ready ? "可接单" : text(state,"reason","连接中"));
         if (online) note += "  " + str(bot,"position") + "  背包 " + number(bot,"usedSlots",0) + "/36";
         HubTheme.text(g,font,note,x+8,y+27,w-16,ready?HubTheme.SUCCESS:HubTheme.WARN);
@@ -252,7 +252,7 @@ final class BuildStoreView implements HubView {
                 "  · " + ((number(auth,"expires",0)-System.currentTimeMillis())/1000) + " 秒" : text(bot,"message","等待授权");
             HubTheme.text(g,font,code,x+7,y+66,w-14,HubTheme.ACCENT);
             HubTheme.text(g,font,"站在正中海晶灯上接传送，选好大宗方向再绑定。",x+7,y+106,w-14,HubTheme.TEXT);
-            if(h>=147) HubTheme.text(g,font,"盘点完成后启用并切到共享仓",x+9+(w-10)/3,y+h-18,w*2/3-16,HubTheme.MUTED);
+            if(h>=147) HubTheme.text(g,font,"盘点完成后启用并切到建造仓库",x+9+(w-10)/3,y+h-18,w*2/3-16,HubTheme.MUTED);
         }
     }
 }
