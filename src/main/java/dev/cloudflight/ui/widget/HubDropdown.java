@@ -34,7 +34,8 @@ public final class HubDropdown {
     }
 
     public Runnable click(double mx, double my, int button) {
-        if (button == 0) for (int i = 0; i < rows.length; i++) {
+        if (button != InputConstants.MOUSE_BUTTON_LEFT) return null;
+        for (int i = 0; i < rows.length; i++) {
             if (rows[i].isMouseOver(mx, my)) return choices[i].run();
         }
         return null;

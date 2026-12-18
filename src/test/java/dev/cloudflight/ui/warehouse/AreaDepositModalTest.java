@@ -17,12 +17,15 @@ public final class AreaDepositModalTest {
         var menu=new HubDropdown(110,10,90,
             new HubDropdown.Choice("普通存货","普通存货",()->actions[0]++),
             new HubDropdown.Choice("选区存货",AreaDepositModal.HELP,()->actions[1]++));
-        check(menu.click(20,10,0)==null && menu.click(50,32,0)==null && menu.click(50,34,1)==null);
+        int left=InputConstants.MOUSE_BUTTON_LEFT;
+        check(menu.click(20,10,left)==null && menu.click(50,32,left)==null);
+        check(menu.click(50,34,InputConstants.MOUSE_BUTTON_RIGHT)==null);
+        check(menu.click(50,20,InputConstants.MOUSE_BUTTON_MIDDLE)==null);
         check(menu.key(InputConstants.KEY_RETURN)==null);
         menu.key(InputConstants.KEY_ESCAPE).run();
         check(actions[0]==0&&actions[1]==0);
-        menu.click(50,20,0).run();check(actions[0]==1&&actions[1]==0);
-        menu.click(50,42,0).run();check(actions[0]==1&&actions[1]==1);
+        menu.click(50,20,left).run();check(actions[0]==1&&actions[1]==0);
+        menu.click(50,42,left).run();check(actions[0]==1&&actions[1]==1);
         check(menu.key(InputConstants.KEY_UP)==null);
         menu.key(InputConstants.KEY_RETURN).run();check(actions[1]==2);
         check(menu.key(InputConstants.KEY_DOWN)==null);
